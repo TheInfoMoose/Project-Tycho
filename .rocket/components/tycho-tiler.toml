@@ -1,0 +1,37 @@
+id = "tycho-tiler"
+name = "Tycho Tiler"
+kind = "logic"
+description = "Standalone pure-Rust adaptive grid layout engine implementing Slippery Tiles (32:9 12x6 + Cockpit/Triple/Dual presets, 21:9, 16:9/16:10 HiDPI) and Sticky Tiles (modifier-snap + optional EdgeBond group resize). Zero Wayland/Smithay/Cosmic dependencies."
+relative_path = "components/tycho-tiler"
+tags = [
+    "core",
+    "layout",
+    "rust",
+    "phase-1",
+]
+tech_stack = [
+    "rust",
+]
+files = [
+    "TILER_SPEC.md",
+]
+flags = []
+
+[position]
+col = 1
+row = 4
+
+[[features]]
+id = "tycho_tiler_f1"
+title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
+pushed = false
+
+[[features]]
+id = "tycho_tiler_f2"
+title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0009"
+title = "Implement Tycho Tiler (tycho-tiler) component"
+status = "pending"

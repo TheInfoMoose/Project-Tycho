@@ -1,0 +1,20 @@
+[scope]
+id = "system-tray"
+target = "components/system-tray"
+tech_stack = [
+    "dbus",
+    "rust",
+]
+description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
+bound_component = "system-tray"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0020"
+title = "Research: System Tray (system-tray) SNI support vs. feature budget decision"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T03:08:30Z"

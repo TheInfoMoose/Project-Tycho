@@ -1,0 +1,14 @@
+[scope]
+id = "session-entry"
+target = "components/session-entry"
+tech_stack = [
+    "shell",
+    "systemd",
+    "terminal",
+]
+description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, foot --server daemon, and startup profile app launcher."
+bound_component = "session-entry"
+
+[items]
+bugs = []
+features = []

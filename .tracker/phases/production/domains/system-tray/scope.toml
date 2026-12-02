@@ -1,0 +1,13 @@
+[scope]
+id = "system-tray"
+target = "components/system-tray"
+tech_stack = [
+    "dbus",
+    "rust",
+]
+description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
+bound_component = "system-tray"
+
+[items]
+bugs = []
+features = []

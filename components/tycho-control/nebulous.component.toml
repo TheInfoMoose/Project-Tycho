@@ -1,0 +1,19 @@
+id = "tycho-control"
+name = "Control Deck & Slot Registry"
+relative_path = "components/tycho-control"
+component_type = "rust_crate"
+description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+tech_stack = [
+    "rust",
+    "ratatui",
+    "toml",
+]
+tags = [
+    "control",
+    "slots",
+    "tui",
+    "config",
+    "phase-2",
+]
+flags = []
+files = ["TUI_DESKTOP_SUMMARY.md"]

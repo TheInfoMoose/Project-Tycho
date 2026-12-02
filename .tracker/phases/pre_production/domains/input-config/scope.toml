@@ -1,0 +1,20 @@
+[scope]
+id = "input-config"
+target = "components/input-config"
+tech_stack = [
+    "wayland",
+    "xkb",
+]
+description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river and cosmic-comp."
+bound_component = "input-config"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0019"
+title = "Research: Input & Keymap Configuration (input-config) cross-compositor parity"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T03:08:29Z"

@@ -1,0 +1,14 @@
+[scope]
+id = "power-session"
+target = "components/power-session"
+tech_stack = [
+    "systemd",
+    "wayland",
+    "shell",
+]
+description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
+bound_component = "power-session"
+
+[items]
+bugs = []
+features = []

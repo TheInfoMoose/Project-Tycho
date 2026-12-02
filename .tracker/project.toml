@@ -1,0 +1,475 @@
+[project]
+name = "Project-Tycho"
+version = "0.1.0"
+active_phase = "pre_production"
+default_scope = "inbox"
+created_at = "2026-11-23T12:05:10Z"
+
+[counters]
+bug = 0
+feature = 0
+task = 27
+
+[[phases.registry]]
+id = "pre_production"
+title = "Pre-Production"
+path = "phases/pre_production"
+
+[[phases.registry]]
+id = "production"
+title = "Production"
+path = "phases/production"
+
+[[phases.registry]]
+id = "post_production"
+title = "Post-Production"
+path = "phases/post_production"
+
+[metrics]
+target_daily_hours = 6.0
+stagnant_item_threshold_days = 4
+max_session_minutes = 480
+
+[git]
+sync_mode = "manual"
+sync_interval_minutes = 30
+remote = "origin"
+branch = "main"
+auto_commit_on_close = false
+
+[git.commit_policy]
+require_item_id = true
+require_scope = true
+require_summary = true
+min_summary_length = 12
+auto_append_to_desc = true
+
+[[components.registry]]
+id = "bar"
+name = "Status Bar"
+relative_path = "components/bar"
+component_type = "rust_crate"
+description = "Status bar slot showing workspace state, active window, telemetry, and popover triggers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui bar on panel-host in Phase 3."
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "tui",
+    "bar",
+    "phase-2",
+    "phase-3",
+]
+flags = []
+files = []
+
+[[components.registry]]
+id = "clipboard"
+name = "Clipboard Manager"
+relative_path = "components/clipboard"
+component_type = "custom"
+description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher and terminal slots."
+tech_stack = ["wayland"]
+tags = [
+    "plumbing",
+    "wayland",
+    "clipboard",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "cosmic-adapter"
+name = "Cosmic-Comp Adapter"
+relative_path = "components/cosmic-adapter"
+component_type = "rust_crate"
+description = "Optional secondary Wayland compositor adapter integrating tycho-tiler with cosmic-comp without maintaining a full compositor fork (off the Phase 1-2 critical path)."
+tech_stack = [
+    "rust",
+    "wayland",
+]
+tags = [
+    "compositor",
+    "adapter",
+    "wayland",
+    "cosmic-comp",
+    "optional",
+]
+flags = ["optional"]
+files = []
+
+[[components.registry]]
+id = "desktop"
+name = "Desktop"
+relative_path = "."
+component_type = "custom"
+description = "Umbrella TUI desktop architecture (Project-Tycho): non-workspace components coordinated via tycho-control slots, adaptive tycho-tiler, and swappable compositor adapters."
+tech_stack = []
+tags = [
+    "desktop",
+    "top-level",
+]
+flags = []
+files = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "TILER_SPEC.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]
+
+[[components.registry]]
+id = "desktop-compat"
+name = "XWayland, Theming & MIME Defaults"
+relative_path = "components/desktop-compat"
+component_type = "custom"
+description = "Graphical and gaming compatibility layer: XWayland DPI/scaling across adaptive multi-aspect HiDPI outputs, cursor/GTK/Qt dark-mode portal theming, monospace/Nerd font stack, and xdg-mime default handlers."
+tech_stack = [
+    "wayland",
+    "xwayland",
+    "xdg",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "xwayland",
+    "theming",
+    "mime",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "display-wallpaper"
+name = "Display & Wallpaper"
+relative_path = "components/display-wallpaper"
+component_type = "custom"
+description = "Multi-aspect HiDPI output configuration (32:9, 21:9, 16:9/16:10), hotplug profiles, and unpinned wallpaper slot managed via tycho-control."
+tech_stack = ["wayland"]
+tags = [
+    "plumbing",
+    "wayland",
+    "display",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "input-config"
+name = "Input & Keymap Configuration"
+relative_path = "components/input-config"
+component_type = "custom"
+description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river (provisional Phase 1) and optional Wayland compositor adapters."
+tech_stack = [
+    "wayland",
+    "xkb",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "input",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "keyring-secrets"
+name = "Keyring & Secret Service"
+relative_path = "components/keyring-secrets"
+component_type = "custom"
+description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring-daemon or oo7) and SSH agent unlock at login for browsers, Wi-Fi, git, and GUI apps."
+tech_stack = [
+    "dbus",
+    "pam",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "security",
+    "secrets",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "launcher"
+name = "App & Command Launcher"
+relative_path = "components/launcher"
+component_type = "ui_crate"
+description = "Desktop launcher slot for applications, commands, and TUI popovers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui app on panel-host in Phase 3."
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "launcher",
+    "phase-2",
+    "phase-3",
+]
+flags = []
+files = []
+
+[[components.registry]]
+id = "lock-idle"
+name = "Screen Locker & Idle Daemon"
+relative_path = "components/lock-idle"
+component_type = "custom"
+description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
+tech_stack = ["wayland"]
+tags = [
+    "plumbing",
+    "wayland",
+    "security",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "osd-notifications"
+name = "OSD & Notifications"
+relative_path = "components/osd-notifications"
+component_type = "ui_crate"
+description = "Desktop notification daemon (org.freedesktop.Notifications) and transient OSD popups: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui surfaces on panel-host in Phase 3."
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "notifications",
+    "osd",
+    "phase-2",
+    "phase-3",
+]
+flags = []
+files = []
+
+[[components.registry]]
+id = "panel-host"
+name = "TUI Panel Host"
+relative_path = "components/panel-host"
+component_type = "ui_crate"
+description = "Phase 3 layer-shell surface host for TUI widgets (bar, launcher, OSD, notifications), gated on Spike S4 evaluating wlr-layer-shell + ratatui rendering vs existing panel modes before Phase 3."
+tech_stack = [
+    "rust",
+    "wayland",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "layer-shell",
+    "tui",
+    "phase-3",
+    "placeholder",
+]
+flags = [
+    "placeholder",
+    "needs-spike",
+]
+files = []
+
+[[components.registry]]
+id = "portals-polkit"
+name = "XDG Portal & Polkit Agent"
+relative_path = "components/portals-polkit"
+component_type = "custom"
+description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+tech_stack = [
+    "dbus",
+    "wayland",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "xdg-portal",
+    "polkit",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "power-session"
+name = "Power Menu & Hardware Keys"
+relative_path = "components/power-session"
+component_type = "custom"
+description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
+tech_stack = [
+    "systemd",
+    "wayland",
+    "shell",
+]
+tags = [
+    "plumbing",
+    "session",
+    "power",
+    "hotkeys",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "removable-media"
+name = "Removable Media Automount"
+relative_path = "components/removable-media"
+component_type = "custom"
+description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in the file_manager slot (e.g., Yazi)."
+tech_stack = [
+    "dbus",
+    "udisks2",
+]
+tags = [
+    "plumbing",
+    "storage",
+    "automount",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "river-adapter"
+name = "River Layout Adapter"
+relative_path = "components/river-adapter"
+component_type = "rust_crate"
+description = "Provisional Phase 1 Wayland compositor adapter implementing tycho-tiler over river (gated on Spike S1: river-layout-v3 vs river-window-management-v1 vs alternatives) for daily-driver use on amd64 and arm64."
+tech_stack = [
+    "rust",
+    "wayland",
+]
+tags = [
+    "compositor",
+    "adapter",
+    "wayland",
+    "river",
+    "phase-1",
+]
+flags = ["needs-spike"]
+files = []
+
+[[components.registry]]
+id = "screenshot-capture"
+name = "Screenshots & Screen Capture"
+relative_path = "components/screenshot-capture"
+component_type = "custom"
+description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+tech_stack = [
+    "wayland",
+    "shell",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "screenshot",
+    "capture",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []
+
+[[components.registry]]
+id = "session-entry"
+name = "Session Entry & Terminal"
+relative_path = "components/session-entry"
+component_type = "custom"
+description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, unpinned terminal slot daemon, tycho-control config compilation, and startup profile app launcher."
+tech_stack = [
+    "shell",
+    "systemd",
+    "terminal",
+]
+tags = [
+    "session",
+    "wayland",
+    "terminal",
+    "phase-2",
+]
+flags = []
+files = []
+
+[[components.registry]]
+id = "system-tray"
+name = "System Tray (SNI)"
+relative_path = "components/system-tray"
+component_type = "custom"
+description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
+tech_stack = [
+    "dbus",
+    "rust",
+]
+tags = [
+    "ui",
+    "dbus",
+    "tray",
+    "sni",
+    "placeholder",
+]
+flags = [
+    "placeholder",
+    "needs-decision",
+]
+files = []
+
+[[components.registry]]
+id = "tui-suite"
+name = "Integrated TUI Suite"
+relative_path = "components/tui-suite"
+component_type = "custom"
+description = "Unpinned slot contracts and declarative config/popover adapters (terminal, file_manager, audio, network, bluetooth, monitor, editor, git, media, browser) compiled by tycho-control; concrete tool picks finalized per-slot in Rocket Bench staging."
+tech_stack = [
+    "toml",
+    "shell",
+]
+tags = [
+    "tui",
+    "integration",
+    "phase-2",
+]
+flags = []
+files = []
+
+[[components.registry]]
+id = "tycho-control"
+name = "Control Deck & Slot Registry"
+relative_path = "components/tycho-control"
+component_type = "rust_crate"
+description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+tech_stack = [
+    "rust",
+    "ratatui",
+    "toml",
+]
+tags = [
+    "control",
+    "slots",
+    "tui",
+    "config",
+    "phase-2",
+]
+flags = []
+files = ["TUI_DESKTOP_SUMMARY.md"]
+
+[[components.registry]]
+id = "tycho-tiler"
+name = "Tycho Tiler"
+relative_path = "components/tycho-tiler"
+component_type = "rust_crate"
+description = "Standalone pure-Rust adaptive grid layout engine implementing Slippery Tiles (32:9 12x6 + Cockpit/Triple/Dual presets, 21:9, 16:9/16:10 HiDPI) and Sticky Tiles (modifier-snap + optional EdgeBond group resize). Zero Wayland/Smithay/Cosmic dependencies."
+tech_stack = ["rust"]
+tags = [
+    "core",
+    "layout",
+    "rust",
+    "phase-1",
+]
+flags = []
+files = ["TILER_SPEC.md"]

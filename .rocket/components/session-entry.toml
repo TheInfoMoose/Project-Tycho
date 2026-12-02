@@ -1,0 +1,37 @@
+id = "session-entry"
+name = "Session Entry & Terminal"
+kind = "service_core"
+description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, unpinned terminal slot daemon, tycho-control config compilation, and startup profile app launcher."
+relative_path = "components/session-entry"
+tags = [
+    "session",
+    "wayland",
+    "terminal",
+    "phase-2",
+]
+tech_stack = [
+    "shell",
+    "systemd",
+    "terminal",
+]
+files = []
+flags = []
+
+[position]
+col = 0
+row = 0
+
+[[features]]
+id = "session_entry_f1"
+title = "Side-by-side .desktop Wayland session entry, terminal slot daemon, and tycho-control startup wiring"
+pushed = false
+
+[[features]]
+id = "session_entry_f2"
+title = "Startup profile command launcher coordinating with compositor adapter"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0007"
+title = "Implement Session Entry & Terminal (session-entry) component"
+status = "pending"

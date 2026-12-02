@@ -1,0 +1,15 @@
+id = "desktop"
+name = "Desktop"
+relative_path = "."
+component_type = "custom"
+description = "Umbrella TUI desktop architecture (Project-Tycho): non-workspace components coordinated via tycho-control slots, adaptive tycho-tiler, and swappable compositor adapters."
+tech_stack = []
+tags = [
+    "desktop",
+    "top-level",
+]
+flags = []
+files = [
+    "TILER_SPEC.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]

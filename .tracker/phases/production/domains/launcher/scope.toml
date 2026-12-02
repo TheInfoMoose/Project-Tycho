@@ -1,0 +1,13 @@
+[scope]
+id = "launcher"
+target = "components/launcher"
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+description = "Desktop launcher for applications, commands, and TUI popovers. Uses an existing Wayland launcher in Phase 2, then a thin ratatui app on panel-host in Phase 3."
+bound_component = "launcher"
+
+[items]
+bugs = []
+features = []

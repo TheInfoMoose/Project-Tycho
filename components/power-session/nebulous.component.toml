@@ -1,0 +1,19 @@
+id = "power-session"
+name = "Power Menu & Hardware Keys"
+relative_path = "components/power-session"
+component_type = "custom"
+description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
+tech_stack = [
+    "systemd",
+    "wayland",
+    "shell",
+]
+tags = [
+    "plumbing",
+    "session",
+    "power",
+    "hotkeys",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

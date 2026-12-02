@@ -1,0 +1,27 @@
+[scope]
+id = "river-adapter"
+target = "components/river-adapter"
+tech_stack = [
+    "rust",
+    "wayland",
+]
+description = "Phase 1 Wayland compositor adapter implementing the River layout generator protocol on top of tycho-tiler for daily-driver use and portability testing."
+bound_component = "river-adapter"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0006"
+title = "Implement River Layout Adapter (river-adapter) component"
+status = "open"
+severity = "high"
+created_at = "2026-11-24T02:53:20Z"
+
+[[items.tasks]]
+id = "TASK-0026"
+title = "Spike S1: Compositor & Tiler Protocol Spike (river 0.3/0.4 vs alternatives)"
+status = "open"
+severity = "high"
+created_at = "2026-12-02T23:33:47Z"

@@ -1,0 +1,39 @@
+id = "cosmic-adapter"
+name = "Cosmic-Comp Adapter"
+kind = "integration"
+description = "Optional secondary Wayland compositor adapter integrating tycho-tiler with cosmic-comp without maintaining a full compositor fork (off the Phase 1-2 critical path)."
+relative_path = "components/cosmic-adapter"
+tags = [
+    "compositor",
+    "adapter",
+    "wayland",
+    "cosmic-comp",
+    "optional",
+]
+tech_stack = [
+    "rust",
+    "wayland",
+]
+files = []
+flags = [
+    "optional",
+]
+
+[position]
+col = 2
+row = 3
+
+[[features]]
+id = "cosmic_adapter_f1"
+title = "cosmic-comp layout integration driven by tycho-tiler"
+pushed = false
+
+[[features]]
+id = "cosmic_adapter_f2"
+title = "Move animation sequencing, workspace overflow, and startup profile matching"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0002"
+title = "Implement Cosmic-Comp Adapter (cosmic-adapter) component"
+status = "pending"

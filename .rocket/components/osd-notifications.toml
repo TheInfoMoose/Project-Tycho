@@ -1,0 +1,32 @@
+id = "osd-notifications"
+name = "OSD & Notifications"
+kind = "ui_view"
+description = "Desktop notification daemon (org.freedesktop.Notifications) and transient OSD popups: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui surfaces on panel-host in Phase 3."
+relative_path = "components/osd-notifications"
+tags = [
+    "ui",
+    "notifications",
+    "osd",
+    "phase-2",
+    "phase-3",
+]
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+files = []
+flags = []
+
+[position]
+col = 4
+row = 1
+
+[[features]]
+id = "osd_notifications_f1"
+title = "Phase 1-2 off-the-shelf notifications slot via tycho-control; Phase 3 D-Bus daemon and layer-shell OSD overlays on panel-host"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0005"
+title = "Implement OSD & Notifications (osd-notifications) component"
+status = "pending"

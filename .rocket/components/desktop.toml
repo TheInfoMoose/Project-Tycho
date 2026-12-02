@@ -1,0 +1,39 @@
+id = "desktop"
+name = "Desktop"
+kind = "concept"
+description = "Umbrella TUI desktop architecture (Project-Tycho): non-workspace components coordinated via tycho-control slots, adaptive tycho-tiler, and swappable compositor adapters."
+relative_path = "."
+tags = [
+    "desktop",
+    "top-level",
+]
+tech_stack = []
+files = [
+    "TILER_SPEC.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]
+flags = []
+
+[position]
+col = 7
+row = 0
+
+[[features]]
+id = "desktop_f1"
+title = "Umbrella non-workspace desktop architecture, tycho-control slot contracts, and multi-aspect tiling"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0003"
+title = "Define & integrate top-level Desktop (desktop) architecture"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0022"
+title = "Research: Phase 0 baseline RAM & VRAM measurement (stock Cosmic vs. lean tiling, Steam open/closed)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0024"
+title = "Research: Per-tile scaling & font sizing approach without foot IPC resize"
+status = "pending"

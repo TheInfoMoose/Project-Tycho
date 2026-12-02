@@ -1,0 +1,32 @@
+id = "display-wallpaper"
+name = "Display & Wallpaper"
+kind = "service_core"
+description = "Multi-aspect HiDPI output configuration (32:9, 21:9, 16:9/16:10), hotplug profiles, and unpinned wallpaper slot managed via tycho-control."
+relative_path = "components/display-wallpaper"
+tags = [
+    "plumbing",
+    "wayland",
+    "display",
+    "placeholder",
+]
+tech_stack = [
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 6
+row = 5
+
+[[features]]
+id = "display_wallpaper_f1"
+title = "Multi-aspect HiDPI output layout/scale management (32:9, 21:9, 16:9/16:10) and unpinned wallpaper slot via tycho-control"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0011"
+title = "Research: Display & Wallpaper (display-wallpaper) output config & wallpaper daemon"
+status = "pending"

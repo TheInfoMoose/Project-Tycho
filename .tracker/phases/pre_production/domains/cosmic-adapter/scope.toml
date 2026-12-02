@@ -1,0 +1,20 @@
+[scope]
+id = "cosmic-adapter"
+target = "components/cosmic-adapter"
+tech_stack = [
+    "rust",
+    "wayland",
+]
+description = "Phase 2 compositor adapter integrating tycho-tiler with cosmic-comp without maintaining a full compositor fork."
+bound_component = "cosmic-adapter"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0002"
+title = "Implement Cosmic-Comp Adapter (cosmic-adapter) component"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T02:53:14Z"

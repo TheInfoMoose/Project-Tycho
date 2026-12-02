@@ -1,0 +1,34 @@
+id = "screenshot-capture"
+name = "Screenshots & Screen Capture"
+kind = "cli_tool"
+description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+relative_path = "components/screenshot-capture"
+tags = [
+    "plumbing",
+    "wayland",
+    "screenshot",
+    "capture",
+    "placeholder",
+]
+tech_stack = [
+    "wayland",
+    "shell",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 6
+row = 4
+
+[[features]]
+id = "screenshot_capture_f1"
+title = "Region/window/full-screen Wayland screenshot capture to clipboard/file and screen recording"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0016"
+title = "Research: Screenshots & Screen Capture (screenshot-capture) Wayland tool selection"
+status = "pending"

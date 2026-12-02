@@ -1,0 +1,28 @@
+[scope]
+id = "panel-host"
+target = "components/panel-host"
+tech_stack = [
+    "rust",
+    "wayland",
+    "ratatui",
+]
+description = "Layer-shell surface host for TUI widgets (bar, launcher, OSD, notifications). Staged as a placeholder pending a spike comparing existing panel modes vs. a lightweight renderer to avoid premature VT-core tech debt."
+bound_component = "panel-host"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0013"
+title = "Research: TUI Panel Host (panel-host) layer-shell vs. cell-grid spike"
+status = "closed"
+severity = "medium"
+created_at = "2026-11-24T02:53:35Z"
+
+[[items.tasks]]
+id = "TASK-0027"
+title = "Spike S4: TUI Panel Host (panel-host) layer-shell vs. cell-grid spike"
+status = "open"
+severity = "medium"
+created_at = "2026-12-02T23:33:47Z"

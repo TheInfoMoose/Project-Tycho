@@ -1,0 +1,35 @@
+id = "tui-suite"
+name = "Integrated TUI Suite"
+kind = "cli_tool"
+description = "Unpinned slot contracts and declarative config/popover adapters (terminal, file_manager, audio, network, bluetooth, monitor, editor, git, media, browser) compiled by tycho-control; concrete tool picks finalized per-slot in Rocket Bench staging."
+relative_path = "components/tui-suite"
+tags = [
+    "tui",
+    "integration",
+    "phase-2",
+]
+tech_stack = [
+    "toml",
+    "shell",
+]
+files = []
+flags = []
+
+[position]
+col = 2
+row = 0
+
+[[features]]
+id = "tui_suite_f1"
+title = "Declarative slot contracts and popover wrappers compiled by tycho-control with unpinned default candidates"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0008"
+title = "Implement Integrated TUI Suite (tui-suite) component"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0023"
+title = "Research: Network & Audio backend compatibility (impala/iwd vs. NetworkManager & PipeWire)"
+status = "pending"

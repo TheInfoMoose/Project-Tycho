@@ -1,0 +1,14 @@
+[scope]
+id = "project_tycho"
+target = "."
+tech_stack = []
+description = "Promoted from component 'Project-Tycho' (.)"
+bound_component = "project_tycho"
+tracked_files = [
+    "TILER_SPEC.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]
+
+[items]
+bugs = []
+features = []

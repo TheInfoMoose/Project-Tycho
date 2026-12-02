@@ -1,0 +1,14 @@
+[scope]
+id = "desktop-compat"
+target = "components/desktop-compat"
+tech_stack = [
+    "wayland",
+    "xwayland",
+    "xdg",
+]
+description = "Graphical and gaming compatibility layer: XWayland DPI/scaling for 5120x1440, cursor/GTK/Qt dark-mode portal theming, monospace/Nerd font stack, and xdg-mime default handlers."
+bound_component = "desktop-compat"
+
+[items]
+bugs = []
+features = []

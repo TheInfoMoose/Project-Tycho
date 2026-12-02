@@ -1,0 +1,17 @@
+[scope]
+id = "lock-idle"
+target = "components/lock-idle"
+tech_stack = ["wayland"]
+description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
+bound_component = "lock-idle"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0012"
+title = "Research: Screen Locker & Idle Daemon (lock-idle) idle & lock integration"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T02:53:34Z"

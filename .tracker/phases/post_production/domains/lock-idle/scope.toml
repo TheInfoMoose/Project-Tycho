@@ -1,0 +1,10 @@
+[scope]
+id = "lock-idle"
+target = "components/lock-idle"
+tech_stack = ["wayland"]
+description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
+bound_component = "lock-idle"
+
+[items]
+bugs = []
+features = []

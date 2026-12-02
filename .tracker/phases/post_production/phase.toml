@@ -1,0 +1,129 @@
+[phase]
+id = "post_production"
+title = "Post-Production"
+status = "planned"
+start_date = "2026-11-23"
+
+[[scopes.manifest]]
+id = "inbox"
+type = "inbox"
+path = "domains/inbox"
+
+[[scopes.manifest]]
+id = "project_tycho"
+type = "custom"
+path = "domains/project_tycho"
+
+[[scopes.manifest]]
+id = "bar"
+type = "rust_crate"
+path = "domains/bar"
+
+[[scopes.manifest]]
+id = "clipboard"
+type = "custom"
+path = "domains/clipboard"
+
+[[scopes.manifest]]
+id = "cosmic-adapter"
+type = "rust_crate"
+path = "domains/cosmic-adapter"
+
+[[scopes.manifest]]
+id = "desktop"
+type = "custom"
+path = "domains/desktop"
+
+[[scopes.manifest]]
+id = "display-wallpaper"
+type = "custom"
+path = "domains/display-wallpaper"
+
+[[scopes.manifest]]
+id = "launcher"
+type = "ui_crate"
+path = "domains/launcher"
+
+[[scopes.manifest]]
+id = "lock-idle"
+type = "custom"
+path = "domains/lock-idle"
+
+[[scopes.manifest]]
+id = "osd-notifications"
+type = "ui_crate"
+path = "domains/osd-notifications"
+
+[[scopes.manifest]]
+id = "panel-host"
+type = "ui_crate"
+path = "domains/panel-host"
+
+[[scopes.manifest]]
+id = "portals-polkit"
+type = "custom"
+path = "domains/portals-polkit"
+
+[[scopes.manifest]]
+id = "river-adapter"
+type = "rust_crate"
+path = "domains/river-adapter"
+
+[[scopes.manifest]]
+id = "session-entry"
+type = "custom"
+path = "domains/session-entry"
+
+[[scopes.manifest]]
+id = "tui-suite"
+type = "custom"
+path = "domains/tui-suite"
+
+[[scopes.manifest]]
+id = "tycho-tiler"
+type = "rust_crate"
+path = "domains/tycho-tiler"
+
+[[scopes.manifest]]
+id = "keyring-secrets"
+type = "custom"
+path = "domains/keyring-secrets"
+
+[[scopes.manifest]]
+id = "screenshot-capture"
+type = "custom"
+path = "domains/screenshot-capture"
+
+[[scopes.manifest]]
+id = "power-session"
+type = "custom"
+path = "domains/power-session"
+
+[[scopes.manifest]]
+id = "desktop-compat"
+type = "custom"
+path = "domains/desktop-compat"
+
+[[scopes.manifest]]
+id = "input-config"
+type = "custom"
+path = "domains/input-config"
+
+[[scopes.manifest]]
+id = "system-tray"
+type = "custom"
+path = "domains/system-tray"
+
+[[scopes.manifest]]
+id = "removable-media"
+type = "custom"
+path = "domains/removable-media"
+
+[[scopes.manifest]]
+id = "tycho-control"
+type = "rust_crate"
+path = "domains/tycho-control"
+
+[summary]
+total_items = 0
+completed_items = 0

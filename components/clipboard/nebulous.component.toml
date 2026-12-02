@@ -1,0 +1,14 @@
+id = "clipboard"
+name = "Clipboard Manager"
+relative_path = "components/clipboard"
+component_type = "custom"
+description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher and terminal slots."
+tech_stack = ["wayland"]
+tags = [
+    "plumbing",
+    "wayland",
+    "clipboard",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

@@ -1,0 +1,17 @@
+[scope]
+id = "display-wallpaper"
+target = "components/display-wallpaper"
+tech_stack = ["wayland"]
+description = "Monitor/output configuration (5120x1440 scale/refresh, hotplug profiles) and background/wallpaper daemon."
+bound_component = "display-wallpaper"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0011"
+title = "Research: Display & Wallpaper (display-wallpaper) output config & wallpaper daemon"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T02:53:32Z"

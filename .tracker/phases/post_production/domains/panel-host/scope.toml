@@ -1,0 +1,14 @@
+[scope]
+id = "panel-host"
+target = "components/panel-host"
+tech_stack = [
+    "rust",
+    "wayland",
+    "ratatui",
+]
+description = "Layer-shell surface host for TUI widgets (bar, launcher, OSD, notifications). Staged as a placeholder pending a spike comparing existing panel modes vs. a lightweight renderer to avoid premature VT-core tech debt."
+bound_component = "panel-host"
+
+[items]
+bugs = []
+features = []

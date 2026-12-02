@@ -1,0 +1,11 @@
+[scope]
+id = "tycho-tiler"
+target = "components/tycho-tiler"
+tech_stack = ["rust"]
+description = "Standalone pure-Rust 12x6 grid layout engine (place, edge-aware resize, move, edge_jump, snap, startup profile). Zero Wayland/Smithay/Cosmic dependencies."
+bound_component = "tycho-tiler"
+tracked_files = ["TILER_SPEC.md"]
+
+[items]
+bugs = []
+features = []

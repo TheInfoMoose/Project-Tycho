@@ -1,0 +1,20 @@
+[scope]
+id = "keyring-secrets"
+target = "components/keyring-secrets"
+tech_stack = [
+    "dbus",
+    "pam",
+]
+description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring-daemon or oo7) and SSH agent unlock at login for browsers, Wi-Fi, git, and GUI apps."
+bound_component = "keyring-secrets"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0015"
+title = "Research: Keyring & Secret Service (keyring-secrets) session unlock & SSH agent"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T03:08:24Z"

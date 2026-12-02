@@ -1,0 +1,13 @@
+[scope]
+id = "tui-suite"
+target = "components/tui-suite"
+tech_stack = [
+    "toml",
+    "shell",
+]
+description = "Curated config & popover wrappers for existing TUI/browser tools: Yazi, wiremix/ncpamixer, impala, bluetui, bottom, Neovim/Helix, Lazygit, mpv, Chawan, and qutebrowser."
+bound_component = "tui-suite"
+
+[items]
+bugs = []
+features = []

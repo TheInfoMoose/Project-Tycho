@@ -1,0 +1,18 @@
+id = "session-entry"
+name = "Session Entry & Terminal"
+relative_path = "components/session-entry"
+component_type = "custom"
+description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, unpinned terminal slot daemon, tycho-control config compilation, and startup profile app launcher."
+tech_stack = [
+    "shell",
+    "systemd",
+    "terminal",
+]
+tags = [
+    "session",
+    "wayland",
+    "terminal",
+    "phase-2",
+]
+flags = []
+files = []

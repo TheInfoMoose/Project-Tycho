@@ -1,0 +1,20 @@
+[scope]
+id = "screenshot-capture"
+target = "components/screenshot-capture"
+tech_stack = [
+    "wayland",
+    "shell",
+]
+description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+bound_component = "screenshot-capture"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0016"
+title = "Research: Screenshots & Screen Capture (screenshot-capture) Wayland tool selection"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T03:08:25Z"

@@ -1,0 +1,32 @@
+id = "lock-idle"
+name = "Screen Locker & Idle Daemon"
+kind = "service_core"
+description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
+relative_path = "components/lock-idle"
+tags = [
+    "plumbing",
+    "wayland",
+    "security",
+    "placeholder",
+]
+tech_stack = [
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 2
+row = 5
+
+[[features]]
+id = "lock_idle_f1"
+title = "Idle timeout, DPMS sleep, and Wayland session lock integration"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0012"
+title = "Research: Screen Locker & Idle Daemon (lock-idle) idle & lock integration"
+status = "pending"

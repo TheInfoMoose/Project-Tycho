@@ -1,0 +1,13 @@
+[scope]
+id = "river-adapter"
+target = "components/river-adapter"
+tech_stack = [
+    "rust",
+    "wayland",
+]
+description = "Phase 1 Wayland compositor adapter implementing the River layout generator protocol on top of tycho-tiler for daily-driver use and portability testing."
+bound_component = "river-adapter"
+
+[items]
+bugs = []
+features = []

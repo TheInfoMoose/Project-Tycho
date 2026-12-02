@@ -1,0 +1,13 @@
+[scope]
+id = "bar"
+target = "components/bar"
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+description = "Thin ratatui status bar showing workspace state, active window, system telemetry, and clickable popover triggers."
+bound_component = "bar"
+
+[items]
+bugs = []
+features = []

@@ -1,0 +1,18 @@
+id = "bar"
+name = "Status Bar"
+relative_path = "components/bar"
+component_type = "rust_crate"
+description = "Status bar slot showing workspace state, active window, telemetry, and popover triggers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui bar on panel-host in Phase 3."
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "tui",
+    "bar",
+    "phase-2",
+    "phase-3",
+]
+flags = []
+files = []

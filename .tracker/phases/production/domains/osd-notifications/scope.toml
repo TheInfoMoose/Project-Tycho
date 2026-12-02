@@ -1,0 +1,13 @@
+[scope]
+id = "osd-notifications"
+target = "components/osd-notifications"
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+description = "Desktop notification daemon (D-Bus org.freedesktop.Notifications) and transient OSD popups (volume, brightness) rendered as thin ratatui surfaces."
+bound_component = "osd-notifications"
+
+[items]
+bugs = []
+features = []

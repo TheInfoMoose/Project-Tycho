@@ -1,0 +1,10 @@
+[scope]
+id = "display-wallpaper"
+target = "components/display-wallpaper"
+tech_stack = ["wayland"]
+description = "Monitor/output configuration (5120x1440 scale/refresh, hotplug profiles) and background/wallpaper daemon."
+bound_component = "display-wallpaper"
+
+[items]
+bugs = []
+features = []

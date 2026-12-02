@@ -1,0 +1,14 @@
+[scope]
+id = "desktop"
+target = "."
+tech_stack = []
+description = "TUI based desktop environment"
+bound_component = "desktop"
+tracked_files = [
+    "TILER_SPEC.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]
+
+[items]
+bugs = []
+features = []

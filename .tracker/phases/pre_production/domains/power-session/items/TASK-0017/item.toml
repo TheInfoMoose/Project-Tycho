@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0017"
+type = "task"
+title = "Research: Power Menu & Hardware Keys (power-session) logind & hotkey wiring"
+status = "open"
+severity = "medium"
+scope_ref = "power-session"
+created_at = "2026-11-24T03:08:27Z"
+updated_at = "2026-11-24T03:08:27Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

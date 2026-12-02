@@ -1,0 +1,13 @@
+[scope]
+id = "portals-polkit"
+target = "components/portals-polkit"
+tech_stack = [
+    "dbus",
+    "wayland",
+]
+description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+bound_component = "portals-polkit"
+
+[items]
+bugs = []
+features = []

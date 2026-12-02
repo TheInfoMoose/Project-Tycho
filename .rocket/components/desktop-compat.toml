@@ -1,0 +1,41 @@
+id = "desktop-compat"
+name = "XWayland, Theming & MIME Defaults"
+kind = "integration"
+description = "Graphical and gaming compatibility layer: XWayland DPI/scaling across adaptive multi-aspect HiDPI outputs, cursor/GTK/Qt dark-mode portal theming, monospace/Nerd font stack, and xdg-mime default handlers."
+relative_path = "components/desktop-compat"
+tags = [
+    "plumbing",
+    "wayland",
+    "xwayland",
+    "theming",
+    "mime",
+    "placeholder",
+]
+tech_stack = [
+    "wayland",
+    "xwayland",
+    "xdg",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 4
+row = 3
+
+[[features]]
+id = "desktop_compat_f1"
+title = "XWayland enablement and DPI scaling for Steam, Proton, and legacy X11 apps across adaptive monitor profiles"
+pushed = false
+
+[[features]]
+id = "desktop_compat_f2"
+title = "Unified cursor, GTK/Qt dark-mode portal, font stack, and xdg-mime default app configuration"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0018"
+title = "Research: XWayland, Theming & MIME Defaults (desktop-compat) GUI/gaming compatibility"
+status = "pending"

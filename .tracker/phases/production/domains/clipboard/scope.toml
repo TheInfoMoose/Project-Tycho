@@ -1,0 +1,10 @@
+[scope]
+id = "clipboard"
+target = "components/clipboard"
+tech_stack = ["wayland"]
+description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher/foot."
+bound_component = "clipboard"
+
+[items]
+bugs = []
+features = []

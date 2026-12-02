@@ -1,0 +1,14 @@
+id = "display-wallpaper"
+name = "Display & Wallpaper"
+relative_path = "components/display-wallpaper"
+component_type = "custom"
+description = "Multi-aspect HiDPI output configuration (32:9, 21:9, 16:9/16:10), hotplug profiles, and unpinned wallpaper slot managed via tycho-control."
+tech_stack = ["wayland"]
+tags = [
+    "plumbing",
+    "wayland",
+    "display",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

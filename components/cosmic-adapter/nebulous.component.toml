@@ -1,0 +1,18 @@
+id = "cosmic-adapter"
+name = "Cosmic-Comp Adapter"
+relative_path = "components/cosmic-adapter"
+component_type = "rust_crate"
+description = "Optional secondary Wayland compositor adapter integrating tycho-tiler with cosmic-comp without maintaining a full compositor fork (off the Phase 1-2 critical path)."
+tech_stack = [
+    "rust",
+    "wayland",
+]
+tags = [
+    "compositor",
+    "adapter",
+    "wayland",
+    "cosmic-comp",
+    "optional",
+]
+flags = ["optional"]
+files = []

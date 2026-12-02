@@ -1,0 +1,20 @@
+[scope]
+id = "bar"
+target = "components/bar"
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+description = "Thin ratatui status bar showing workspace state, active window, system telemetry, and clickable popover triggers."
+bound_component = "bar"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0001"
+title = "Implement Status Bar (bar) component"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T02:53:13Z"

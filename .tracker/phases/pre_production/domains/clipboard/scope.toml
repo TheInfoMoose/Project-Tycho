@@ -1,0 +1,17 @@
+[scope]
+id = "clipboard"
+target = "components/clipboard"
+tech_stack = ["wayland"]
+description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher/foot."
+bound_component = "clipboard"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0010"
+title = "Research: Clipboard Manager (clipboard) Wayland persistence & history picker"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T02:53:31Z"

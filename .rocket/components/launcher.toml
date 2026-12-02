@@ -1,0 +1,31 @@
+id = "launcher"
+name = "App & Command Launcher"
+kind = "ui_view"
+description = "Desktop launcher slot for applications, commands, and TUI popovers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui app on panel-host in Phase 3."
+relative_path = "components/launcher"
+tags = [
+    "ui",
+    "launcher",
+    "phase-2",
+    "phase-3",
+]
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+files = []
+flags = []
+
+[position]
+col = 2
+row = 1
+
+[[features]]
+id = "launcher_f1"
+title = "Phase 2 existing Wayland launcher integration; Phase 3 thin ratatui launcher on panel-host"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0004"
+title = "Implement App & Command Launcher (launcher) component"
+status = "pending"

@@ -1,0 +1,21 @@
+id = "system-tray"
+name = "System Tray (SNI)"
+relative_path = "components/system-tray"
+component_type = "custom"
+description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
+tech_stack = [
+    "dbus",
+    "rust",
+]
+tags = [
+    "ui",
+    "dbus",
+    "tray",
+    "sni",
+    "placeholder",
+]
+flags = [
+    "placeholder",
+    "needs-decision",
+]
+files = []

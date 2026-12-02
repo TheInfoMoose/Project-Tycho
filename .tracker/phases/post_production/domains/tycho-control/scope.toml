@@ -1,0 +1,15 @@
+[scope]
+id = "tycho-control"
+target = "components/tycho-control"
+tech_stack = [
+    "rust",
+    "ratatui",
+    "toml",
+]
+description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+bound_component = "tycho-control"
+tracked_files = ["TUI_DESKTOP_SUMMARY.md"]
+
+[items]
+bugs = []
+features = []

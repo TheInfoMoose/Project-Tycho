@@ -1,0 +1,41 @@
+id = "panel-host"
+name = "TUI Panel Host"
+kind = "ui_view"
+description = "Phase 3 layer-shell surface host for TUI widgets (bar, launcher, OSD, notifications), gated on Spike S4 evaluating wlr-layer-shell + ratatui rendering vs existing panel modes before Phase 3."
+relative_path = "components/panel-host"
+tags = [
+    "ui",
+    "layer-shell",
+    "tui",
+    "phase-3",
+    "placeholder",
+]
+tech_stack = [
+    "rust",
+    "wayland",
+    "ratatui",
+]
+files = []
+flags = [
+    "placeholder",
+    "needs-spike",
+]
+
+[position]
+col = 2
+row = 2
+
+[[features]]
+id = "panel_host_f1"
+title = "Spike S4: evaluate wlr-layer-shell + ratatui rendering vs existing panel modes before Phase 3"
+pushed = false
+
+[[features]]
+id = "panel_host_f2"
+title = "Layer-shell anchoring, keyboard/mouse parity, and focus handling for hosted TUIs"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0027"
+title = "Spike S4: TUI Panel Host (panel-host) layer-shell vs. cell-grid spike"
+status = "pending"

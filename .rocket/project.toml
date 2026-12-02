@@ -1,0 +1,157 @@
+name = "Project-Tycho"
+description = "Lightweight keyboard- and mouse-driven TUI desktop umbrella over a swappable Wayland compositor, adaptive multi-aspect tiler (Slippery & Sticky modes), and tycho-control slot architecture."
+theme = "crt_amber"
+active_adapters = []
+
+[grid]
+cols = 8
+rows = 6
+
+[[connections]]
+from = "river-adapter"
+to = "tycho-tiler"
+kind = "depends_on"
+label = "layout-engine"
+
+[[connections]]
+from = "cosmic-adapter"
+to = "tycho-tiler"
+kind = "depends_on"
+label = "layout-engine"
+
+[[connections]]
+from = "session-entry"
+to = "river-adapter"
+kind = "depends_on"
+label = "provisional-compositor"
+
+[[connections]]
+from = "session-entry"
+to = "tycho-control"
+kind = "depends_on"
+label = "slot-config"
+
+[[connections]]
+from = "session-entry"
+to = "portals-polkit"
+kind = "depends_on"
+
+[[connections]]
+from = "session-entry"
+to = "lock-idle"
+kind = "depends_on"
+
+[[connections]]
+from = "session-entry"
+to = "clipboard"
+kind = "depends_on"
+
+[[connections]]
+from = "session-entry"
+to = "display-wallpaper"
+kind = "depends_on"
+
+[[connections]]
+from = "session-entry"
+to = "keyring-secrets"
+kind = "depends_on"
+
+[[connections]]
+from = "session-entry"
+to = "tui-suite"
+kind = "invokes"
+label = "startup-slots"
+
+[[connections]]
+from = "tycho-control"
+to = "tui-suite"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "tycho-control"
+to = "bar"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "tycho-control"
+to = "launcher"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "tycho-control"
+to = "osd-notifications"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "tycho-control"
+to = "display-wallpaper"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "bar"
+to = "panel-host"
+kind = "renders"
+label = "phase-3"
+
+[[connections]]
+from = "launcher"
+to = "panel-host"
+kind = "renders"
+label = "phase-3"
+
+[[connections]]
+from = "osd-notifications"
+to = "panel-host"
+kind = "renders"
+label = "phase-3"
+
+[[connections]]
+from = "bar"
+to = "tui-suite"
+kind = "invokes"
+
+[[connections]]
+from = "launcher"
+to = "tui-suite"
+kind = "invokes"
+
+[[connections]]
+from = "power-session"
+to = "osd-notifications"
+kind = "data_flow"
+
+[[connections]]
+from = "power-session"
+to = "lock-idle"
+kind = "invokes"
+
+[[connections]]
+from = "screenshot-capture"
+to = "clipboard"
+kind = "data_flow"
+
+[[connections]]
+from = "screenshot-capture"
+to = "portals-polkit"
+kind = "depends_on"
+
+[[connections]]
+from = "desktop-compat"
+to = "portals-polkit"
+kind = "depends_on"
+
+[[connections]]
+from = "removable-media"
+to = "portals-polkit"
+kind = "depends_on"
+
+[[connections]]
+from = "system-tray"
+to = "bar"
+kind = "custom"
+label = "optional-sni"

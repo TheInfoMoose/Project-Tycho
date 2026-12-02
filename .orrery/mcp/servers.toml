@@ -1,0 +1,14 @@
+[[servers]]
+server_id = "phased"
+
+[servers.transport]
+type = "Stdio"
+command = "orrery-phased-gate"
+
+[[servers]]
+server_id = "neb"
+
+[servers.transport]
+type = "Stdio"
+command = "neb"
+args = ["mcp"]

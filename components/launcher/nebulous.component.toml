@@ -1,0 +1,17 @@
+id = "launcher"
+name = "App & Command Launcher"
+relative_path = "components/launcher"
+component_type = "ui_crate"
+description = "Desktop launcher slot for applications, commands, and TUI popovers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui app on panel-host in Phase 3."
+tech_stack = [
+    "rust",
+    "ratatui",
+]
+tags = [
+    "ui",
+    "launcher",
+    "phase-2",
+    "phase-3",
+]
+flags = []
+files = []

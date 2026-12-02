@@ -1,0 +1,18 @@
+id = "portals-polkit"
+name = "XDG Portal & Polkit Agent"
+relative_path = "components/portals-polkit"
+component_type = "custom"
+description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+tech_stack = [
+    "dbus",
+    "wayland",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "xdg-portal",
+    "polkit",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

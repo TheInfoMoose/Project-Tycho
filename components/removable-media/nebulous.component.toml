@@ -1,0 +1,17 @@
+id = "removable-media"
+name = "Removable Media Automount"
+relative_path = "components/removable-media"
+component_type = "custom"
+description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in the file_manager slot (e.g., Yazi)."
+tech_stack = [
+    "dbus",
+    "udisks2",
+]
+tags = [
+    "plumbing",
+    "storage",
+    "automount",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

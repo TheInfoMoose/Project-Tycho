@@ -1,0 +1,21 @@
+[scope]
+id = "session-entry"
+target = "components/session-entry"
+tech_stack = [
+    "shell",
+    "systemd",
+    "terminal",
+]
+description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, foot --server daemon, and startup profile app launcher."
+bound_component = "session-entry"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0007"
+title = "Implement Session Entry & Terminal (session-entry) component"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T02:53:21Z"

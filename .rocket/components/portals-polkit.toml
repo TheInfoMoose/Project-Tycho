@@ -1,0 +1,34 @@
+id = "portals-polkit"
+name = "XDG Portal & Polkit Agent"
+kind = "integration"
+description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+relative_path = "components/portals-polkit"
+tags = [
+    "plumbing",
+    "wayland",
+    "xdg-portal",
+    "polkit",
+    "placeholder",
+]
+tech_stack = [
+    "dbus",
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 0
+row = 5
+
+[[features]]
+id = "portals_polkit_f1"
+title = "Compositor-agnostic XDG desktop portal backend (wlr/gtk/optional adapters) and lightweight polkit auth agent"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0014"
+title = "Research: XDG Portal & Polkit Agent (portals-polkit) backend & auth agent"
+status = "pending"

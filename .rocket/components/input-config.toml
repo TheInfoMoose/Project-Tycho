@@ -1,0 +1,33 @@
+id = "input-config"
+name = "Input & Keymap Configuration"
+kind = "integration"
+description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river (provisional Phase 1) and optional Wayland compositor adapters."
+relative_path = "components/input-config"
+tags = [
+    "plumbing",
+    "wayland",
+    "input",
+    "placeholder",
+]
+tech_stack = [
+    "wayland",
+    "xkb",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 6
+row = 3
+
+[[features]]
+id = "input_config_f1"
+title = "Shared input profile (keymap, repeat rate, pointer sensitivity, optional IME) across compositors"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0019"
+title = "Research: Input & Keymap Configuration (input-config) cross-compositor parity"
+status = "pending"

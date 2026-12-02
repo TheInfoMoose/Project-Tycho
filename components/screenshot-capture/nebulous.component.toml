@@ -1,0 +1,18 @@
+id = "screenshot-capture"
+name = "Screenshots & Screen Capture"
+relative_path = "components/screenshot-capture"
+component_type = "custom"
+description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+tech_stack = [
+    "wayland",
+    "shell",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "screenshot",
+    "capture",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

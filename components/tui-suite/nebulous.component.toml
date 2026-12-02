@@ -1,0 +1,16 @@
+id = "tui-suite"
+name = "Integrated TUI Suite"
+relative_path = "components/tui-suite"
+component_type = "custom"
+description = "Unpinned slot contracts and declarative config/popover adapters (terminal, file_manager, audio, network, bluetooth, monitor, editor, git, media, browser) compiled by tycho-control; concrete tool picks finalized per-slot in Rocket Bench staging."
+tech_stack = [
+    "toml",
+    "shell",
+]
+tags = [
+    "tui",
+    "integration",
+    "phase-2",
+]
+flags = []
+files = []

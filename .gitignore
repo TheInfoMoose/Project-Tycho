@@ -1,0 +1,20 @@
+# Per-component Rust build artifacts (no root workspace)
+components/*/target/
+target/
+**/*.rs.bk
+
+# Nebulous & Orrery runtime-only state
+/.tracker/.timer.toml
+/.tracker/.timer.toml.bak
+/.orrery/checkpoints/
+/.orrery/agent_io/
+/.orrery/logs/
+.agents/
+
+# OS & editor files
+.DS_Store
+*.swp
+*.swo
+*~
+.idea/
+.vscode/

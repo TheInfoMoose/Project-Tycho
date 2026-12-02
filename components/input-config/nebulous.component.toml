@@ -1,0 +1,17 @@
+id = "input-config"
+name = "Input & Keymap Configuration"
+relative_path = "components/input-config"
+component_type = "custom"
+description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river (provisional Phase 1) and optional Wayland compositor adapters."
+tech_stack = [
+    "wayland",
+    "xkb",
+]
+tags = [
+    "plumbing",
+    "wayland",
+    "input",
+    "placeholder",
+]
+flags = ["placeholder"]
+files = []

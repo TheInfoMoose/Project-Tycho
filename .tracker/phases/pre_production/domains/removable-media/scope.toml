@@ -1,0 +1,20 @@
+[scope]
+id = "removable-media"
+target = "components/removable-media"
+tech_stack = [
+    "dbus",
+    "udisks2",
+]
+description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in Yazi."
+bound_component = "removable-media"
+
+[items]
+bugs = []
+features = []
+
+[[items.tasks]]
+id = "TASK-0021"
+title = "Research: Removable Media Automount (removable-media) udiskie/gvfs integration"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T03:08:31Z"

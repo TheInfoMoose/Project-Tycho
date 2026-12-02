@@ -1,0 +1,13 @@
+[scope]
+id = "input-config"
+target = "components/input-config"
+tech_stack = [
+    "wayland",
+    "xkb",
+]
+description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river and cosmic-comp."
+bound_component = "input-config"
+
+[items]
+bugs = []
+features = []

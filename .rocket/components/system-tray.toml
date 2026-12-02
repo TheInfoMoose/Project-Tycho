@@ -1,0 +1,35 @@
+id = "system-tray"
+name = "System Tray (SNI)"
+kind = "integration"
+description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
+relative_path = "components/system-tray"
+tags = [
+    "ui",
+    "dbus",
+    "tray",
+    "sni",
+    "placeholder",
+]
+tech_stack = [
+    "dbus",
+    "rust",
+]
+files = []
+flags = [
+    "placeholder",
+    "needs-decision",
+]
+
+[position]
+col = 4
+row = 2
+
+[[features]]
+id = "system_tray_f1"
+title = "Evaluate StatusNotifierItem (SNI) tray in bar/popover vs. explicit feature-budget exclusion"
+pushed = false
+
+[[external_tasks]]
+external_id = "TASK-0020"
+title = "Research: System Tray (system-tray) SNI support vs. feature budget decision"
+status = "pending"
