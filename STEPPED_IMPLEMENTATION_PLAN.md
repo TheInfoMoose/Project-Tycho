@@ -1299,6 +1299,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2A: Suppress Orphan Key Releases, Enforce Deterministic Z-Order & Isolate `Meta+BTN_LEFT` Drag (`BUG-0020`, `BUG-0023`, `BUG-0024`)
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -1366,6 +1367,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2B: Honor Pre-Commit Fullscreen, Fix HiDPI Logical `resize_output` & Verify Layer-Shell Stack (`BUG-0021`, `BUG-0022`, `BUG-0025`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -1433,6 +1435,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2C: Implement Unified Virtual Keyboard, Virtual Pointer & Seat Touch Pipeline (`FEAT-0024`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
