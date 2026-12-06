@@ -5,6 +5,9 @@ use tycho_tiler::{Direction, Edge, KeyModEdge, SnapMode, ZonePreset};
 
 use crate::ipc::IpcEvent;
 
+/// Linux input event code for the primary (left) pointer button.
+pub const BTN_LEFT: u32 = 0x110;
+
 /// High-level compositor actions produced by [`InputRouter`] from unified keyboard input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CompositorAction {
@@ -47,6 +50,7 @@ pub struct InputOutcome {
 pub struct InputRouter {
     modifiers: ModifierState,
     held_edges: Vec<KeyModEdge>,
+    consumed_edge_keys: HashSet<KeyModEdge>,
     sticky_mod_active: bool,
     pointer_position: (f64, f64),
     pressed_buttons: HashSet<u32>,
@@ -128,6 +132,7 @@ impl InputRouter {
                 if self.modifiers.logo {
                     self.held_edges.retain(|&existing| existing != edge_key);
                     self.held_edges.push(edge_key);
+                    self.consumed_edge_keys.insert(edge_key);
                     true
                 } else {
                     false
@@ -135,7 +140,8 @@ impl InputRouter {
             } else {
                 let prev_len = self.held_edges.len();
                 self.held_edges.retain(|&existing| existing != edge_key);
-                self.held_edges.len() < prev_len
+                let was_consumed = self.consumed_edge_keys.remove(&edge_key);
+                was_consumed || self.held_edges.len() < prev_len
             };
             return InputOutcome {
                 action: None,
@@ -402,5 +408,25 @@ mod tests {
         let extra_release_w = router.handle_key(Keysym::new(keysyms::KEY_w), false, meta());
         assert!(!extra_release_w.consumed);
         assert_eq!(extra_release_w.action, None);
+
+        // Meta-first release: Meta + W pressed, Meta released (clears active_edge), then W released
+        // must still be consumed so no orphan release leaks to clients.
+        let press_w2 = router.handle_key(Keysym::new(keysyms::KEY_w), true, meta());
+        assert!(press_w2.consumed);
+        assert_eq!(router.active_edge(), Some(Edge::Top));
+        let _ = router.update_modifiers(ModifierState::default());
+        assert_eq!(router.active_edge(), None);
+        let release_w_after_meta =
+            router.handle_key(Keysym::new(keysyms::KEY_w), false, ModifierState::default());
+        assert!(release_w_after_meta.consumed);
+        assert_eq!(release_w_after_meta.action, None);
+
+        // Plain W pressed without Meta and released must never be consumed.
+        let plain_press =
+            router.handle_key(Keysym::new(keysyms::KEY_w), true, ModifierState::default());
+        assert!(!plain_press.consumed);
+        let plain_release =
+            router.handle_key(Keysym::new(keysyms::KEY_w), false, ModifierState::default());
+        assert!(!plain_release.consumed);
     }
 }

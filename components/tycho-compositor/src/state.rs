@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,7 +32,7 @@ use smithay::wayland::socket::ListeningSocketSource;
 use thiserror::Error;
 use tycho_tiler::{Edge, PixelRect, TileId};
 
-use crate::input::{CompositorAction, InputRouter, ModifierState};
+use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{IpcError, IpcEvent, IpcServer};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 
@@ -102,6 +102,8 @@ pub struct TychoCompositorState {
     surface_to_tile: HashMap<ObjectId, TileId>,
     tile_to_window: HashMap<TileId, Window>,
     floating_drag: Option<FloatingDragState>,
+    intercepted_keycodes: HashSet<Keycode>,
+    floating_z_order: Vec<TileId>,
 }
 
 impl TychoCompositorState {
@@ -182,6 +184,8 @@ impl TychoCompositorState {
             surface_to_tile: HashMap::new(),
             tile_to_window: HashMap::new(),
             floating_drag: None,
+            intercepted_keycodes: HashSet::new(),
+            floating_z_order: Vec::new(),
         }
     }
 
@@ -335,6 +339,7 @@ impl TychoCompositorState {
             {
                 self.floating_drag = None;
             }
+            self.floating_z_order.retain(|&id| id != tile_id);
             if let Some(window) = self.tile_to_window.remove(&tile_id) {
                 self.space.unmap_elem(&window);
             }
@@ -342,6 +347,40 @@ impl TychoCompositorState {
             self.refresh_keyboard_focus();
             self.broadcast_focus_changed();
             self.request_redraw();
+        }
+    }
+
+    fn active_workspace_windows_back_to_front(&self) -> Vec<(TileId, Window)> {
+        let active_ws = self.workspaces.active_workspace();
+        let focused = self.workspaces.focused_window();
+        let mut active: Vec<(TileId, Window)> = self
+            .tile_to_window
+            .iter()
+            .filter(|(&id, _)| self.workspaces.window_workspace(id) == Some(active_ws))
+            .map(|(&id, window)| (id, window.clone()))
+            .collect();
+
+        active.sort_by_key(|(tile_id, _)| {
+            let tier: u8 = match self.workspaces.window_mode(*tile_id) {
+                Some(WindowMode::Tiled) | None => 0,
+                Some(WindowMode::Floating(_)) => 1,
+                Some(WindowMode::Fullscreen { .. }) => 2,
+            };
+            let is_focused = focused == Some(*tile_id);
+            let float_rank = if tier == 1 {
+                self.floating_z_order.iter().position(|&id| id == *tile_id)
+            } else {
+                None
+            };
+            (tier, is_focused, float_rank, tile_id.0)
+        });
+
+        active
+    }
+
+    fn reapply_active_workspace_z_order(&mut self) {
+        for (_, window) in self.active_workspace_windows_back_to_front() {
+            self.space.raise_element(&window, false);
         }
     }
 
@@ -374,6 +413,7 @@ impl TychoCompositorState {
                     Point::<i32, Logical>::from((rect.x, rect.y)),
                     false,
                 );
+                self.reapply_active_workspace_z_order();
             } else {
                 self.space.unmap_elem(&window);
             }
@@ -382,29 +422,28 @@ impl TychoCompositorState {
     }
 
     /// Synchronizes [`Space`] so it contains only windows belonging to the active
-    /// workspace, positioned at their committed `(rect.x, rect.y)` coordinates.
+    /// workspace, positioned at their committed `(rect.x, rect.y)` coordinates in
+    /// deterministic `Tiled -> Floating -> Fullscreen` back-to-front z-order.
     pub fn sync_active_workspace_space(&mut self) {
         let active_ws = self.workspaces.active_workspace();
-        let tracked: Vec<(TileId, Window)> = self
+        let inactive: Vec<Window> = self
             .tile_to_window
             .iter()
-            .map(|(&id, window)| (id, window.clone()))
+            .filter(|(&id, _)| self.workspaces.window_workspace(id) != Some(active_ws))
+            .map(|(_, window)| window.clone())
             .collect();
 
-        for (tile_id, window) in tracked {
-            if self.workspaces.window_workspace(tile_id) == Some(active_ws) {
-                let rect = self
-                    .workspaces
-                    .window_rect(tile_id)
-                    .unwrap_or_else(|| self.workspaces.usable_area());
-                self.space.map_element(
-                    window,
-                    Point::<i32, Logical>::from((rect.x, rect.y)),
-                    false,
-                );
-            } else {
-                self.space.unmap_elem(&window);
-            }
+        for window in inactive {
+            self.space.unmap_elem(&window);
+        }
+
+        for (tile_id, window) in self.active_workspace_windows_back_to_front() {
+            let rect = self
+                .workspaces
+                .window_rect(tile_id)
+                .unwrap_or_else(|| self.workspaces.usable_area());
+            self.space
+                .map_element(window, Point::<i32, Logical>::from((rect.x, rect.y)), false);
         }
     }
 
@@ -530,6 +569,11 @@ impl TychoCompositorState {
             }
         };
 
+        let active_workspace = self.workspaces.active_workspace();
+        if active_workspace != prev_workspace {
+            self.floating_drag = None;
+        }
+
         for &(tile_id, _, rect) in &commits {
             self.apply_window_rect(tile_id, rect);
         }
@@ -538,7 +582,6 @@ impl TychoCompositorState {
         self.refresh_keyboard_focus();
         self.request_redraw();
 
-        let active_workspace = self.workspaces.active_workspace();
         if !commits.is_empty() || active_workspace != prev_workspace {
             self.broadcast_ipc_event(&IpcEvent::WorkspaceChanged {
                 active: active_workspace,
@@ -610,10 +653,20 @@ impl TychoCompositorState {
                 if let Some(ipc_event) = outcome.ipc_event {
                     state.broadcast_ipc_event(&ipc_event);
                 }
-                if outcome.consumed {
-                    FilterResult::Intercept(outcome.action)
+                if pressed {
+                    if outcome.consumed {
+                        state.intercepted_keycodes.insert(key_code);
+                        FilterResult::Intercept(outcome.action)
+                    } else {
+                        FilterResult::Forward
+                    }
                 } else {
-                    FilterResult::Forward
+                    let was_intercepted = state.intercepted_keycodes.remove(&key_code);
+                    if outcome.consumed || was_intercepted {
+                        FilterResult::Intercept(outcome.action)
+                    } else {
+                        FilterResult::Forward
+                    }
                 }
             },
         );
@@ -683,6 +736,7 @@ impl TychoCompositorState {
             {
                 self.floating_drag = None;
             }
+            return;
         }
 
         let location = Point::<f64, Logical>::from(pos);
@@ -723,56 +777,74 @@ impl TychoCompositorState {
         self.input_router
             .handle_pointer_button(button_code, pressed);
 
+        let mut suppress_client_button = self.floating_drag.is_some();
+
         if pressed {
-            let pos_tuple = self.input_router.pointer_position();
-            let pos = Point::<f64, Logical>::from(pos_tuple);
-            if self.layer_surface_under(pos).is_none() {
-                let clicked_window = self
-                    .space
-                    .element_under(pos)
-                    .map(|(window, _)| window.clone());
-                if let Some(window) = clicked_window {
-                    if let Some(tile_id) = window
-                        .toplevel()
-                        .and_then(|toplevel| self.tile_id_for_surface(toplevel))
-                    {
-                        let focus_changed = self.workspaces.focus_window(tile_id);
-                        self.space.raise_element(&window, true);
-                        if focus_changed {
-                            self.refresh_keyboard_focus();
-                            self.broadcast_focus_changed();
+            if self.floating_drag.is_none() {
+                let pos_tuple = self.input_router.pointer_position();
+                let pos = Point::<f64, Logical>::from(pos_tuple);
+                if self.layer_surface_under(pos).is_none() {
+                    let clicked_window = self
+                        .space
+                        .element_under(pos)
+                        .map(|(window, _)| window.clone());
+                    if let Some(window) = clicked_window {
+                        if let Some(tile_id) = window
+                            .toplevel()
+                            .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+                        {
+                            let focus_changed = self.workspaces.focus_window(tile_id);
+                            if matches!(
+                                self.workspaces.window_mode(tile_id),
+                                Some(WindowMode::Floating(_))
+                            ) {
+                                self.floating_z_order.retain(|&id| id != tile_id);
+                                self.floating_z_order.push(tile_id);
+                            }
+                            self.space.raise_element(&window, true);
+                            self.reapply_active_workspace_z_order();
                             self.request_redraw();
-                        }
-                        if self.input_router.modifiers().logo {
-                            if let Some(WindowMode::Floating(rect)) =
-                                self.workspaces.window_mode(tile_id)
-                            {
-                                self.floating_drag = Some(FloatingDragState {
-                                    tile_id,
-                                    start_pointer: pos_tuple,
-                                    start_rect: rect,
-                                });
+                            if focus_changed {
+                                self.refresh_keyboard_focus();
+                                self.broadcast_focus_changed();
+                            }
+                            if button_code == BTN_LEFT && self.input_router.modifiers().logo {
+                                if let Some(WindowMode::Floating(rect)) =
+                                    self.workspaces.window_mode(tile_id)
+                                {
+                                    self.floating_drag = Some(FloatingDragState {
+                                        tile_id,
+                                        start_pointer: pos_tuple,
+                                        start_rect: rect,
+                                    });
+                                    suppress_client_button = true;
+                                }
                             }
                         }
                     }
                 }
             }
-        } else if !self.input_router.is_pointer_dragging() {
+        } else if self.floating_drag.is_some()
+            && (button_code == BTN_LEFT || !self.input_router.is_pointer_dragging())
+        {
             self.floating_drag = None;
+            suppress_client_button = true;
         }
 
-        if let Some(pointer) = self.seat.get_pointer() {
-            let serial = SERIAL_COUNTER.next_serial();
-            pointer.button(
-                self,
-                &ButtonEvent {
-                    button: button_code,
-                    state,
-                    serial,
-                    time: time_msec,
-                },
-            );
-            pointer.frame(self);
+        if !suppress_client_button {
+            if let Some(pointer) = self.seat.get_pointer() {
+                let serial = SERIAL_COUNTER.next_serial();
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button: button_code,
+                        state,
+                        serial,
+                        time: time_msec,
+                    },
+                );
+                pointer.frame(self);
+            }
         }
     }
 
@@ -904,6 +976,10 @@ impl TychoCompositorState {
 
         let workspace_changed = self.workspaces.active_workspace() != prev_workspace;
         let focus_changed = self.workspaces.focused_window() != prev_focused;
+
+        if workspace_changed {
+            self.floating_drag = None;
+        }
 
         if workspace_changed || geometry_changed {
             self.sync_active_workspace_space();
@@ -1699,6 +1775,7 @@ mod tests {
             pointer: Option<wl_pointer::WlPointer>,
             received_keys: Vec<(u32, u32)>,
             received_buttons: Vec<(u32, u32)>,
+            received_motions: Vec<(f64, f64)>,
         }
 
         impl Dispatch<wl_registry::WlRegistry, ()> for InputTestClient {
@@ -1862,13 +1939,22 @@ mod tests {
                 _conn: &Connection,
                 _qh: &QueueHandle<Self>,
             ) {
-                if let wl_pointer::Event::Button {
-                    button,
-                    state: btn_state,
-                    ..
-                } = event
-                {
-                    state.received_buttons.push((button, u32::from(btn_state)));
+                match event {
+                    wl_pointer::Event::Button {
+                        button,
+                        state: btn_state,
+                        ..
+                    } => {
+                        state.received_buttons.push((button, u32::from(btn_state)));
+                    }
+                    wl_pointer::Event::Motion {
+                        surface_x,
+                        surface_y,
+                        ..
+                    } => {
+                        state.received_motions.push((surface_x, surface_y));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -2103,8 +2189,21 @@ mod tests {
         assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 1));
         assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Pressed, 2));
         assert!(state.process_seat_key_input(Keycode::new(XKB_UP), KeyState::Pressed, 3));
-        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 4));
-        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 5));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_UP), KeyState::Released, 4));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 5));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 6));
+
+        // Meta + Up press & release must suppress orphan Up release.
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 7));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_UP), KeyState::Pressed, 8));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_UP), KeyState::Released, 9));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 10));
+
+        // Meta-first chord release: release Super_L BEFORE W -> W release must still be intercepted.
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 11));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Pressed, 12));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 13));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 14));
 
         roundtrip(
             &mut display,
@@ -2119,13 +2218,13 @@ mod tests {
                 .received_keys
                 .iter()
                 .all(|&(evdev_key, _)| evdev_key != 17 && evdev_key != 103),
-            "Meta + W + Up chord keys must not leak to client; received: {:?}",
+            "Meta + W + Up chord keys and releases must not leak to client; received: {:?}",
             client.received_keys
         );
 
         // Plain `a` press & release MUST be delivered to the focused client.
-        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Pressed, 6));
-        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Released, 7));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Pressed, 15));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Released, 16));
         roundtrip(
             &mut display,
             &mut state,
@@ -2191,11 +2290,37 @@ mod tests {
         let grab_x = f64::from(float_start.x) + 20.0;
         let grab_y = f64::from(float_start.y) + 20.0;
         state.handle_pointer_motion_logical((grab_x, grab_y), 22);
-        state.handle_pointer_button(0x110, ButtonState::Pressed, 23);
+
+        // Meta + right-click (0x111) must NOT start floating_drag.
+        const BTN_RIGHT: u32 = 0x111;
+        state.handle_pointer_button(BTN_RIGHT, ButtonState::Pressed, 23);
+        assert!(
+            state.floating_drag.is_none(),
+            "Meta + right-click (0x111) must not initiate floating_drag"
+        );
+        state.handle_pointer_button(BTN_RIGHT, ButtonState::Released, 24);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            client.received_buttons.contains(&(BTN_RIGHT, 1)),
+            "non-BTN_LEFT click must still reach client"
+        );
+
+        // Clear recorded client pointer events before starting Meta + BTN_LEFT drag.
+        client.received_buttons.clear();
+        client.received_motions.clear();
+
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 25);
+        assert!(state.floating_drag.is_some());
 
         // Drag so proposed x = 8 (within 16px magnetic threshold of left output edge x = 0).
         let target_dx = 8 - float_start.x;
-        state.handle_pointer_motion_delta((f64::from(target_dx), 0.0), 24);
+        state.handle_pointer_motion_delta((f64::from(target_dx), 0.0), 26);
         let snapped_rect = state
             .workspaces
             .window_rect(tile1)
@@ -2206,12 +2331,414 @@ mod tests {
         );
 
         // Release pointer button -> ends floating drag grab; subsequent motion must not move tile1.
-        state.handle_pointer_button(0x110, ButtonState::Released, 25);
-        state.handle_pointer_motion_delta((100.0, 50.0), 26);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 27);
+        assert!(state.floating_drag.is_none());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            client.received_buttons.is_empty(),
+            "Meta + BTN_LEFT drag press/release must not forward button events to client; got {:?}",
+            client.received_buttons
+        );
+        assert!(
+            client.received_motions.is_empty(),
+            "Meta + BTN_LEFT drag must not forward pointer motion to client; got {:?}",
+            client.received_motions
+        );
+
+        state.handle_pointer_motion_delta((100.0, 50.0), 28);
         assert_eq!(
             state.workspaces.window_rect(tile1),
             Some(snapped_rect),
             "floating window must stay stationary after pointer button release"
+        );
+
+        // Starting a Meta + BTN_LEFT drag and switching workspace cancels floating_drag cleanly.
+        let drag2_x = f64::from(snapped_rect.x) + 20.0;
+        let drag2_y = f64::from(snapped_rect.y) + 20.0;
+        state.handle_pointer_motion_logical((drag2_x, drag2_y), 29);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 30);
+        assert!(
+            state.floating_drag.is_some(),
+            "Meta + BTN_LEFT on floating window must start drag"
+        );
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(2));
+        assert!(
+            state.floating_drag.is_none(),
+            "switching workspaces must cancel active floating_drag"
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_sync_preserves_tiled_floating_fullscreen_z_order() {
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        #[derive(Default)]
+        struct ZOrderTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for ZOrderTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ZOrderTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<ZOrderTestClient>,
+            client: &mut ZOrderTestClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("z-order-sync");
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, None);
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<ZOrderTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = ZOrderTestClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        let buf_w = 1200i32;
+        let buf_h = 600i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let shm_path = dir.join("shm-zorder.bin");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm backing file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm backing file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &qh, ());
+        let buf1 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf2 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf3 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        // Map three windows on workspace 1: tile1 (Tiled), tile2 (Floating), tile3 (Fullscreen).
+        let s1 = compositor.create_surface(&qh, ());
+        let x1 = wm_base.get_xdg_surface(&s1, &qh, ());
+        let t1 = x1.get_toplevel(&qh, ());
+        t1.set_app_id("org.example.tiled".to_string());
+        s1.commit();
+
+        let s2 = compositor.create_surface(&qh, ());
+        let x2 = wm_base.get_xdg_surface(&s2, &qh, ());
+        let t2 = x2.get_toplevel(&qh, ());
+        t2.set_app_id("org.example.floating".to_string());
+        s2.commit();
+
+        let s3 = compositor.create_surface(&qh, ());
+        let x3 = wm_base.get_xdg_surface(&s3, &qh, ());
+        let t3 = x3.get_toplevel(&qh, ());
+        t3.set_app_id("org.example.fullscreen".to_string());
+        s3.commit();
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        s1.attach(Some(&buf1), 0, 0);
+        s1.commit();
+        s2.attach(Some(&buf2), 0, 0);
+        s2.commit();
+        s3.attach(Some(&buf3), 0, 0);
+        s3.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let tile1 = TileId(1);
+        let tile2 = TileId(2);
+        let tile3 = TileId(3);
+
+        // Toggle tile2 -> Floating, tile3 -> Fullscreen; keep tile1 -> Tiled.
+        assert!(state.workspaces.focus_window(tile2));
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        assert!(matches!(
+            state.workspaces.window_mode(tile2),
+            Some(WindowMode::Floating(_))
+        ));
+
+        assert!(state.workspaces.focus_window(tile3));
+        let _ = state.apply_action(CompositorAction::ToggleFullscreen);
+        assert!(matches!(
+            state.workspaces.window_mode(tile3),
+            Some(WindowMode::Fullscreen { .. })
+        ));
+        assert!(matches!(
+            state.workspaces.window_mode(tile1),
+            Some(WindowMode::Tiled)
+        ));
+
+        // Switch away to workspace 2 and back to workspace 1.
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(2));
+        assert_eq!(state.space.elements().len(), 0);
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(1));
+
+        // Resize the tiled window via apply_window_rect; it must NOT bury Floating or Fullscreen.
+        let tiled_rect = state
+            .workspaces
+            .window_rect(tile1)
+            .expect("tile1 must have a rect");
+        state.apply_window_rect(
+            tile1,
+            PixelRect {
+                width: tiled_rect.width.saturating_sub(20),
+                ..tiled_rect
+            },
+        );
+
+        let z_order: Vec<TileId> = state
+            .space
+            .elements()
+            .filter_map(|w| {
+                w.toplevel()
+                    .and_then(|toplevel| state.tile_id_for_surface(toplevel))
+            })
+            .collect();
+        assert_eq!(
+            z_order,
+            vec![tile1, tile2, tile3],
+            "Space back-to-front order must place Tiled below Floating and Floating below Fullscreen"
+        );
+
+        // Clicking an already-focused window must still mark needs_redraw() == true.
+        state.space.refresh();
+        let _ = state.take_needs_redraw();
+        assert!(!state.needs_redraw());
+        assert_eq!(state.workspaces.focused_window(), Some(tile3));
+        state.handle_pointer_motion_logical((50.0, 50.0), 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        assert!(
+            state.needs_redraw(),
+            "clicking an already-focused Space window must set needs_redraw() == true"
         );
 
         drop(state);
