@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::{error, info};
+use tycho_compositor::drm_backend::{run_drm_compositor, DrmBackendConfig};
 use tycho_compositor::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
 use tycho_compositor::state::{check_init_headless, init_headless_compositor};
 
@@ -150,12 +151,19 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
 fn run_winit(args: &CliArgs) -> Result<(), String> {
     use calloop::generic::Generic;
     use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
+    use smithay::backend::input::{
+        AbsolutePositionEvent, ButtonState, Event as InputEventTrait, InputEvent, KeyState,
+        KeyboardKeyEvent, PointerButtonEvent,
+    };
     use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::winit::{self, WinitEvent};
     use smithay::desktop::space::render_output;
+    use smithay::input::keyboard::FilterResult;
     use smithay::reexports::wayland_server::Display;
+    use smithay::utils::{Logical, Size, SERIAL_COUNTER};
     use smithay::wayland::socket::ListeningSocketSource;
+    use tycho_compositor::input::{CompositorAction, ModifierState};
     use tycho_compositor::ipc::IpcServer;
     use tycho_compositor::state::TychoCompositorState;
 
@@ -265,7 +273,65 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
             WinitEvent::CloseRequested => {
                 state.running = false;
             }
-            WinitEvent::Focus(_) | WinitEvent::Input(_) => {}
+            WinitEvent::Input(input_event) => match input_event {
+                InputEvent::Keyboard { event } => {
+                    let key_state = event.state();
+                    let pressed = key_state == KeyState::Pressed;
+                    let serial = SERIAL_COUNTER.next_serial();
+                    let time = event.time_msec();
+                    let key_code = event.key_code();
+
+                    let intercepted = state.seat.get_keyboard().and_then(|keyboard| {
+                        keyboard.input::<CompositorAction, _>(
+                            state,
+                            key_code,
+                            key_state,
+                            serial,
+                            time,
+                            |state, modifiers, handle| {
+                                let mod_state = ModifierState {
+                                    logo: modifiers.logo,
+                                    shift: modifiers.shift,
+                                    ctrl: modifiers.ctrl,
+                                    alt: modifiers.alt,
+                                    caps_lock: modifiers.caps_lock,
+                                    num_lock: modifiers.num_lock,
+                                };
+                                let outcome = state.input_router.handle_key(
+                                    handle.modified_sym(),
+                                    pressed,
+                                    mod_state,
+                                );
+                                if let Some(ipc_event) = outcome.ipc_event {
+                                    state.broadcast_ipc_event(&ipc_event);
+                                }
+                                match outcome.action {
+                                    Some(action) => FilterResult::Intercept(action),
+                                    None => FilterResult::Forward,
+                                }
+                            },
+                        )
+                    });
+
+                    if let Some(action) = intercepted {
+                        let _ = state.apply_action(action);
+                    }
+                }
+                InputEvent::PointerMotionAbsolute { event } => {
+                    let (w, h) = state.workspaces.output_dimensions();
+                    let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                    let pos = event.position_transformed(size);
+                    state.input_router.handle_pointer_motion(pos.x, pos.y);
+                }
+                InputEvent::PointerButton { event } => {
+                    state.input_router.handle_pointer_button(
+                        event.button_code(),
+                        event.state() == ButtonState::Pressed,
+                    );
+                }
+                _ => {}
+            },
+            WinitEvent::Focus(_) => {}
         })
         .map_err(|err| format!("failed to register winit event source: {err}"))?;
 
@@ -333,9 +399,11 @@ fn main() -> ExitCode {
     let result = match args.backend {
         Backend::Headless => run_headless(&args),
         Backend::Winit => run_winit(&args),
-        Backend::Drm => {
-            Err("DRM/KMS backend is scheduled for STEP 1E (`--features drm-kms`)".to_string())
-        }
+        Backend::Drm => run_drm_compositor(DrmBackendConfig {
+            output_profiles: Vec::new(),
+            ipc_socket_path: Some(args.socket.clone()),
+        })
+        .map_err(|err| err.to_string()),
     };
 
     match result {
