@@ -24,12 +24,14 @@ row = 0
 [[features]]
 id = "session_entry_f1"
 title = "Greeter (greetd + ReGreet) handoff, tycho-compositor + audio-media + plumbing launch, systemd --user/D-Bus env propagation, and tycho-control startup wiring"
-pushed = false
+pushed = true
+external_id = "FEAT-0020"
 
 [[features]]
 id = "session_entry_f2"
 title = "Startup profile command launcher coordinating with tycho-compositor IPC"
-pushed = false
+pushed = true
+external_id = "FEAT-0021"
 
 [[external_tasks]]
 external_id = "TASK-0007"

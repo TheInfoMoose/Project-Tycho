@@ -1,7 +1,7 @@
 name = "Project-Tycho"
 description = "Lightweight keyboard- and mouse-driven Wayland desktop environment built around custom Smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps), decoupled greetd + ReGreet login, GTK 4 first shell chrome, and tycho-control slot architecture targeting NovOS amd64/arm64."
 theme = "crt_amber"
-active_adapters = []
+active_adapters = ["nebulous"]
 
 [grid]
 cols = 8

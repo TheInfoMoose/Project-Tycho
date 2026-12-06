@@ -1,0 +1,17 @@
+[item]
+id = "FEAT-0009"
+type = "feature"
+title = "tycho-control to tycho-compositor XKB keymap, repeat rate, libinput pointer accel/sensitivity, and optional fcitx5 IME config"
+status = "open"
+severity = "medium"
+scope_ref = "input-config"
+created_at = "2026-12-06T04:57:02Z"
+updated_at = "2026-12-06T04:57:02Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

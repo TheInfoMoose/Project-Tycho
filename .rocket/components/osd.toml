@@ -15,9 +15,8 @@ tech_stack = [
     "wayland",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
+external_tasks = []
 
 [position]
 col = 5
@@ -26,4 +25,5 @@ row = 1
 [[features]]
 id = "osd_f1"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
-pushed = false
+pushed = true
+external_id = "FEAT-0014"

@@ -22,7 +22,8 @@ row = 0
 [[features]]
 id = "desktop_f1"
 title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
-pushed = false
+pushed = true
+external_id = "FEAT-0006"
 
 [[external_tasks]]
 external_id = "TASK-0003"

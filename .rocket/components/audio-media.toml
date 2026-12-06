@@ -16,15 +16,15 @@ tech_stack = [
     "dbus",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
+external_tasks = []
 
 [position]
-col = 3
-row = 3
+col = 2
+row = 4
 
 [[features]]
 id = "audio_media_f1"
 title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
-pushed = false
+pushed = true
+external_id = "FEAT-0001"

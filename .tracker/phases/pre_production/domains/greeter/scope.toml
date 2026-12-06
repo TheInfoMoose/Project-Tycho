@@ -1,0 +1,20 @@
+[scope]
+id = "greeter"
+target = "components/greeter"
+tech_stack = [
+    "rust",
+    "gtk4",
+    "pam",
+    "wayland",
+]
+description = "Decoupled pre-login greeter integrating greetd and ReGreet (GTK 4) with PAM session and keyring handoff to session-entry and keyring-secrets."
+
+[items]
+bugs = []
+
+[[items.features]]
+id = "FEAT-0008"
+title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"

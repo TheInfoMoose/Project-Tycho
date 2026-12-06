@@ -1,0 +1,17 @@
+[item]
+id = "FEAT-0023"
+type = "feature"
+title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
+status = "open"
+severity = "medium"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-06T04:57:02Z"
+updated_at = "2026-12-06T04:57:02Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

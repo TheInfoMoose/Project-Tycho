@@ -1,0 +1,13 @@
+[scope]
+id = "osd"
+target = "components/osd"
+tech_stack = [
+    "rust",
+    "gtk4",
+    "wayland",
+]
+description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire, backlight, and tycho-compositor IPC."
+
+[items]
+bugs = []
+features = []

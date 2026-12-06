@@ -1,0 +1,14 @@
+[scope]
+id = "tycho-compositor"
+target = "components/tycho-compositor"
+tech_stack = [
+    "rust",
+    "smithay",
+    "wayland",
+    "drm",
+]
+description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
+
+[items]
+bugs = []
+features = []

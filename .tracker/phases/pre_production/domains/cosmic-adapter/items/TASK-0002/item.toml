@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0002"
 type = "task"
 title = "Implement Cosmic-Comp Adapter (cosmic-adapter) component"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "cosmic-adapter"
 created_at = "2026-11-24T02:53:14Z"
-updated_at = "2026-11-24T02:53:14Z"
+updated_at = "2026-12-06T04:57:27Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "a5a1afb"
+summary = "Superseded and retired by Decision D1 (pivot to custom Smithay tycho-compositor); cosmic-adapter removed in STEP 0D."

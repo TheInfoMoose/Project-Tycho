@@ -17,9 +17,7 @@ tech_stack = [
     "wayland",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
 col = 0
@@ -28,7 +26,8 @@ row = 5
 [[features]]
 id = "portals_polkit_f1"
 title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast capture backend for tycho-compositor and Polkit auth agent"
-pushed = false
+pushed = true
+external_id = "FEAT-0015"
 
 [[external_tasks]]
 external_id = "TASK-0014"

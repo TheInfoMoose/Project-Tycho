@@ -124,6 +124,31 @@ id = "tycho-control"
 type = "rust_crate"
 path = "domains/tycho-control"
 
+[[scopes.manifest]]
+id = "audio-media"
+type = "rust_crate"
+path = "domains/audio-media"
+
+[[scopes.manifest]]
+id = "greeter"
+type = "rust_crate"
+path = "domains/greeter"
+
+[[scopes.manifest]]
+id = "notifications"
+type = "rust_crate"
+path = "domains/notifications"
+
+[[scopes.manifest]]
+id = "osd"
+type = "rust_crate"
+path = "domains/osd"
+
+[[scopes.manifest]]
+id = "tycho-compositor"
+type = "rust_crate"
+path = "domains/tycho-compositor"
+
 [summary]
 total_items = 0
 completed_items = 0

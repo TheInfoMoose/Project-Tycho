@@ -26,7 +26,8 @@ row = 1
 [[features]]
 id = "bar_f1"
 title = "GTK 4 wlr-layer-shell status bar with tycho-compositor IPC workspaces, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray"
-pushed = false
+pushed = true
+external_id = "FEAT-0002"
 
 [[external_tasks]]
 external_id = "TASK-0001"

@@ -10,7 +10,13 @@ bound_component = "bar"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0002"
+title = "GTK 4 wlr-layer-shell status bar with tycho-compositor IPC workspaces, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0001"

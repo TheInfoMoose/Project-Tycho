@@ -15,6 +15,6 @@ features = []
 [[items.tasks]]
 id = "TASK-0002"
 title = "Implement Cosmic-Comp Adapter (cosmic-adapter) component"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T02:53:14Z"

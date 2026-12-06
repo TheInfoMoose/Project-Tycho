@@ -1,0 +1,14 @@
+[scope]
+id = "notifications"
+target = "components/notifications"
+tech_stack = [
+    "rust",
+    "gtk4",
+    "dbus",
+    "wayland",
+]
+description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
+
+[items]
+bugs = []
+features = []

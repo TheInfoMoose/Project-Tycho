@@ -10,13 +10,9 @@ tags = [
     "phase-3",
     "placeholder",
 ]
-tech_stack = [
-    "wayland",
-]
+tech_stack = ["wayland"]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
 col = 4
@@ -25,7 +21,8 @@ row = 5
 [[features]]
 id = "clipboard_f1"
 title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
-pushed = false
+pushed = true
+external_id = "FEAT-0003"
 
 [[external_tasks]]
 external_id = "TASK-0010"

@@ -22,7 +22,8 @@ row = 0
 [[features]]
 id = "tui_suite_f1"
 title = "Optional keyboard-first TUI companion slots with unpinned defaults compiled by tycho-control"
-pushed = false
+pushed = true
+external_id = "FEAT-0022"
 
 [[external_tasks]]
 external_id = "TASK-0008"

@@ -15,18 +15,17 @@ tech_stack = [
     "udisks2",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
-col = 6
-row = 2
+col = 7
+row = 4
 
 [[features]]
 id = "removable_media_f1"
 title = "Headless udisks2 + Polkit USB/external drive automount and safe ejection"
-pushed = false
+pushed = true
+external_id = "FEAT-0018"
 
 [[external_tasks]]
 external_id = "TASK-0021"

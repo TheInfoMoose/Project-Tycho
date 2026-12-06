@@ -9,12 +9,8 @@ tags = [
     "rust",
     "phase-1",
 ]
-tech_stack = [
-    "rust",
-]
-files = [
-    "TILER_SPEC.md",
-]
+tech_stack = ["rust"]
+files = ["TILER_SPEC.md"]
 flags = []
 
 [position]
@@ -24,12 +20,14 @@ row = 4
 [[features]]
 id = "tycho_tiler_f1"
 title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
-pushed = false
+pushed = true
+external_id = "FEAT-0027"
 
 [[features]]
 id = "tycho_tiler_f2"
 title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
-pushed = false
+pushed = true
+external_id = "FEAT-0028"
 
 [[external_tasks]]
 external_id = "TASK-0009"

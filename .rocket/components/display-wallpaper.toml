@@ -10,22 +10,19 @@ tags = [
     "phase-3",
     "placeholder",
 ]
-tech_stack = [
-    "wayland",
-]
+tech_stack = ["wayland"]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
 col = 6
-row = 5
+row = 3
 
 [[features]]
 id = "display_wallpaper_f1"
 title = "Multi-aspect output profiles (32:9, 21:9, 16:9/16:10) and wlr-layer-shell background surface over tycho-compositor"
-pushed = false
+pushed = true
+external_id = "FEAT-0007"
 
 [[external_tasks]]
 external_id = "TASK-0011"

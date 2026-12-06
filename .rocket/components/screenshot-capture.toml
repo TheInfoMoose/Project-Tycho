@@ -17,18 +17,17 @@ tech_stack = [
     "shell",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
 col = 6
-row = 4
+row = 5
 
 [[features]]
 id = "screenshot_capture_f1"
 title = "zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 + PipeWire region/window/full-screen capture over tycho-compositor"
-pushed = false
+pushed = true
+external_id = "FEAT-0019"
 
 [[external_tasks]]
 external_id = "TASK-0016"

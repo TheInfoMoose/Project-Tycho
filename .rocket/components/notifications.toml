@@ -16,15 +16,15 @@ tech_stack = [
     "wayland",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
+external_tasks = []
 
 [position]
-col = 3
-row = 1
+col = 4
+row = 2
 
 [[features]]
 id = "notifications_f1"
 title = "D-Bus org.freedesktop.Notifications daemon rendered on wlr-layer-shell, GTK 4 first or slot-swappable"
-pushed = false
+pushed = true
+external_id = "FEAT-0013"

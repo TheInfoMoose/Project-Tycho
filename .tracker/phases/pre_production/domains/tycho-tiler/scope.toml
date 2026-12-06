@@ -8,7 +8,20 @@ tracked_files = ["TILER_SPEC.md"]
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0027"
+title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:03Z"
+
+[[items.features]]
+id = "FEAT-0028"
+title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:03Z"
 
 [[items.tasks]]
 id = "TASK-0009"

@@ -9,9 +9,6 @@ tracked_files = [
     "TUI_DESKTOP_SUMMARY.md",
 ]
 
-[items]
-features = []
-
 [[items.bugs]]
 id = "BUG-0001"
 title = "Baseline --out appends captures under Section 4 instead of Section 3"
@@ -32,6 +29,13 @@ title = "Root nebulous.component.toml drifted from .rocket/components/desktop.to
 status = "closed"
 severity = "medium"
 created_at = "2026-12-06T03:50:34Z"
+
+[[items.features]]
+id = "FEAT-0006"
+title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0003"

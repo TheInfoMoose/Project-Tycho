@@ -18,9 +18,7 @@ tech_stack = [
     "xdg",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
 col = 4
@@ -29,12 +27,14 @@ row = 3
 [[features]]
 id = "desktop_compat_f1"
 title = "Optional XWayland + GLAMOR bridge in tycho-compositor with DPI scaling for Steam, Proton, and legacy X11 apps"
-pushed = false
+pushed = true
+external_id = "FEAT-0004"
 
 [[features]]
 id = "desktop_compat_f2"
 title = "Unified cursor, GTK/Qt dark-mode portal, font stack, and xdg-mime default handlers"
-pushed = false
+pushed = true
+external_id = "FEAT-0005"
 
 [[external_tasks]]
 external_id = "TASK-0018"

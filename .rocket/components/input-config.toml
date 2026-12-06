@@ -16,18 +16,17 @@ tech_stack = [
     "libinput",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
 
 [position]
-col = 6
-row = 3
+col = 7
+row = 2
 
 [[features]]
 id = "input_config_f1"
 title = "tycho-control to tycho-compositor XKB keymap, repeat rate, libinput pointer accel/sensitivity, and optional fcitx5 IME config"
-pushed = false
+pushed = true
+external_id = "FEAT-0009"
 
 [[external_tasks]]
 external_id = "TASK-0019"

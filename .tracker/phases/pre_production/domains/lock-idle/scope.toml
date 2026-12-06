@@ -7,7 +7,13 @@ bound_component = "lock-idle"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0012"
+title = "ext-session-lock-v1 screen locker and ext-idle-notify-v1 idle/DPMS daemon over tycho-compositor"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0012"

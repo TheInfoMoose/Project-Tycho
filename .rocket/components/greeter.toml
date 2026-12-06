@@ -17,9 +17,8 @@ tech_stack = [
     "wayland",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = ["placeholder"]
+external_tasks = []
 
 [position]
 col = 0
@@ -28,4 +27,5 @@ row = 2
 [[features]]
 id = "greeter_f1"
 title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
-pushed = false
+pushed = true
+external_id = "FEAT-0008"

@@ -10,7 +10,13 @@ bound_component = "tui-suite"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0022"
+title = "Optional keyboard-first TUI companion slots with unpinned defaults compiled by tycho-control"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0008"
