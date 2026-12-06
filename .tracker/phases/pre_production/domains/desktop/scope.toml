@@ -124,7 +124,7 @@ created_at = "2026-12-06T05:29:00Z"
 [[items.tasks]]
 id = "TASK-0041"
 title = "Bootstrap tycho-compositor smithay core (xdg-shell, core Wayland globals, damage tracking, headless & nested winit backends) *(Carbon escalation candidate)* (FEAT-0023)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T05:29:00Z"
 

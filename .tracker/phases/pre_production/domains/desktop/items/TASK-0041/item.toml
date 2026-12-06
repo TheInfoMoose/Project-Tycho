@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0041"
 type = "task"
 title = "Bootstrap tycho-compositor smithay core (xdg-shell, core Wayland globals, damage tracking, headless & nested winit backends) *(Carbon escalation candidate)* (FEAT-0023)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T05:29:00Z"
-updated_at = "2026-12-06T05:29:00Z"
+updated_at = "2026-12-06T05:51:31Z"
 source_ref = "STEP 1D"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 5
 iteration_count = 1
+last_timer_session = "TASK-0041@2026-12-06T05:45:35Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "e2166a4"
+summary = "STEP 1D: Bootstrap `tycho-compositor` Smithay Core (`xdg-shell`, Headless & Nested `winit` Backends) (`FEAT-0023`) (phased check PASS)"
