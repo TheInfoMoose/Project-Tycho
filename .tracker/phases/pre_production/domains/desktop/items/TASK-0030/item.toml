@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0030"
 type = "task"
 title = "Reconcile 11 session/plumbing manifests, rewire .rocket/project.toml connections, and remove 5 retired components"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T02:57:15Z"
-updated_at = "2026-12-06T03:08:14Z"
+updated_at = "2026-12-06T03:32:45Z"
 source_ref = "STEP 0D"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0030@2026-12-06T03:29:40Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "a5a1afb"
+summary = "STEP 0D: Reconcile Plumbing Manifests, Rewire `.rocket/project.toml` & Retire 5 Obsolete Components (phased check PASS)"
