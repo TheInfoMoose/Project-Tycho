@@ -57,17 +57,31 @@ impl CompositorHandler for TychoCompositorState {
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
 
+        if let Some(toplevel) = self.take_pending_toplevel(surface) {
+            let _ = self.map_toplevel(toplevel);
+        } else if let Some(tile_id) = self.tile_id_for_wl_surface(surface) {
+            let app_id = with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<XdgToplevelSurfaceData>()
+                    .and_then(|data| data.lock().ok())
+                    .map(|guard| guard.app_id.clone().unwrap_or_default())
+            });
+            if let Some(app_id) = app_id {
+                if self.workspaces.set_window_app_id(tile_id, &app_id)
+                    && self.workspaces.focused_window() == Some(tile_id)
+                {
+                    self.broadcast_focus_changed();
+                }
+            }
+        }
+
         if !is_sync_subsurface(surface) {
             let mut root = surface.clone();
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            if let Some(window) = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == &root))
-                .cloned()
-            {
+            if let Some(window) = self.window_for_wl_surface(&root) {
                 window.on_commit();
             }
         }
@@ -94,6 +108,8 @@ impl CompositorHandler for TychoCompositorState {
             let output = self.output.clone();
             let _ = self.arrange_layers_and_resnap(&output);
         }
+
+        self.request_redraw();
     }
 }
 
@@ -175,7 +191,7 @@ impl XdgShellHandler for TychoCompositorState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let _ = self.map_toplevel(surface);
+        self.queue_pending_toplevel(surface);
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -229,7 +245,9 @@ impl XdgDecorationHandler for TychoCompositorState {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
-        toplevel.send_configure();
+        if !self.is_pending_toplevel(&toplevel) {
+            toplevel.send_configure();
+        }
     }
 
     fn request_mode(
@@ -240,14 +258,18 @@ impl XdgDecorationHandler for TychoCompositorState {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
-        toplevel.send_configure();
+        if !self.is_pending_toplevel(&toplevel) {
+            toplevel.send_configure();
+        }
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
-        toplevel.send_configure();
+        if !self.is_pending_toplevel(&toplevel) {
+            toplevel.send_configure();
+        }
     }
 }
 
@@ -276,6 +298,7 @@ impl WlrLayerShellHandler for TychoCompositorState {
             let _ = map.map_layer(&desktop_layer);
         }
         let _ = self.arrange_layers_and_resnap(&target_output);
+        self.request_redraw();
     }
 
     fn new_popup(&mut self, _parent: LayerSurface, popup: PopupSurface) {
@@ -298,6 +321,7 @@ impl WlrLayerShellHandler for TychoCompositorState {
             map.unmap_layer(&layer);
         }
         let _ = self.arrange_layers_and_resnap(&output);
+        self.request_redraw();
     }
 }
 
@@ -416,87 +440,651 @@ mod tests {
         }
     }
 
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct ToplevelConfigure {
+        width: i32,
+        height: i32,
+        states: Vec<u32>,
+    }
+
+    #[derive(Default)]
+    struct ProtocolTestClient {
+        compositor: Option<wayland_client::protocol::wl_compositor::WlCompositor>,
+        wm_base: Option<wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase>,
+        layer_shell: Option<
+            wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        >,
+        toplevel_configures: std::collections::HashMap<u32, Vec<ToplevelConfigure>>,
+        layer_configures: Vec<(u32, u32)>,
+    }
+
+    fn parse_toplevel_states(bytes: &[u8]) -> Vec<u32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_ne_bytes)
+            .collect()
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, ()> for ProtocolTestClient {
+        fn event(
+            state: &mut Self,
+            registry: &wl_registry::WlRegistry,
+            event: wl_registry::Event,
+            _data: &(),
+            _conn: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } = event
+            {
+                match interface.as_str() {
+                    "wl_compositor" => {
+                        state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                    }
+                    "xdg_wm_base" => {
+                        state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                    }
+                    "zwlr_layer_shell_v1" => {
+                        state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_callback::WlCallback, Arc<AtomicBool>>
+        for ProtocolTestClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_callback::WlCallback,
+            event: wayland_client::protocol::wl_callback::Event,
+            done: &Arc<AtomicBool>,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if matches!(
+                event,
+                wayland_client::protocol::wl_callback::Event::Done { .. }
+            ) {
+                done.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_compositor::WlCompositor, ()> for ProtocolTestClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_compositor::WlCompositor,
+            _event: wayland_client::protocol::wl_compositor::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_surface::WlSurface, ()> for ProtocolTestClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_surface::WlSurface,
+            _event: wayland_client::protocol::wl_surface::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase, ()>
+        for ProtocolTestClient
+    {
+        fn event(
+            _state: &mut Self,
+            wm_base: &wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase,
+            event: wayland_protocols::xdg::shell::client::xdg_wm_base::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wayland_protocols::xdg::shell::client::xdg_wm_base::Event::Ping { serial } =
+                event
+            {
+                wm_base.pong(serial);
+            }
+        }
+    }
+
+    impl Dispatch<wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface, u32>
+        for ProtocolTestClient
+    {
+        fn event(
+            _state: &mut Self,
+            xdg_surface: &wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface,
+            event: wayland_protocols::xdg::shell::client::xdg_surface::Event,
+            _id: &u32,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wayland_protocols::xdg::shell::client::xdg_surface::Event::Configure { serial } =
+                event
+            {
+                xdg_surface.ack_configure(serial);
+            }
+        }
+    }
+
+    impl Dispatch<wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel, u32>
+        for ProtocolTestClient
+    {
+        fn event(
+            state: &mut Self,
+            _toplevel: &wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel,
+            event: wayland_protocols::xdg::shell::client::xdg_toplevel::Event,
+            id: &u32,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wayland_protocols::xdg::shell::client::xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } = event
+            {
+                state
+                    .toplevel_configures
+                    .entry(*id)
+                    .or_default()
+                    .push(ToplevelConfigure {
+                        width,
+                        height,
+                        states: parse_toplevel_states(&states),
+                    });
+            }
+        }
+    }
+
+    impl
+        Dispatch<
+            wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1,
+            (),
+        > for ProtocolTestClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1,
+            _event: wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        Dispatch<
+            wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+            (),
+        > for ProtocolTestClient
+    {
+        fn event(
+            state: &mut Self,
+            layer_surface: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+            event: wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } = event
+            {
+                layer_surface.ack_configure(serial);
+                state.layer_configures.push((width, height));
+            }
+        }
+    }
+
+    fn sync_roundtrip(
+        display: &mut Display<TychoCompositorState>,
+        state: &mut TychoCompositorState,
+        conn: &Connection,
+        event_queue: &mut wayland_client::EventQueue<ProtocolTestClient>,
+        client: &mut ProtocolTestClient,
+    ) {
+        let qh = event_queue.handle();
+        let done = Arc::new(AtomicBool::new(false));
+        let _cb = conn.display().sync(&qh, Arc::clone(&done));
+
+        for _ in 0..200 {
+            conn.flush().expect("failed to flush client socket");
+            display
+                .dispatch_clients(state)
+                .expect("failed to dispatch Wayland server");
+            display
+                .flush_clients()
+                .expect("failed to flush Wayland server");
+            if let Some(guard) = conn.prepare_read() {
+                let _ = guard.read();
+            }
+            event_queue
+                .dispatch_pending(client)
+                .expect("failed to dispatch client event queue");
+            if done.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        panic!("Wayland roundtrip did not complete");
+    }
+
     #[test]
-    fn layer_shell_exclusive_zone_shrinks_usable_area_and_resnaps_tiles() {
-        use tycho_tiler::PixelRect;
+    fn xdg_toplevel_deferred_commit_startup_rule_and_states_roundtrip() {
+        use tycho_tiler::{lattice_to_pixels, Rect, StartupRule, TileId};
+        use wayland_protocols::xdg::shell::client::xdg_toplevel::State as ClientToplevelState;
+
+        use crate::input::CompositorAction;
+        use crate::layout_bridge::{OverflowPolicy, WorkspaceSet};
 
         let (server_stream, client_stream) =
             UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
 
-        let done = Arc::new(AtomicBool::new(false));
-        let done_server = Arc::clone(&done);
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+        state.workspaces = WorkspaceSet::new(
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            OverflowPolicy::NextWorkspace,
+            vec![StartupRule {
+                app_id: "org.example.tycho".to_string(),
+                title_substring: Some("Logs".to_string()),
+                rect: Rect::new(4, 0, 8, 6).expect("valid startup rule rect"),
+                workspace: 2,
+                command: None,
+            }],
+        );
 
-        let server_thread = thread::spawn(move || {
-            let mut display: Display<TychoCompositorState> =
-                Display::new().expect("failed to create Wayland Display");
-            let mut state = TychoCompositorState::new(
-                display.handle(),
-                DEFAULT_OUTPUT_WIDTH,
-                DEFAULT_OUTPUT_HEIGHT,
-                None,
-            );
-
-            display
-                .handle()
-                .insert_client(server_stream, Arc::new(ClientState::default()))
-                .expect("failed to insert in-process client");
-
-            while !done_server.load(Ordering::Relaxed) {
-                display
-                    .dispatch_clients(&mut state)
-                    .expect("failed to dispatch Wayland clients");
-                display
-                    .flush_clients()
-                    .expect("failed to flush Wayland clients");
-                thread::sleep(Duration::from_millis(2));
-            }
-        });
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert in-process client");
 
         let conn = Connection::from_socket(client_stream)
             .expect("failed to construct wayland-client Connection");
-        let display = conn.display();
-        let mut event_queue = conn.new_event_queue::<RegistryCollector>();
+        let mut event_queue = conn.new_event_queue::<ProtocolTestClient>();
         let qh = event_queue.handle();
-        let _registry = display.get_registry(&qh, ());
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = ProtocolTestClient::default();
 
-        let mut collector = RegistryCollector::default();
-        event_queue
-            .roundtrip(&mut collector)
-            .expect("wl_registry roundtrip failed");
-
-        done.store(true, Ordering::Relaxed);
-        server_thread.join().expect("server thread panicked");
-
-        assert!(
-            collector.interfaces.contains("zwlr_layer_shell_v1"),
-            "missing required Wayland global `zwlr_layer_shell_v1`; advertised: {:?}",
-            collector.interfaces
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
         );
 
-        // Verify instant-snap usable-area recalculation on 5120x1440 with a top 32px exclusive zone.
-        let mut state_display: Display<TychoCompositorState> =
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        // Creating xdg_toplevel alone must NOT map or configure before initial wl_surface.commit.
+        let surface1 = compositor.create_surface(&qh, ());
+        let xdg_surface1 = wm_base.get_xdg_surface(&surface1, &qh, 1);
+        let toplevel1 = xdg_surface1.get_toplevel(&qh, 1);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(state.workspaces.focused_window(), None);
+        assert!(
+            state
+                .workspaces
+                .workspace_summaries()
+                .iter()
+                .all(|&(_, _, count, _)| count == 0),
+            "workspaces must remain empty before initial wl_surface.commit"
+        );
+        assert_eq!(state.space.elements().count(), 0);
+        assert!(
+            !client.toplevel_configures.contains_key(&1),
+            "no configure should be sent before initial wl_surface.commit"
+        );
+
+        // Set app_id and title, then perform initial commit -> StartupRule places onto workspace 2.
+        toplevel1.set_app_id("org.example.tycho".to_string());
+        toplevel1.set_title("Session Logs".to_string());
+        surface1.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let tile1 = TileId(1);
+        let expected_rect1 = lattice_to_pixels(
+            Rect::new(4, 0, 8, 6).expect("valid startup rule rect"),
+            12,
+            6,
+            0,
+            0,
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+        );
+        assert_eq!(state.workspaces.window_workspace(tile1), Some(2));
+        assert_eq!(
+            state.workspaces.window_app_id(tile1),
+            Some("org.example.tycho")
+        );
+        assert_eq!(state.workspaces.window_rect(tile1), Some(expected_rect1));
+        assert_eq!(state.workspaces.active_workspace(), 1);
+        assert_eq!(
+            state.space.elements().count(),
+            0,
+            "workspace 1 Space must remain empty when window maps onto workspace 2"
+        );
+
+        let initial_cfg1 = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel 1 should receive initial configure after commit");
+        assert_eq!(initial_cfg1.width, expected_rect1.width as i32);
+        assert_eq!(initial_cfg1.height, expected_rect1.height as i32);
+        assert!(
+            !initial_cfg1
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "window on inactive workspace 2 must not be Activated initially"
+        );
+
+        // Switch to workspace 2 -> maps into Space and gains State::Activated.
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(2));
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(state.space.elements().count(), 1);
+        let ws2_cfg1 = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel 1 should receive Activated configure on workspace 2");
+        assert!(
+            ws2_cfg1
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "toplevel 1 must be Activated when workspace 2 becomes active"
+        );
+
+        // Map a second window on workspace 2 -> focuses window 2 and clears Activated on window 1.
+        let surface2 = compositor.create_surface(&qh, ());
+        let xdg_surface2 = wm_base.get_xdg_surface(&surface2, &qh, 2);
+        let toplevel2 = xdg_surface2.get_toplevel(&qh, 2);
+        toplevel2.set_app_id("org.example.second".to_string());
+        surface2.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(state.space.elements().count(), 2);
+        let cfg2 = client
+            .toplevel_configures
+            .get(&2)
+            .and_then(|v| v.last())
+            .expect("toplevel 2 should receive initial configure");
+        assert!(
+            cfg2.states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "newly focused toplevel 2 must be Activated"
+        );
+        let deactivated_cfg1 = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel 1 should receive configure clearing Activated");
+        assert!(
+            !deactivated_cfg1
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "toplevel 1 must have Activated cleared when toplevel 2 focuses"
+        );
+
+        // Toggle fullscreen via xdg_toplevel.set_fullscreen / unset_fullscreen.
+        toplevel1.set_fullscreen(None);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let fs_cfg1 = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel 1 should receive fullscreen configure");
+        assert_eq!(fs_cfg1.width, DEFAULT_OUTPUT_WIDTH as i32);
+        assert_eq!(fs_cfg1.height, DEFAULT_OUTPUT_HEIGHT as i32);
+        assert!(
+            fs_cfg1
+                .states
+                .contains(&(ClientToplevelState::Fullscreen as u32)),
+            "toplevel 1 must advertise State::Fullscreen after set_fullscreen"
+        );
+
+        toplevel1.unset_fullscreen();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let unfs_cfg1 = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel 1 should receive unfullscreen configure");
+        assert_eq!(unfs_cfg1.width, expected_rect1.width as i32);
+        assert_eq!(unfs_cfg1.height, expected_rect1.height as i32);
+        assert!(
+            !unfs_cfg1
+                .states
+                .contains(&(ClientToplevelState::Fullscreen as u32)),
+            "toplevel 1 must clear State::Fullscreen after unset_fullscreen"
+        );
+    }
+
+    #[test]
+    fn layer_shell_exclusive_zone_shrinks_usable_area_and_resnaps_tiles() {
+        use tycho_tiler::{PixelRect, TileId};
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
             Display::new().expect("failed to create Wayland Display");
         let mut state = TychoCompositorState::new(
-            state_display.handle(),
+            display.handle(),
             DEFAULT_OUTPUT_WIDTH,
             DEFAULT_OUTPUT_HEIGHT,
             None,
         );
 
-        let tile_id = state.allocate_tile_id();
-        let initial_commits = state.workspaces.map_window(tile_id, "app.terminal", None);
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert in-process client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<ProtocolTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = ProtocolTestClient::default();
+
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+        let layer_shell = client
+            .layer_shell
+            .clone()
+            .expect("zwlr_layer_shell_v1 must be advertised and bound");
+
+        // Map a real xdg_toplevel first -> placed at (0, 0, 1280, 720) on 5120x1440.
+        let app_surface = compositor.create_surface(&qh, ());
+        let app_xdg = wm_base.get_xdg_surface(&app_surface, &qh, 1);
+        let app_toplevel = app_xdg.get_toplevel(&qh, 1);
+        app_toplevel.set_app_id("app.terminal".to_string());
+        app_surface.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let tile_id = TileId(1);
         assert_eq!(
-            initial_commits,
-            vec![(
-                tile_id,
-                1,
-                PixelRect {
-                    x: 0,
-                    y: 0,
-                    width: 1280,
-                    height: 720,
-                }
-            )]
+            state.workspaces.window_rect(tile_id),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: 1280,
+                height: 720,
+            })
+        );
+        let initial_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel should receive initial configure");
+        assert_eq!((initial_cfg.width, initial_cfg.height), (1280, 720));
+
+        // Create a real top-anchored 32px exclusive-zone zwlr_layer_surface_v1.
+        let bar_surface = compositor.create_surface(&qh, ());
+        let bar_layer = layer_shell.get_layer_surface(
+            &bar_surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Top,
+            "tycho-bar".to_string(),
+            &qh,
+            (),
+        );
+        bar_layer.set_anchor(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        );
+        bar_layer.set_size(0, 32);
+        bar_layer.set_exclusive_zone(32);
+        bar_surface.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(
+            state.workspaces.usable_area(),
+            PixelRect {
+                x: 0,
+                y: 32,
+                width: 5120,
+                height: 1408,
+            }
+        );
+        assert_eq!(
+            state.workspaces.window_rect(tile_id),
+            Some(PixelRect {
+                x: 0,
+                y: 32,
+                width: 1280,
+                height: 704,
+            })
+        );
+        let shrunk_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel should receive resnapped configure");
+        assert_eq!((shrunk_cfg.width, shrunk_cfg.height), (1280, 704));
+
+        // Destroy layer surface -> usable area and tile rect restore to full 5120x1440.
+        bar_layer.destroy();
+        bar_surface.destroy();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(
+            state.workspaces.usable_area(),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 5120,
+                height: 1440,
+            }
         );
         assert_eq!(
             state.workspaces.window_rect(tile_id),
@@ -507,54 +1095,11 @@ mod tests {
                 height: 720,
             })
         );
-
-        // Apply top 32px exclusive zone: usable = (0, 32, 5120, 1408).
-        let shrunk_commits = state.sync_usable_area(0, 32, DEFAULT_OUTPUT_WIDTH, 1408);
-        assert_eq!(
-            state.workspaces.usable_area(),
-            PixelRect {
-                x: 0,
-                y: 32,
-                width: 5120,
-                height: 1408,
-            }
-        );
-        let snapped = state
-            .workspaces
-            .window_rect(tile_id)
-            .expect("mapped tile should have a rect after exclusive zone");
-        assert_eq!(
-            snapped,
-            PixelRect {
-                x: 0,
-                y: 32,
-                width: 1280,
-                height: 704,
-            }
-        );
-        assert!(
-            snapped.y >= 32,
-            "tiled window must not overlap top exclusive zone y = 0..32"
-        );
-        assert_eq!(shrunk_commits, vec![(tile_id, 1, snapped)]);
-
-        // Clear exclusive zone -> restore full 5120x1440 usable area and (0, 0, 1280, 720).
-        let output = state.output.clone();
-        let restored_commits = state.arrange_layers_and_resnap(&output);
-        let restored = state
-            .workspaces
-            .window_rect(tile_id)
-            .expect("mapped tile should have a rect after clearing exclusive zone");
-        assert_eq!(
-            restored,
-            PixelRect {
-                x: 0,
-                y: 0,
-                width: 1280,
-                height: 720,
-            }
-        );
-        assert_eq!(restored_commits, vec![(tile_id, 1, restored)]);
-        let _ = state_display.flush_clients();
+        let restored_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel should receive restored configure");
+        assert_eq!((restored_cfg.width, restored_cfg.height), (1280, 720));
     }
 }

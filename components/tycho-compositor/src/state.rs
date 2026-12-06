@@ -16,6 +16,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{
     ClientData, ClientId, DisconnectReason, InitError, ObjectId,
 };
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{BindError, Display, DisplayHandle, Resource};
 use smithay::utils::{Logical, Point, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::compositor::{with_states, CompositorClientState, CompositorState};
@@ -31,7 +32,7 @@ use tycho_tiler::{Edge, PixelRect, TileId};
 
 use crate::input::{CompositorAction, InputRouter, ModifierState};
 use crate::ipc::{IpcError, IpcEvent, IpcServer};
-use crate::layout_bridge::{BridgeError, OverflowPolicy, WorkspaceSet};
+use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 
 /// Default virtual output refresh rate in millihertz (`120 Hz`).
 pub const DEFAULT_REFRESH_MHZ: i32 = 120_000;
@@ -86,7 +87,9 @@ pub struct TychoCompositorState {
     pub ipc_server: Option<IpcServer>,
     pub running: bool,
     pub start_time: Instant,
+    needs_redraw: bool,
     next_tile_id: u64,
+    pending_toplevels: HashMap<ObjectId, ToplevelSurface>,
     surface_to_tile: HashMap<ObjectId, TileId>,
     tile_to_window: HashMap<TileId, Window>,
 }
@@ -163,10 +166,28 @@ impl TychoCompositorState {
             ipc_server,
             running: true,
             start_time: Instant::now(),
+            needs_redraw: true,
             next_tile_id: 1,
+            pending_toplevels: HashMap::new(),
             surface_to_tile: HashMap::new(),
             tile_to_window: HashMap::new(),
         }
+    }
+
+    /// Marks the compositor output as requiring a redraw on the next frame tick.
+    pub fn request_redraw(&mut self) {
+        self.needs_redraw = true;
+    }
+
+    /// Returns `true` when compositor state or client surfaces have changed since
+    /// the last redraw was consumed.
+    pub const fn needs_redraw(&self) -> bool {
+        self.needs_redraw
+    }
+
+    /// Consumes and clears the dirty redraw flag, returning its previous value.
+    pub fn take_needs_redraw(&mut self) -> bool {
+        std::mem::replace(&mut self.needs_redraw, false)
     }
 
     /// Allocates the next monotonic [`TileId`].
@@ -181,6 +202,42 @@ impl TychoCompositorState {
         self.surface_to_tile
             .get(&surface.wl_surface().id())
             .copied()
+    }
+
+    pub(crate) fn tile_id_for_wl_surface(&self, surface: &WlSurface) -> Option<TileId> {
+        self.surface_to_tile.get(&surface.id()).copied()
+    }
+
+    pub(crate) fn window_for_wl_surface(&self, surface: &WlSurface) -> Option<Window> {
+        let tile_id = self.tile_id_for_wl_surface(surface)?;
+        self.tile_to_window.get(&tile_id).cloned()
+    }
+
+    pub(crate) fn queue_pending_toplevel(&mut self, surface: ToplevelSurface) {
+        self.pending_toplevels
+            .insert(surface.wl_surface().id(), surface);
+    }
+
+    pub(crate) fn take_pending_toplevel(&mut self, surface: &WlSurface) -> Option<ToplevelSurface> {
+        self.pending_toplevels.remove(&surface.id())
+    }
+
+    pub(crate) fn is_pending_toplevel(&self, surface: &ToplevelSurface) -> bool {
+        self.pending_toplevels
+            .contains_key(&surface.wl_surface().id())
+    }
+
+    fn exclusive_layer_surface(&self) -> Option<WlSurface> {
+        let map = layer_map_for_output(&self.output);
+        [Layer::Overlay, Layer::Top].into_iter().find_map(|layer| {
+            map.layers_on(layer)
+                .rev()
+                .find(|surface| {
+                    surface.cached_state().keyboard_interactivity
+                        == KeyboardInteractivity::Exclusive
+                })
+                .map(|surface| surface.wl_surface().clone())
+        })
     }
 
     /// Maps a newly created `xdg_toplevel` using [`WorkspaceSet::map_window`],
@@ -208,23 +265,36 @@ impl TychoCompositorState {
             .map(|(_, _, rect)| *rect)
             .unwrap_or_else(|| self.workspaces.usable_area());
 
+        let is_fullscreen = matches!(
+            self.workspaces.window_mode(tile_id),
+            Some(WindowMode::Fullscreen { .. })
+        );
+        let should_be_activated = self.exclusive_layer_surface().is_none()
+            && self.workspaces.window_workspace(tile_id)
+                == Some(self.workspaces.active_workspace())
+            && self.workspaces.focused_window() == Some(tile_id);
+
         surface.with_pending_state(|state| {
             state.size = Some(Size::<i32, Logical>::from((
                 initial_rect.width as i32,
                 initial_rect.height as i32,
             )));
-            state.states.set(xdg_toplevel::State::Activated);
+            if should_be_activated {
+                state.states.set(xdg_toplevel::State::Activated);
+            } else {
+                state.states.unset(xdg_toplevel::State::Activated);
+            }
+            if is_fullscreen {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+            } else {
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+            }
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
         surface.send_configure();
 
         let surface_id = surface.wl_surface().id();
         let window = Window::new_wayland_window(surface);
-        self.space.map_element(
-            window.clone(),
-            Point::<i32, Logical>::from((initial_rect.x, initial_rect.y)),
-            true,
-        );
         self.surface_to_tile.insert(surface_id, tile_id);
         self.tile_to_window.insert(tile_id, window);
 
@@ -235,8 +305,10 @@ impl TychoCompositorState {
             }
         }
 
+        self.sync_active_workspace_space();
         self.refresh_keyboard_focus();
         self.broadcast_focus_changed();
+        self.request_redraw();
 
         tile_id
     }
@@ -244,6 +316,7 @@ impl TychoCompositorState {
     /// Unmaps a destroyed `xdg_toplevel` from [`Space`] and [`WorkspaceSet`].
     pub fn unmap_toplevel(&mut self, surface: &ToplevelSurface) {
         let surface_id = surface.wl_surface().id();
+        self.pending_toplevels.remove(&surface_id);
         if let Some(tile_id) = self.surface_to_tile.remove(&surface_id) {
             if let Some(window) = self.tile_to_window.remove(&tile_id) {
                 self.space.unmap_elem(&window);
@@ -251,6 +324,7 @@ impl TychoCompositorState {
             let _ = self.workspaces.unmap_window(tile_id);
             self.refresh_keyboard_focus();
             self.broadcast_focus_changed();
+            self.request_redraw();
         }
     }
 
@@ -258,17 +332,62 @@ impl TychoCompositorState {
     /// sends its updated `xdg_toplevel` configure without animation timers.
     pub fn apply_window_rect(&mut self, tile_id: TileId, rect: PixelRect) {
         if let Some(window) = self.tile_to_window.get(&tile_id).cloned() {
+            let is_fullscreen = matches!(
+                self.workspaces.window_mode(tile_id),
+                Some(WindowMode::Fullscreen { .. })
+            );
             if let Some(toplevel) = window.toplevel() {
                 toplevel.with_pending_state(|state| {
                     state.size = Some(Size::<i32, Logical>::from((
                         rect.width as i32,
                         rect.height as i32,
                     )));
+                    if is_fullscreen {
+                        state.states.set(xdg_toplevel::State::Fullscreen);
+                    } else {
+                        state.states.unset(xdg_toplevel::State::Fullscreen);
+                    }
                 });
                 toplevel.send_configure();
             }
-            self.space
-                .map_element(window, Point::<i32, Logical>::from((rect.x, rect.y)), false);
+            if self.workspaces.window_workspace(tile_id) == Some(self.workspaces.active_workspace())
+            {
+                self.space.map_element(
+                    window,
+                    Point::<i32, Logical>::from((rect.x, rect.y)),
+                    false,
+                );
+            } else {
+                self.space.unmap_elem(&window);
+            }
+            self.request_redraw();
+        }
+    }
+
+    /// Synchronizes [`Space`] so it contains only windows belonging to the active
+    /// workspace, positioned at their committed `(rect.x, rect.y)` coordinates.
+    pub fn sync_active_workspace_space(&mut self) {
+        let active_ws = self.workspaces.active_workspace();
+        let tracked: Vec<(TileId, Window)> = self
+            .tile_to_window
+            .iter()
+            .map(|(&id, window)| (id, window.clone()))
+            .collect();
+
+        for (tile_id, window) in tracked {
+            if self.workspaces.window_workspace(tile_id) == Some(active_ws) {
+                let rect = self
+                    .workspaces
+                    .window_rect(tile_id)
+                    .unwrap_or_else(|| self.workspaces.usable_area());
+                self.space.map_element(
+                    window,
+                    Point::<i32, Logical>::from((rect.x, rect.y)),
+                    false,
+                );
+            } else {
+                self.space.unmap_elem(&window);
+            }
         }
     }
 
@@ -311,22 +430,41 @@ impl TychoCompositorState {
     /// Assigns seat keyboard focus, giving priority to `Overlay` then `Top`
     /// layer surfaces requesting [`KeyboardInteractivity::Exclusive`], and
     /// falling back to the active workspace's focused toplevel surface.
+    ///
+    /// Also synchronizes `xdg_toplevel::State::Activated` across all mapped
+    /// toplevels so only the active workspace's focused toplevel is activated
+    /// (when no exclusive layer surface holds focus).
     pub fn refresh_keyboard_focus(&mut self) {
-        let exclusive_layer_surface = {
-            let map = layer_map_for_output(&self.output);
-            [Layer::Overlay, Layer::Top].into_iter().find_map(|layer| {
-                map.layers_on(layer)
-                    .rev()
-                    .find(|surface| {
-                        surface.cached_state().keyboard_interactivity
-                            == KeyboardInteractivity::Exclusive
-                    })
-                    .map(|surface| surface.wl_surface().clone())
-            })
+        let exclusive_layer_surface = self.exclusive_layer_surface();
+        let active_ws = self.workspaces.active_workspace();
+        let active_focused = if exclusive_layer_surface.is_none() {
+            self.workspaces
+                .focused_window()
+                .filter(|&id| self.workspaces.window_workspace(id) == Some(active_ws))
+        } else {
+            None
         };
 
+        for (&tile_id, window) in &self.tile_to_window {
+            let should_activate = active_focused == Some(tile_id);
+            if let Some(toplevel) = window.toplevel() {
+                let changed = toplevel.with_pending_state(|state| {
+                    let was_activated = state.states.contains(xdg_toplevel::State::Activated);
+                    if should_activate {
+                        state.states.set(xdg_toplevel::State::Activated);
+                    } else {
+                        state.states.unset(xdg_toplevel::State::Activated);
+                    }
+                    was_activated != should_activate
+                });
+                if changed {
+                    toplevel.send_configure();
+                }
+            }
+        }
+
         let target = exclusive_layer_surface.or_else(|| {
-            let focused = self.workspaces.focused_window()?;
+            let focused = active_focused?;
             let window = self.tile_to_window.get(&focused)?;
             window.toplevel().map(|t| t.wl_surface().clone())
         });
@@ -379,7 +517,9 @@ impl TychoCompositorState {
             self.apply_window_rect(tile_id, rect);
         }
 
+        self.sync_active_workspace_space();
         self.refresh_keyboard_focus();
+        self.request_redraw();
 
         let active_workspace = self.workspaces.active_workspace();
         if !commits.is_empty() || active_workspace != prev_workspace {
@@ -426,6 +566,7 @@ impl TychoCompositorState {
             .workspaces
             .snap_floating_drag(tile_id, proposed, threshold_px, mode)?;
         self.apply_window_rect(tile_id, snapped);
+        self.request_redraw();
         Ok(snapped)
     }
 
@@ -444,6 +585,7 @@ impl TychoCompositorState {
         for &(id, _, rect) in &commits {
             self.apply_window_rect(id, rect);
         }
+        self.request_redraw();
         Ok(commits)
     }
 
@@ -454,7 +596,7 @@ impl TychoCompositorState {
         }
     }
 
-    fn broadcast_focus_changed(&mut self) {
+    pub(crate) fn broadcast_focus_changed(&mut self) {
         let focused = self.workspaces.focused_window();
         let app_id = focused
             .and_then(|id| self.workspaces.window_app_id(id))
@@ -466,8 +608,8 @@ impl TychoCompositorState {
     }
 
     /// Updates the primary [`Output`] mode/scale, refreshes the damage tracker,
-    /// re-arranges layer-shell exclusive zones, and immediately re-commits
-    /// [`WorkspaceSet`] usable-area geometry.
+    /// updates [`WorkspaceSet`] output dimensions, re-arranges layer-shell
+    /// exclusive zones, and immediately re-commits usable-area geometry.
     pub fn resize_output(&mut self, width: u32, height: u32, scale_factor: f64) {
         let clamped_w = width.max(1);
         let clamped_h = height.max(1);
@@ -485,8 +627,14 @@ impl TychoCompositorState {
         self.output.set_preferred(mode);
         self.damage_tracker = OutputDamageTracker::from_output(&self.output);
 
+        let dim_commits = self.workspaces.set_output_dimensions(clamped_w, clamped_h);
+        for (tile_id, _, rect) in dim_commits {
+            self.apply_window_rect(tile_id, rect);
+        }
+
         let output = self.output.clone();
         let _ = self.arrange_layers_and_resnap(&output);
+        self.request_redraw();
         self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
     }
 
@@ -498,11 +646,19 @@ impl TychoCompositorState {
             return;
         };
 
-        let before_rects: Vec<(TileId, Option<PixelRect>)> = self
+        let prev_workspace = self.workspaces.active_workspace();
+        let prev_focused = self.workspaces.focused_window();
+        let before_windows: Vec<(TileId, Option<PixelRect>, Option<WindowMode>)> = self
             .tile_to_window
             .keys()
             .copied()
-            .map(|id| (id, self.workspaces.window_rect(id)))
+            .map(|id| {
+                (
+                    id,
+                    self.workspaces.window_rect(id),
+                    self.workspaces.window_mode(id),
+                )
+            })
             .collect();
 
         let _ = ipc.poll_once(&mut self.workspaces);
@@ -512,17 +668,26 @@ impl TychoCompositorState {
         self.ipc_server = Some(ipc);
 
         let mut geometry_changed = false;
-        for (tile_id, prev_rect) in before_rects {
+        for (tile_id, prev_rect, prev_mode) in before_windows {
             let current_rect = self.workspaces.window_rect(tile_id);
-            if current_rect != prev_rect {
+            let current_mode = self.workspaces.window_mode(tile_id);
+            if current_rect != prev_rect || current_mode != prev_mode {
                 if let Some(rect) = current_rect {
                     self.apply_window_rect(tile_id, rect);
                     geometry_changed = true;
                 }
             }
         }
-        if geometry_changed {
+
+        let workspace_changed = self.workspaces.active_workspace() != prev_workspace;
+        let focus_changed = self.workspaces.focused_window() != prev_focused;
+
+        if workspace_changed || geometry_changed {
+            self.sync_active_workspace_space();
+        }
+        if geometry_changed || workspace_changed || focus_changed {
             self.refresh_keyboard_focus();
+            self.request_redraw();
         }
     }
 
@@ -901,6 +1066,385 @@ mod tests {
             other => panic!("unexpected ResizeActive response: {other:?}"),
         }
         assert_eq!(state.workspaces.window_rect(id_a), Some(expected_a_shrunk));
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_isolation_and_resize_output_sync() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use tycho_tiler::{Rect, StartupRule};
+        use wayland_client::protocol::{wl_callback, wl_compositor, wl_registry, wl_surface};
+        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION,
+        };
+
+        #[derive(Default)]
+        struct MinimalClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for MinimalClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for MinimalClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<MinimalClient>,
+            client: &mut MinimalClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("workspace-isolation-resize");
+        let ipc_path = dir.join("tycho-compositor.sock");
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let ipc_server = IpcServer::bind(&ipc_path).expect("failed to bind IPC server");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            Some(ipc_server),
+        );
+        state.workspaces = WorkspaceSet::new(
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            OverflowPolicy::NextWorkspace,
+            vec![StartupRule {
+                app_id: "org.example.ws2".to_string(),
+                title_substring: None,
+                rect: Rect::new(0, 0, 4, 3).expect("valid ws2 startup rect"),
+                workspace: 2,
+                command: None,
+            }],
+        );
+
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<MinimalClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = MinimalClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        // Map window 1 onto workspace 1 and window 2 onto workspace 2.
+        let s1 = compositor.create_surface(&qh, ());
+        let x1 = wm_base.get_xdg_surface(&s1, &qh, ());
+        let t1 = x1.get_toplevel(&qh, ());
+        t1.set_app_id("org.example.ws1".to_string());
+        s1.commit();
+
+        let s2 = compositor.create_surface(&qh, ());
+        let x2 = wm_base.get_xdg_surface(&s2, &qh, ());
+        let t2 = x2.get_toplevel(&qh, ());
+        t2.set_app_id("org.example.ws2".to_string());
+        s2.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let tile1 = TileId(1);
+        let tile2 = TileId(2);
+        let ws1_surface = state
+            .tile_to_window
+            .get(&tile1)
+            .and_then(|w| w.toplevel())
+            .map(|t| t.wl_surface().clone())
+            .expect("tile 1 should have a mapped WlSurface");
+        let ws2_surface = state
+            .tile_to_window
+            .get(&tile2)
+            .and_then(|w| w.toplevel())
+            .map(|t| t.wl_surface().clone())
+            .expect("tile 2 should have a mapped WlSurface");
+
+        assert_eq!(state.workspaces.active_workspace(), 1);
+        assert_eq!(state.space.elements().count(), 1);
+        assert_eq!(
+            state
+                .space
+                .elements()
+                .next()
+                .and_then(|w| w.toplevel())
+                .map(|t| t.wl_surface().clone()),
+            Some(ws1_surface.clone())
+        );
+        assert_eq!(
+            state
+                .seat
+                .get_keyboard()
+                .and_then(|kbd| kbd.current_focus()),
+            Some(ws1_surface)
+        );
+
+        let _ = state.take_needs_redraw();
+        assert!(!state.needs_redraw());
+
+        // Switch to workspace 2 over IPC and verify Space + keyboard focus update.
+        let ipc_path_switch = ipc_path.clone();
+        let switch_handle = thread::spawn(move || {
+            send_ipc_request(
+                &ipc_path_switch,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::SwitchWorkspace { index: 2 },
+                },
+            )
+            .expect("IPC SwitchWorkspace failed")
+        });
+
+        for _ in 0..50 {
+            state.poll_ipc();
+            if switch_handle.is_finished() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let switch_resp = switch_handle.join().expect("IPC switch thread panicked");
+        assert!(matches!(switch_resp, IpcResponse::Ok { .. }));
+
+        assert_eq!(state.workspaces.active_workspace(), 2);
+        assert!(state.needs_redraw());
+        assert_eq!(state.space.elements().count(), 1);
+        assert_eq!(
+            state
+                .space
+                .elements()
+                .next()
+                .and_then(|w| w.toplevel())
+                .map(|t| t.wl_surface().clone()),
+            Some(ws2_surface.clone())
+        );
+        assert_eq!(
+            state
+                .seat
+                .get_keyboard()
+                .and_then(|kbd| kbd.current_focus()),
+            Some(ws2_surface)
+        );
+
+        // Fullscreen window 2 and resize the output to 2560x1080.
+        let _ = state.apply_action(CompositorAction::ToggleFullscreen);
+        assert_eq!(
+            state.workspaces.window_rect(tile2),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: DEFAULT_OUTPUT_WIDTH,
+                height: DEFAULT_OUTPUT_HEIGHT,
+            })
+        );
+
+        state.resize_output(2560, 1080, 1.0);
+        assert_eq!(state.workspaces.output_dimensions(), (2560, 1080));
+        assert_eq!(
+            state.workspaces.window_rect(tile2),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1080,
+            })
+        );
+
+        // Query GetState over IPC to verify output dimensions match 2560x1080.
+        let ipc_path_state = ipc_path.clone();
+        let state_handle = thread::spawn(move || {
+            send_ipc_request(
+                &ipc_path_state,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::GetState,
+                },
+            )
+            .expect("IPC GetState failed")
+        });
+
+        for _ in 0..50 {
+            state.poll_ipc();
+            if state_handle.is_finished() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let state_resp = state_handle.join().expect("IPC state thread panicked");
+        match state_resp {
+            IpcResponse::Ok {
+                version,
+                payload: IpcPayload::State(snapshot),
+            } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(snapshot.active_workspace, 2);
+                assert_eq!(snapshot.output_width, 2560);
+                assert_eq!(snapshot.output_height, 1080);
+            }
+            other => panic!("unexpected GetState response after resize_output: {other:?}"),
+        }
 
         drop(state);
         let _ = fs::remove_dir_all(&dir);
