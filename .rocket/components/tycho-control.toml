@@ -1,21 +1,24 @@
 id = "tycho-control"
 name = "Control Deck & Slot Registry"
 kind = "service_core"
-description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+description = "Declarative slot registry (bar, launcher, notifications, osd, greeter, display-wallpaper, optional tui-suite), user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings GTK 3 -> GTK 4 port, zero animations per D2/D6)."
 relative_path = "components/tycho-control"
 tags = [
     "control",
     "slots",
-    "tui",
     "config",
-    "phase-2",
+    "gtk4",
+    "tui",
+    "phase-4",
 ]
 tech_stack = [
     "rust",
-    "ratatui",
     "toml",
+    "ratatui",
+    "gtk4",
 ]
 files = [
+    "docs/DE_ARCHITECTURE.md",
     "TUI_DESKTOP_SUMMARY.md",
 ]
 flags = []
@@ -26,12 +29,12 @@ row = 0
 
 [[features]]
 id = "tycho_control_f1"
-title = "Declarative slot registry for bar, launcher, notifications, terminal, wallpaper, greeter, and tui-suite"
+title = "Declarative slot registry for bar, launcher, notifications, osd, greeter, display-wallpaper, and optional tui-suite"
 pushed = false
 
 [[features]]
 id = "tycho_control_f2"
-title = "Zero-dotfile ratatui Control Deck and config compiler preserving user.d/ overrides and clean Phase 3 swaps"
+title = "user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings port, zero animations)"
 pushed = false
 
 [[external_tasks]]

@@ -1,24 +1,24 @@
 id = "power-session"
 name = "Power Menu & Hardware Keys"
 kind = "service_core"
-description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
+description = "GTK 4 port of sway-power-menu (gtk4-layer-shell, systemd-logind, tycho-compositor IPC session exit) and hardware volume/brightness/media key bindings feeding osd per D4/D6."
 relative_path = "components/power-session"
 tags = [
     "plumbing",
     "session",
     "power",
     "hotkeys",
-    "placeholder",
+    "gtk4",
+    "phase-3",
 ]
 tech_stack = [
+    "rust",
+    "gtk4",
     "systemd",
     "wayland",
-    "shell",
 ]
 files = []
-flags = [
-    "placeholder",
-]
+flags = []
 
 [position]
 col = 6
@@ -26,12 +26,12 @@ row = 1
 
 [[features]]
 id = "power_session_f1"
-title = "TUI/layer-shell power & session control menu wired to systemd-logind"
+title = "GTK 4 port of sway-power-menu over gtk4-layer-shell wired to systemd-logind and tycho-compositor IPC session exit"
 pushed = false
 
 [[features]]
 id = "power_session_f2"
-title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd-notifications"
+title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd"
 pushed = false
 
 [[external_tasks]]

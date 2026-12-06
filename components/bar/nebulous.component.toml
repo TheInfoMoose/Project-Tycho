@@ -2,17 +2,19 @@ id = "bar"
 name = "Status Bar"
 relative_path = "components/bar"
 component_type = "rust_crate"
-description = "Status bar slot showing workspace state, active window, telemetry, and popover triggers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui bar on panel-host in Phase 3."
+description = "GTK 4 first wlr-layer-shell panel/status bar displaying workspaces via tycho-compositor IPC, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray (folded from retired system-tray per D4; slot-swappable, pure-Rust UI evaluated in Phase 5)."
 tech_stack = [
     "rust",
-    "ratatui",
+    "gtk4",
+    "dbus",
+    "wayland",
 ]
 tags = [
     "ui",
-    "tui",
     "bar",
-    "phase-2",
-    "phase-3",
+    "sni",
+    "gtk4",
+    "phase-4",
 ]
 flags = []
 files = []

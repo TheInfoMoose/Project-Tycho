@@ -1,7 +1,7 @@
 id = "desktop"
 name = "Desktop"
 kind = "concept"
-description = "Umbrella TUI desktop architecture (Project-Tycho): non-workspace components coordinated via tycho-control slots, adaptive tycho-tiler, and swappable compositor adapters."
+description = "Umbrella Project-Tycho desktop architecture: custom smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps, zero animations), decoupled greetd+ReGreet greeter, GTK 4 first shell chrome, tycho-control slot architecture, and amd64/arm64 NovOS consumption."
 relative_path = "."
 tags = [
     "desktop",
@@ -9,6 +9,7 @@ tags = [
 ]
 tech_stack = []
 files = [
+    "docs/DE_ARCHITECTURE.md",
     "TILER_SPEC.md",
     "TUI_DESKTOP_SUMMARY.md",
 ]
@@ -20,7 +21,7 @@ row = 0
 
 [[features]]
 id = "desktop_f1"
-title = "Umbrella non-workspace desktop architecture, tycho-control slot contracts, and multi-aspect tiling"
+title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
 pushed = false
 
 [[external_tasks]]

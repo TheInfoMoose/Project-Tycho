@@ -2,18 +2,23 @@ id = "tycho-control"
 name = "Control Deck & Slot Registry"
 relative_path = "components/tycho-control"
 component_type = "rust_crate"
-description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+description = "Declarative slot registry (bar, launcher, notifications, osd, greeter, display-wallpaper, optional tui-suite), user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings GTK 3 -> GTK 4 port, zero animations per D2/D6)."
 tech_stack = [
     "rust",
-    "ratatui",
     "toml",
+    "ratatui",
+    "gtk4",
 ]
 tags = [
     "control",
     "slots",
-    "tui",
     "config",
-    "phase-2",
+    "gtk4",
+    "tui",
+    "phase-4",
 ]
 flags = []
-files = ["TUI_DESKTOP_SUMMARY.md"]
+files = [
+    "docs/DE_ARCHITECTURE.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]

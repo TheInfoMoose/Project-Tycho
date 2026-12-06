@@ -1,17 +1,18 @@
 id = "launcher"
 name = "App & Command Launcher"
 kind = "ui_view"
-description = "Desktop launcher slot for applications, commands, and TUI popovers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui app on panel-host in Phase 3."
+description = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight App/Action/Run Launcher) reading XDG .desktop files and $XDG_CURRENT_DESKTOP over gtk4-layer-shell with Unix toggle socket, tycho-control slot config, and zero animations per D2/D6."
 relative_path = "components/launcher"
 tags = [
     "ui",
     "launcher",
-    "phase-2",
-    "phase-3",
+    "gtk4",
+    "phase-4",
 ]
 tech_stack = [
     "rust",
-    "ratatui",
+    "gtk4",
+    "wayland",
 ]
 files = []
 flags = []
@@ -22,7 +23,7 @@ row = 1
 
 [[features]]
 id = "launcher_f1"
-title = "Phase 2 existing Wayland launcher integration; Phase 3 thin ratatui launcher on panel-host"
+title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launcher) with gtk4-layer-shell, XDG .desktop/$XDG_CURRENT_DESKTOP support, Unix toggle socket, and tycho-control slot config"
 pushed = false
 
 [[external_tasks]]

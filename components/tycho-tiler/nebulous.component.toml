@@ -2,7 +2,7 @@ id = "tycho-tiler"
 name = "Tycho Tiler"
 relative_path = "components/tycho-tiler"
 component_type = "rust_crate"
-description = "Standalone pure-Rust adaptive grid layout engine implementing Slippery Tiles (32:9 12x6 + Cockpit/Triple/Dual presets, 21:9, 16:9/16:10 HiDPI) and Sticky Tiles (modifier-snap + optional EdgeBond group resize). Zero Wayland/Smithay/Cosmic dependencies."
+description = "Standalone pure-Rust Slippery + Sticky adaptive grid layout engine consumed by tycho-compositor with instant snaps (zero move animations per D3). Strictly zero Wayland/Smithay/Cosmic dependencies."
 tech_stack = ["rust"]
 tags = [
     "core",
