@@ -10,4 +10,17 @@ bound_component = "portals-polkit"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0015"
+title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast capture backend for tycho-compositor and Polkit auth agent"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0014"
+title = "Research: XDG Portal & Polkit Agent (portals-polkit) backend & auth agent"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T02:53:36Z"

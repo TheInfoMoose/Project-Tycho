@@ -10,4 +10,17 @@ bound_component = "keyring-secrets"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0010"
+title = "org.freedesktop.secrets (gnome-keyring/oo7) and SSH_AUTH_SOCK unlock via PAM/greetd handoff"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0015"
+title = "Research: Keyring & Secret Service (keyring-secrets) session unlock & SSH agent"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T03:08:24Z"

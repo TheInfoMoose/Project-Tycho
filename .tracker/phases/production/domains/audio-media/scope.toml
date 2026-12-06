@@ -10,4 +10,10 @@ description = "User-session audio and media routing powered by PipeWire and Wire
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0001"
+title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"

@@ -2,11 +2,11 @@
 id = "BUG-0022"
 type = "bug"
 title = "Convert physical resize_output dimensions to logical WorkspaceSet coordinates on HiDPI and deduplicate configures"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T18:40:51Z"
-updated_at = "2026-12-06T18:41:07Z"
+updated_at = "2026-12-06T22:59:59Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "bfe090d"
+summary = "Converted resize_output to logical HiDPI coordinates with deduplicated configures and initial winit scale sync in STEP 2B"

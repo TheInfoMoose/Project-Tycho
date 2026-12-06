@@ -11,4 +11,24 @@ bound_component = "power-session"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0016"
+title = "GTK 4 port of sway-power-menu over gtk4-layer-shell wired to systemd-logind and tycho-compositor IPC session exit"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.features]]
+id = "FEAT-0017"
+title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0017"
+title = "Research: Power Menu & Hardware Keys (power-session) logind & hotkey wiring"
+status = "open"
+severity = "medium"
+created_at = "2026-11-24T03:08:27Z"

@@ -10,17 +10,4 @@ bound_component = "screenshot-capture"
 
 [items]
 bugs = []
-
-[[items.features]]
-id = "FEAT-0019"
-title = "zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 + PipeWire region/window/full-screen capture over tycho-compositor"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.tasks]]
-id = "TASK-0016"
-title = "Research: Screenshots & Screen Capture (screenshot-capture) Wayland tool selection"
-status = "open"
-severity = "medium"
-created_at = "2026-11-24T03:08:25Z"
+features = []

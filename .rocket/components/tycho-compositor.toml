@@ -52,76 +52,51 @@ title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hoo
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0007"
-title = "Fix drm-kms feature-gated compilation and IPC polling in drm_backend.rs"
+external_id = "BUG-0028"
+title = "Fix dead_code warnings in capture.rs under --no-default-features"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0008"
-title = "Wire DRM/KMS connector/CRTC rendering, libinput routing, and VBlank page-flips in drm_backend.rs"
+external_id = "BUG-0029"
+title = "Fix zwlr_screencopy_frame_v1 copy_with_damage DRM VBlank/VT-pause spin-loop and false triggers"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0009"
-title = "Defer xdg_toplevel mapping and initial configure until initial wl_surface.commit so app_id and title are populated"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0010"
-title = "Update WorkspaceSet output dimensions on resize_output so fullscreen, IPC, and pointer scaling stay in sync"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0011"
-title = "Isolate active workspace windows in Space and synchronize focus/events on IPC workspace and layout mutations"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0012"
-title = "Intercept Meta + W/A/S/D chord prefix keys instead of forwarding them to focused clients"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0013"
-title = "Fix winit backend idle redraw spin, layer-shell rendering, pointer seat/drag forwarding, and --width/--height flags"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0014"
-title = "Synchronize xdg_toplevel State::Fullscreen and State::Activated on mode and focus changes"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0016"
-title = "Enforce hard IPC read buffer cap, fix 65536-byte off-by-one, and buffer non-blocking IPC writes"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0020"
-title = "Suppress orphan KeyState::Released events for intercepted hotkeys and Meta-first chord releases"
+external_id = "BUG-0030"
+title = "Persist KeyboardInteractivity::OnDemand layer focus across refresh_keyboard_focus and layer commits"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0021"
-title = "Honor pre-initial-commit xdg_toplevel.set_fullscreen requests on deferred map"
+external_id = "BUG-0031"
+title = "Parse zwp_virtual_keyboard_v1 keymap fd and propagate depressed/latched/group modifiers into seat XKB"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0022"
-title = "Convert physical resize_output dimensions to logical WorkspaceSet coordinates on HiDPI and deduplicate configures"
+external_id = "BUG-0032"
+title = "Gate screencopy linux_dmabuf on DMA-BUF support, validate fourcc/imports, and honor TextureMapping::flipped()"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0023"
-title = "Preserve deterministic tiled/floating/fullscreen z-order in sync_active_workspace_space and redraw on raise"
+external_id = "BUG-0033"
+title = "Re-apply z-order in sync_active_workspace_space for already-mapped windows and raise floating windows on IPC focus"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0024"
-title = "Restrict Meta-drag to BTN_LEFT, suppress client pointer forwarding during drag, and cancel drag on workspace switch"
+external_id = "BUG-0034"
+title = "Track suppressed_pointer_buttons per button during floating_drag to prevent stuck buttons and orphan releases"
 status = "pending"
 
 [[external_tasks]]
-external_id = "BUG-0025"
-title = "Render zwlr_layer_shell_v1 surfaces in winit backend render_output"
+external_id = "BUG-0035"
+title = "Fix software screencopy subsurface post-order overwrite, SubsurfaceCachedState::location, and missing xdg_popup compositing"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0036"
+title = "Preserve zwlr_virtual_pointer_v1 axis timestamp when AxisSource arrives before Axis/AxisDiscrete/AxisStop"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0058"
+title = "Close Phase 2 test blind spots for region screencopy, copy_with_damage, virtual modifiers, OnDemand focus, z-order, and drag buttons"
 status = "pending"

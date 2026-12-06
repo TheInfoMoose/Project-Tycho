@@ -43,8 +43,3 @@ status = "complete"
 external_id = "FEAT-0028"
 title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0015"
-title = "Close transitive collinear seam component in resize_floating_seam to prevent T-junction overlap/gap"
-status = "complete"

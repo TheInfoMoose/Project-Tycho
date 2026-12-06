@@ -10,10 +10,4 @@ description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness,
 
 [items]
 bugs = []
-
-[[items.features]]
-id = "FEAT-0014"
-title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
+features = []

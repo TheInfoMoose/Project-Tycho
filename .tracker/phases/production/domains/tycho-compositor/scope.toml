@@ -9,6 +9,86 @@ tech_stack = [
 ]
 description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
 
-[items]
-bugs = []
-features = []
+[[items.bugs]]
+id = "BUG-0028"
+title = "Fix dead_code warnings in capture.rs under --no-default-features"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T22:27:45Z"
+
+[[items.bugs]]
+id = "BUG-0029"
+title = "Fix zwlr_screencopy_frame_v1 copy_with_damage DRM VBlank/VT-pause spin-loop and false triggers"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0030"
+title = "Persist KeyboardInteractivity::OnDemand layer focus across refresh_keyboard_focus and layer commits"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0031"
+title = "Parse zwp_virtual_keyboard_v1 keymap fd and propagate depressed/latched/group modifiers into seat XKB"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0032"
+title = "Gate screencopy linux_dmabuf on DMA-BUF support, validate fourcc/imports, and honor TextureMapping::flipped()"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0033"
+title = "Re-apply z-order in sync_active_workspace_space for already-mapped windows and raise floating windows on IPC focus"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0034"
+title = "Track suppressed_pointer_buttons per button during floating_drag to prevent stuck buttons and orphan releases"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0035"
+title = "Fix software screencopy subsurface post-order overwrite, SubsurfaceCachedState::location, and missing xdg_popup compositing"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0036"
+title = "Preserve zwlr_virtual_pointer_v1 axis timestamp when AxisSource arrives before Axis/AxisDiscrete/AxisStop"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T23:00:50Z"
+
+[[items.features]]
+id = "FEAT-0023"
+title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.features]]
+id = "FEAT-0024"
+title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0058"
+title = "Close Phase 2 test blind spots for region screencopy, copy_with_damage, virtual modifiers, OnDemand focus, z-order, and drag buttons"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T23:00:50Z"

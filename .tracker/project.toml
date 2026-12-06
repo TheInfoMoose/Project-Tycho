@@ -1,14 +1,14 @@
 [project]
 name = "Project-Tycho"
 version = "0.1.0"
-active_phase = "pre_production"
+active_phase = "production"
 default_scope = "inbox"
 created_at = "2026-11-23T12:05:10Z"
 
 [counters]
-bug = 28
+bug = 36
 feature = 28
-task = 57
+task = 58
 
 [[phases.registry]]
 id = "pre_production"

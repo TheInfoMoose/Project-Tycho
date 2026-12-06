@@ -7,4 +7,17 @@ bound_component = "display-wallpaper"
 
 [items]
 bugs = []
-features = []
+
+[[items.features]]
+id = "FEAT-0007"
+title = "Multi-aspect output profiles (32:9, 21:9, 16:9/16:10) and wlr-layer-shell background surface over tycho-compositor"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0011"
+title = "Research: Display & Wallpaper (display-wallpaper) output config & wallpaper daemon"
+status = "open"
+severity = "low"
+created_at = "2026-11-24T02:53:32Z"

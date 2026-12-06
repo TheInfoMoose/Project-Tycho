@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0022"
+type = "task"
+title = "Research: Phase 0 baseline RAM & VRAM measurement (stock Cosmic vs. lean tiling, Steam open/closed)"
+status = "open"
+severity = "high"
+scope_ref = "desktop"
+created_at = "2026-11-24T03:08:42Z"
+updated_at = "2026-12-06T23:00:16Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

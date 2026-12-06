@@ -27,28 +27,13 @@ external_id = "FEAT-0006"
 
 [[external_tasks]]
 external_id = "STEPS-desktop"
-title = "Completed 11 implementation steps"
+title = "Completed 15 implementation steps"
 status = "complete"
 
 [[external_tasks]]
 external_id = "FEAT-0006"
 title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
 status = "pending"
-
-[[external_tasks]]
-external_id = "BUG-0001"
-title = "Baseline --out appends captures under Section 4 instead of Section 3"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0002"
-title = "measure-baseline.sh Top Compositor/Shell RSS column records arbitrary top-RSS process"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0003"
-title = "Root nebulous.component.toml drifted from .rocket/components/desktop.toml"
-status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0003"

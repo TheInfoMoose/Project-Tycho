@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0056"
 type = "task"
 title = "Pre-fetch --all-features crates in offline Cargo cache or adjust STEP 2A POST_GATE"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T19:22:37Z"
-updated_at = "2026-12-06T19:22:40Z"
+updated_at = "2026-12-06T22:59:59Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "35c17eb"
+summary = "Synced offline Cargo cache (bytemuck_derive) and restaged STEP 2A-2C in phase-issue"

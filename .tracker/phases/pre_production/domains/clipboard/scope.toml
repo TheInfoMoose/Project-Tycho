@@ -7,17 +7,4 @@ bound_component = "clipboard"
 
 [items]
 bugs = []
-
-[[items.features]]
-id = "FEAT-0003"
-title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.tasks]]
-id = "TASK-0010"
-title = "Research: Clipboard Manager (clipboard) Wayland persistence & history picker"
-status = "open"
-severity = "low"
-created_at = "2026-11-24T02:53:31Z"
+features = []

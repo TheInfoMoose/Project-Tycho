@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0057"
 type = "task"
 title = "Cache drm-kms crate bytemuck_derive v1.12.1 in offline CARGO_HOME for POST_GATE --all-features"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T19:32:45Z"
-updated_at = "2026-12-06T19:32:48Z"
+updated_at = "2026-12-06T22:59:59Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "35c17eb"
+summary = "Synced offline Cargo cache (bytemuck_derive v1.12.1) and restaged STEP 2A-2C in phase-issue"

@@ -11,24 +11,4 @@ bound_component = "session-entry"
 
 [items]
 bugs = []
-
-[[items.features]]
-id = "FEAT-0020"
-title = "Greeter (greetd + ReGreet) handoff, tycho-compositor + audio-media + plumbing launch, systemd --user/D-Bus env propagation, and tycho-control startup wiring"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.features]]
-id = "FEAT-0021"
-title = "Startup profile command launcher coordinating with tycho-compositor IPC"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.tasks]]
-id = "TASK-0007"
-title = "Implement Session Entry & Terminal (session-entry) component"
-status = "open"
-severity = "medium"
-created_at = "2026-11-24T02:53:21Z"
+features = []

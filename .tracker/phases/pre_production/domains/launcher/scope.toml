@@ -10,17 +10,4 @@ bound_component = "launcher"
 
 [items]
 bugs = []
-
-[[items.features]]
-id = "FEAT-0011"
-title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launcher) with gtk4-layer-shell, XDG .desktop/$XDG_CURRENT_DESKTOP support, Unix toggle socket, and tycho-control slot config"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.tasks]]
-id = "TASK-0004"
-title = "Implement App & Command Launcher (launcher) component"
-status = "open"
-severity = "medium"
-created_at = "2026-11-24T02:53:17Z"
+features = []

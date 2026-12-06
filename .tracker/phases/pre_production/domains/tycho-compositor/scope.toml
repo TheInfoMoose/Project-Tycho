@@ -9,17 +9,20 @@ tech_stack = [
 ]
 description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
 
+[items]
+features = []
+
 [[items.bugs]]
 id = "BUG-0007"
 title = "Fix drm-kms feature-gated compilation and IPC polling in drm_backend.rs"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T06:03:59Z"
 
 [[items.bugs]]
 id = "BUG-0008"
 title = "Wire DRM/KMS connector/CRTC rendering, libinput routing, and VBlank page-flips in drm_backend.rs"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T14:32:02Z"
 
@@ -75,65 +78,44 @@ created_at = "2026-12-06T14:32:37Z"
 [[items.bugs]]
 id = "BUG-0020"
 title = "Suppress orphan KeyState::Released events for intercepted hotkeys and Meta-first chord releases"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T18:40:51Z"
 
 [[items.bugs]]
 id = "BUG-0021"
 title = "Honor pre-initial-commit xdg_toplevel.set_fullscreen requests on deferred map"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T18:40:51Z"
 
 [[items.bugs]]
 id = "BUG-0022"
 title = "Convert physical resize_output dimensions to logical WorkspaceSet coordinates on HiDPI and deduplicate configures"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T18:40:51Z"
 
 [[items.bugs]]
 id = "BUG-0023"
 title = "Preserve deterministic tiled/floating/fullscreen z-order in sync_active_workspace_space and redraw on raise"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T18:40:51Z"
 
 [[items.bugs]]
 id = "BUG-0024"
 title = "Restrict Meta-drag to BTN_LEFT, suppress client pointer forwarding during drag, and cancel drag on workspace switch"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T18:40:51Z"
 
 [[items.bugs]]
 id = "BUG-0025"
 title = "Render zwlr_layer_shell_v1 surfaces in winit backend render_output"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T18:40:51Z"
-
-[[items.bugs]]
-id = "BUG-0028"
-title = "Fix dead_code warnings in capture.rs under --no-default-features"
-status = "pending"
-severity = "low"
-created_at = "2026-12-06T22:27:45Z"
-
-[[items.features]]
-id = "FEAT-0023"
-title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
-
-[[items.features]]
-id = "FEAT-0024"
-title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
-status = "open"
-severity = "medium"
-created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0044"
@@ -159,13 +141,13 @@ created_at = "2026-12-06T15:24:08Z"
 [[items.tasks]]
 id = "TASK-0056"
 title = "Pre-fetch --all-features crates in offline Cargo cache or adjust STEP 2A POST_GATE"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T19:22:37Z"
 
 [[items.tasks]]
 id = "TASK-0057"
 title = "Cache drm-kms crate bytemuck_derive v1.12.1 in offline CARGO_HOME for POST_GATE --all-features"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T19:32:45Z"
