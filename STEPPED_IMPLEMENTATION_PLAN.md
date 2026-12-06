@@ -1296,9 +1296,6 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 
 * **Outcome:** Completed on 2026-12-06 (`libinput` 1.25.0, `libseat` 0.8.0, `libdisplay-info` 0.1.1 installed; `input-0.9.1`, `libseat-0.2.4`, `udev-0.9.3` cached in `~/.cargo/registry`).
 
-
----
-
 ### STEP 2A: Suppress Orphan Key Releases, Enforce Deterministic Z-Order & Isolate `Meta+BTN_LEFT` Drag (`BUG-0020`, `BUG-0023`, `BUG-0024`)
 
 * **Recommended Command:** `/goal`
