@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0028"
+type = "task"
+title = "Scaffold 5 new D1–D4 components (tycho-compositor, greeter, audio-media, notifications, osd) manifests & READMEs"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-06T02:57:15Z"
+updated_at = "2026-12-06T02:57:15Z"
+source_ref = "STEP 0B"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

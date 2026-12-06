@@ -1,6 +1,6 @@
 # Repo Rules — Project-Tycho
 
-Project-Tycho is the umbrella repository for a lightweight, keyboard- and mouse-driven TUI desktop atop a swappable Wayland compositor (`TILER_SPEC.md` draft 2, `TUI_DESKTOP_SUMMARY.md`).
+Project-Tycho is the umbrella repository for a lean, modular, keyboard- and mouse-driven Wayland desktop environment built around a custom `smithay` compositor (`tycho-compositor`), pure-Rust adaptive grid tiler (`tycho-tiler`, instant snaps, zero animations), GTK 4 first shell chrome, and `tycho-control` slot contracts (`docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`).
 
 ## Hard Invariants
 
@@ -12,4 +12,4 @@ Project-Tycho is the umbrella repository for a lightweight, keyboard- and mouse-
    - `cargo test --workspace`
 4. **Repo-level audit gate:** `rktb --path /srv/devshare/Project-Tycho audit --strict` must exit `0`.
 5. **Tracker ownership:** `.tracker/` is managed exclusively by `neb` (`neb --root /srv/devshare/Project-Tycho`). Never hand-edit `.tracker/*.toml`, scope files, or task files.
-6. **Forbidden paths during Neon step execution:** Never modify `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*` during step implementation. File out-of-scope discoveries as `pending` `neb` items.
+6. **Forbidden paths during Neon step execution:** Never modify `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*` during step implementation. File out-of-scope discoveries as `pending` `neb` items.
