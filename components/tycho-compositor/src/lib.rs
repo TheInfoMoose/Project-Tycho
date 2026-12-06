@@ -2,11 +2,18 @@
 //! `tycho-tiler` workspace/overflow/fullscreen orchestration (`layout_bridge`), and
 //! versioned Unix-socket IPC (`ipc`).
 
+pub mod drm_backend;
+pub mod input;
 pub mod ipc;
 pub mod layout_bridge;
+pub mod output_config;
 pub mod shell;
 pub mod state;
 
+pub use drm_backend::{
+    run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
+};
+pub use input::{CompositorAction, InputOutcome, InputRouter, ModifierState};
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
     IpcRequest, IpcResponse, IpcServer, OutputInfo, WorkspaceSummary, IPC_PROTOCOL_VERSION,
@@ -15,6 +22,10 @@ pub use ipc::{
 pub use layout_bridge::{
     BridgeError, OverflowPolicy, SavedMode, WindowMode, WorkspaceSet, DEFAULT_OUTPUT_HEIGHT,
     DEFAULT_OUTPUT_WIDTH,
+};
+pub use output_config::{
+    arrange_outputs, CommitDecision, FramePacer, OutputConfigError, OutputProfileConfig,
+    ResolvedOutput, MIN_REFRESH_MHZ,
 };
 pub use state::{
     check_init_headless, init_headless_compositor, ClientState, CompositorInitError,

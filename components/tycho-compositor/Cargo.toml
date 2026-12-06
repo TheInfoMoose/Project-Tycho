@@ -7,7 +7,7 @@ description = "Custom Wayland compositor layout bridge and versioned Unix-socket
 [features]
 default = ["winit-backend"]
 winit-backend = ["smithay/backend_winit", "smithay/backend_egl", "smithay/renderer_glow"]
-drm-kms = []
+drm-kms = ["smithay/backend_drm", "smithay/backend_gbm", "smithay/backend_egl", "smithay/backend_udev", "smithay/backend_libinput", "smithay/backend_session_libseat", "smithay/renderer_glow"]
 
 [dependencies]
 tycho-tiler = { path = "../tycho-tiler" }
