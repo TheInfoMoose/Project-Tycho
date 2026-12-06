@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
+use smithay::backend::input::{ButtonState, KeyState};
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window};
-use smithay::input::keyboard::Keysym;
+use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
+use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
+use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -63,6 +65,13 @@ pub enum CompositorInitError {
     EventSource(String),
 }
 
+#[derive(Debug, Clone, Copy)]
+struct FloatingDragState {
+    tile_id: TileId,
+    start_pointer: (f64, f64),
+    start_rect: PixelRect,
+}
+
 /// Core `smithay` Wayland compositor state for Project-Tycho.
 ///
 /// Owns protocol globals, damage tracking, seat/input state, `tycho-tiler`
@@ -92,6 +101,7 @@ pub struct TychoCompositorState {
     pending_toplevels: HashMap<ObjectId, ToplevelSurface>,
     surface_to_tile: HashMap<ObjectId, TileId>,
     tile_to_window: HashMap<TileId, Window>,
+    floating_drag: Option<FloatingDragState>,
 }
 
 impl TychoCompositorState {
@@ -171,6 +181,7 @@ impl TychoCompositorState {
             pending_toplevels: HashMap::new(),
             surface_to_tile: HashMap::new(),
             tile_to_window: HashMap::new(),
+            floating_drag: None,
         }
     }
 
@@ -318,6 +329,12 @@ impl TychoCompositorState {
         let surface_id = surface.wl_surface().id();
         self.pending_toplevels.remove(&surface_id);
         if let Some(tile_id) = self.surface_to_tile.remove(&surface_id) {
+            if self
+                .floating_drag
+                .is_some_and(|drag| drag.tile_id == tile_id)
+            {
+                self.floating_drag = None;
+            }
             if let Some(window) = self.tile_to_window.remove(&tile_id) {
                 self.space.unmap_elem(&window);
             }
@@ -550,6 +567,212 @@ impl TychoCompositorState {
         match outcome.action {
             Some(action) => self.apply_action(action),
             None => Vec::new(),
+        }
+    }
+
+    /// Feeds a raw XKB keycode through the seat keyboard filter, intercepting
+    /// compositor bindings and `Meta + W/A/S/D` chord prefix/release events so
+    /// they never leak to focused Wayland clients.
+    ///
+    /// Returns `true` when the key event was intercepted by the compositor and
+    /// `false` when forwarded to the focused client.
+    pub fn process_seat_key_input(
+        &mut self,
+        key_code: Keycode,
+        key_state: KeyState,
+        time_msec: u32,
+    ) -> bool {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return false;
+        };
+        let pressed = key_state == KeyState::Pressed;
+        let serial = SERIAL_COUNTER.next_serial();
+
+        let intercepted = keyboard.input::<Option<CompositorAction>, _>(
+            self,
+            key_code,
+            key_state,
+            serial,
+            time_msec,
+            |state, modifiers, handle| {
+                let mod_state = ModifierState {
+                    logo: modifiers.logo,
+                    shift: modifiers.shift,
+                    ctrl: modifiers.ctrl,
+                    alt: modifiers.alt,
+                    caps_lock: modifiers.caps_lock,
+                    num_lock: modifiers.num_lock,
+                };
+                let outcome =
+                    state
+                        .input_router
+                        .handle_key(handle.modified_sym(), pressed, mod_state);
+                if let Some(ipc_event) = outcome.ipc_event {
+                    state.broadcast_ipc_event(&ipc_event);
+                }
+                if outcome.consumed {
+                    FilterResult::Intercept(outcome.action)
+                } else {
+                    FilterResult::Forward
+                }
+            },
+        );
+
+        match intercepted {
+            Some(maybe_action) => {
+                if let Some(action) = maybe_action {
+                    let _ = self.apply_action(action);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn layer_surface_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let map = layer_map_for_output(&self.output);
+        for layer_kind in [Layer::Overlay, Layer::Top] {
+            for layer in map.layers_on(layer_kind).rev() {
+                if let Some(geo) = map.layer_geometry(layer) {
+                    let rel = pos - geo.loc.to_f64();
+                    if let Some((surface, surf_loc)) =
+                        layer.surface_under(rel, WindowSurfaceType::ALL)
+                    {
+                        return Some((surface, (geo.loc + surf_loc).to_f64()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if let Some(layer_hit) = self.layer_surface_under(pos) {
+            return Some(layer_hit);
+        }
+        if let Some((window, window_loc)) = self.space.element_under(pos) {
+            let rel = pos - window_loc.to_f64();
+            if let Some((surface, surf_loc)) = window.surface_under(rel, WindowSurfaceType::ALL) {
+                return Some((surface, (window_loc + surf_loc).to_f64()));
+            }
+        }
+        None
+    }
+
+    /// Processes absolute logical pointer motion, updating any active floating
+    /// window Sticky-drag grab and forwarding [`MotionEvent`] + `frame` through
+    /// the seat pointer.
+    pub fn handle_pointer_motion_logical(&mut self, pos: (f64, f64), time_msec: u32) {
+        self.input_router.handle_pointer_motion(pos.0, pos.1);
+
+        if let Some(drag) = self.floating_drag {
+            let dx = (pos.0 - drag.start_pointer.0).round() as i32;
+            let dy = (pos.1 - drag.start_pointer.1).round() as i32;
+            let proposed = PixelRect {
+                x: drag.start_rect.x + dx,
+                y: drag.start_rect.y + dy,
+                width: drag.start_rect.width,
+                height: drag.start_rect.height,
+            };
+            if self
+                .drag_floating_window(drag.tile_id, proposed, 16)
+                .is_err()
+            {
+                self.floating_drag = None;
+            }
+        }
+
+        let location = Point::<f64, Logical>::from(pos);
+        let under = self.surface_under(location);
+        if let Some(pointer) = self.seat.get_pointer() {
+            let serial = SERIAL_COUNTER.next_serial();
+            pointer.motion(
+                self,
+                under,
+                &MotionEvent {
+                    location,
+                    serial,
+                    time: time_msec,
+                },
+            );
+            pointer.frame(self);
+        }
+    }
+
+    /// Processes relative pointer motion by clamping `pointer_position + delta`
+    /// within the active output bounds and delegating to
+    /// [`Self::handle_pointer_motion_logical`].
+    pub fn handle_pointer_motion_delta(&mut self, delta: (f64, f64), time_msec: u32) {
+        let (x, y) = self.input_router.pointer_position();
+        let (output_w, output_h) = self.workspaces.output_dimensions();
+        let next_x = (x + delta.0).clamp(0.0, output_w as f64);
+        let next_y = (y + delta.1).clamp(0.0, output_h as f64);
+        self.handle_pointer_motion_logical((next_x, next_y), time_msec);
+    }
+
+    /// Processes a pointer button press or release: hit-tests active-workspace
+    /// surfaces (`Overlay`/`Top` layer surfaces first, then [`Space`]), updates
+    /// window focus and z-order on click, starts/ends `Meta`-drag grabs for
+    /// floating windows, and forwards [`ButtonEvent`] + `frame` through the seat
+    /// pointer.
+    pub fn handle_pointer_button(&mut self, button_code: u32, state: ButtonState, time_msec: u32) {
+        let pressed = state == ButtonState::Pressed;
+        self.input_router
+            .handle_pointer_button(button_code, pressed);
+
+        if pressed {
+            let pos_tuple = self.input_router.pointer_position();
+            let pos = Point::<f64, Logical>::from(pos_tuple);
+            if self.layer_surface_under(pos).is_none() {
+                let clicked_window = self
+                    .space
+                    .element_under(pos)
+                    .map(|(window, _)| window.clone());
+                if let Some(window) = clicked_window {
+                    if let Some(tile_id) = window
+                        .toplevel()
+                        .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+                    {
+                        let focus_changed = self.workspaces.focus_window(tile_id);
+                        self.space.raise_element(&window, true);
+                        if focus_changed {
+                            self.refresh_keyboard_focus();
+                            self.broadcast_focus_changed();
+                            self.request_redraw();
+                        }
+                        if self.input_router.modifiers().logo {
+                            if let Some(WindowMode::Floating(rect)) =
+                                self.workspaces.window_mode(tile_id)
+                            {
+                                self.floating_drag = Some(FloatingDragState {
+                                    tile_id,
+                                    start_pointer: pos_tuple,
+                                    start_rect: rect,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        } else if !self.input_router.is_pointer_dragging() {
+            self.floating_drag = None;
+        }
+
+        if let Some(pointer) = self.seat.get_pointer() {
+            let serial = SERIAL_COUNTER.next_serial();
+            pointer.button(
+                self,
+                &ButtonEvent {
+                    button: button_code,
+                    state,
+                    serial,
+                    time: time_msec,
+                },
+            );
+            pointer.frame(self);
         }
     }
 
@@ -1445,6 +1668,551 @@ mod tests {
             }
             other => panic!("unexpected GetState response after resize_output: {other:?}"),
         }
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat,
+            wl_shm, wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::ipc::{IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION};
+
+        #[derive(Default)]
+        struct InputTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            keyboard: Option<wl_keyboard::WlKeyboard>,
+            pointer: Option<wl_pointer::WlPointer>,
+            received_keys: Vec<(u32, u32)>,
+            received_buttons: Vec<(u32, u32)>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for InputTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for InputTestClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                        state.keyboard = Some(seat.get_keyboard(qh, ()));
+                    }
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_keyboard::WlKeyboard, ()> for InputTestClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_keyboard::WlKeyboard,
+                event: wl_keyboard::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let wl_keyboard::Event::Key {
+                    key,
+                    state: key_state,
+                    ..
+                } = event
+                {
+                    state.received_keys.push((key, u32::from(key_state)));
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for InputTestClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Button {
+                    button,
+                    state: btn_state,
+                    ..
+                } = event
+                {
+                    state.received_buttons.push((button, u32::from(btn_state)));
+                }
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for InputTestClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<InputTestClient>,
+            client: &mut InputTestClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("seat-input-pointer");
+        let ipc_path = dir.join("tycho-compositor.sock");
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let ipc_server = IpcServer::bind(&ipc_path).expect("failed to bind IPC server");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, Some(ipc_server));
+
+        // Subscribe an IPC client so we can assert FocusChanged broadcasts.
+        let mut sub_stream =
+            UnixStream::connect(&ipc_path).expect("failed to connect IPC subscriber");
+        sub_stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to set subscriber read timeout");
+        let sub_req = serde_json::to_string(&IpcRequest {
+            version: IPC_PROTOCOL_VERSION,
+            command: IpcCommand::SubscribeEvents,
+        })
+        .expect("failed to serialize SubscribeEvents");
+        writeln!(sub_stream, "{sub_req}").expect("failed to write SubscribeEvents");
+        sub_stream.flush().expect("failed to flush SubscribeEvents");
+        state.poll_ipc();
+
+        let mut sub_reader = BufReader::new(sub_stream);
+        let mut ack_line = String::new();
+        sub_reader
+            .read_line(&mut ack_line)
+            .expect("failed to read SubscribeEvents ack");
+        let ack: IpcResponse =
+            serde_json::from_str(&ack_line).expect("failed to decode SubscribeEvents ack");
+        assert_eq!(
+            ack,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Subscribed,
+            }
+        );
+
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<InputTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = InputTestClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        // Second roundtrip ensures wl_seat capabilities -> wl_keyboard & wl_pointer are bound.
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(client.keyboard.is_some(), "wl_keyboard must be bound");
+        assert!(client.pointer.is_some(), "wl_pointer must be bound");
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        // Create a shared 600x600 SHM buffer so both mapped windows have valid hit-test geometry.
+        let buf_w = 600i32;
+        let buf_h = 600i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let shm_path = dir.join("shm-buffer.bin");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm backing file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm backing file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &qh, ());
+        let buf1 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf2 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        // Map two windows onto workspace 1.
+        let s1 = compositor.create_surface(&qh, ());
+        let x1 = wm_base.get_xdg_surface(&s1, &qh, ());
+        let t1 = x1.get_toplevel(&qh, ());
+        t1.set_app_id("org.example.win1".to_string());
+        s1.commit();
+
+        let s2 = compositor.create_surface(&qh, ());
+        let x2 = wm_base.get_xdg_surface(&s2, &qh, ());
+        let t2 = x2.get_toplevel(&qh, ());
+        t2.set_app_id("org.example.win2".to_string());
+        s2.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        // Attach buffers and commit so Smithay Space::element_under has non-empty bounding boxes.
+        s1.attach(Some(&buf1), 0, 0);
+        s1.commit();
+        s2.attach(Some(&buf2), 0, 0);
+        s2.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let tile1 = TileId(1);
+        let tile2 = TileId(2);
+        assert_eq!(state.workspaces.focused_window(), Some(tile2));
+
+        // Drain the initial two FocusChanged events produced when mapping tile1 and tile2.
+        for _ in 0..2 {
+            let mut line = String::new();
+            sub_reader
+                .read_line(&mut line)
+                .expect("failed to drain initial FocusChanged");
+        }
+
+        // Feed XKB keycodes (evdev + 8): Super_L (133), w (25), Up (111), w release, Super_L release.
+        const XKB_SUPER_L: u32 = 125 + 8;
+        const XKB_SHIFT_L: u32 = 42 + 8;
+        const XKB_W: u32 = 17 + 8;
+        const XKB_UP: u32 = 103 + 8;
+        const XKB_A: u32 = 30 + 8;
+
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 1));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Pressed, 2));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_UP), KeyState::Pressed, 3));
+        assert!(state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 4));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 5));
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert!(
+            client
+                .received_keys
+                .iter()
+                .all(|&(evdev_key, _)| evdev_key != 17 && evdev_key != 103),
+            "Meta + W + Up chord keys must not leak to client; received: {:?}",
+            client.received_keys
+        );
+
+        // Plain `a` press & release MUST be delivered to the focused client.
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Pressed, 6));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_A), KeyState::Released, 7));
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            client.received_keys.contains(&(30, 1)),
+            "plain `a` press must be delivered to client; received: {:?}",
+            client.received_keys
+        );
+
+        // Click on tile1's rectangle -> transfers focus from tile2 to tile1 and broadcasts FocusChanged.
+        let rect1 = state
+            .workspaces
+            .window_rect(tile1)
+            .expect("tile1 must have a committed rect");
+        let click_x = f64::from(rect1.x) + 50.0;
+        let click_y = f64::from(rect1.y) + 50.0;
+        state.handle_pointer_motion_logical((click_x, click_y), 10);
+        state.handle_pointer_button(0x110, ButtonState::Pressed, 11);
+        state.handle_pointer_button(0x110, ButtonState::Released, 12);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(state.workspaces.focused_window(), Some(tile1));
+        assert!(
+            client.received_buttons.contains(&(0x110, 1)),
+            "wl_pointer button press must be delivered to client"
+        );
+
+        let mut focus_event_line = String::new();
+        sub_reader
+            .read_line(&mut focus_event_line)
+            .expect("failed to read FocusChanged event");
+        let focus_event: IpcEvent =
+            serde_json::from_str(&focus_event_line).expect("failed to decode FocusChanged event");
+        assert_eq!(
+            focus_event,
+            IpcEvent::FocusChanged {
+                window_id: Some(tile1.0),
+                app_id: Some("org.example.win1".to_string()),
+            }
+        );
+
+        // Toggle tile1 to floating, hold Meta + Shift (Sticky MagneticAll), and drag near left edge x = 0.
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        let float_start = match state.workspaces.window_mode(tile1) {
+            Some(WindowMode::Floating(rect)) => rect,
+            other => panic!("expected tile1 to be Floating, got {other:?}"),
+        };
+        state.space.refresh();
+
+        let _ = state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 20);
+        let _ = state.process_seat_key_input(Keycode::new(XKB_SHIFT_L), KeyState::Pressed, 21);
+
+        let grab_x = f64::from(float_start.x) + 20.0;
+        let grab_y = f64::from(float_start.y) + 20.0;
+        state.handle_pointer_motion_logical((grab_x, grab_y), 22);
+        state.handle_pointer_button(0x110, ButtonState::Pressed, 23);
+
+        // Drag so proposed x = 8 (within 16px magnetic threshold of left output edge x = 0).
+        let target_dx = 8 - float_start.x;
+        state.handle_pointer_motion_delta((f64::from(target_dx), 0.0), 24);
+        let snapped_rect = state
+            .workspaces
+            .window_rect(tile1)
+            .expect("floating tile1 must have a rect after drag");
+        assert_eq!(
+            snapped_rect.x, 0,
+            "Meta + Shift pointer drag within 16px of left edge must magnetically snap x to 0; got {snapped_rect:?}"
+        );
+
+        // Release pointer button -> ends floating drag grab; subsequent motion must not move tile1.
+        state.handle_pointer_button(0x110, ButtonState::Released, 25);
+        state.handle_pointer_motion_delta((100.0, 50.0), 26);
+        assert_eq!(
+            state.workspaces.window_rect(tile1),
+            Some(snapped_rect),
+            "floating window must stay stationary after pointer button release"
+        );
 
         drop(state);
         let _ = fs::remove_dir_all(&dir);

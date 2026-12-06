@@ -34,6 +34,7 @@ pub struct ModifierState {
 pub struct InputOutcome {
     pub action: Option<CompositorAction>,
     pub ipc_event: Option<IpcEvent>,
+    pub consumed: bool,
 }
 
 /// Unified, backend-agnostic input state machine shared across headless, `winit`,
@@ -123,17 +124,23 @@ impl InputRouter {
         let raw = keysym.raw();
 
         if let Some(edge_key) = keysym_to_edge_mod(raw) {
-            if pressed {
+            let consumed = if pressed {
                 if self.modifiers.logo {
                     self.held_edges.retain(|&existing| existing != edge_key);
                     self.held_edges.push(edge_key);
+                    true
+                } else {
+                    false
                 }
             } else {
+                let prev_len = self.held_edges.len();
                 self.held_edges.retain(|&existing| existing != edge_key);
-            }
+                self.held_edges.len() < prev_len
+            };
             return InputOutcome {
                 action: None,
                 ipc_event,
+                consumed,
             };
         }
 
@@ -141,6 +148,7 @@ impl InputRouter {
             return InputOutcome {
                 action: None,
                 ipc_event,
+                consumed: false,
             };
         }
 
@@ -165,7 +173,12 @@ impl InputRouter {
             None
         };
 
-        InputOutcome { action, ipc_event }
+        let consumed = action.is_some() || !self.held_edges.is_empty();
+        InputOutcome {
+            action,
+            ipc_event,
+            consumed,
+        }
     }
 
     /// Updates the tracked logical pointer coordinates.
@@ -337,5 +350,57 @@ mod tests {
                 .action,
             None
         );
+    }
+
+    #[test]
+    fn chord_prefix_consumed_without_leaking_to_client() {
+        let mut router = InputRouter::new();
+
+        // Plain `w` and `Ctrl + w` are not compositor keys and must not be consumed.
+        let plain_w =
+            router.handle_key(Keysym::new(keysyms::KEY_w), true, ModifierState::default());
+        assert!(!plain_w.consumed);
+        assert_eq!(plain_w.action, None);
+
+        let ctrl = ModifierState {
+            ctrl: true,
+            ..ModifierState::default()
+        };
+        let ctrl_w = router.handle_key(Keysym::new(keysyms::KEY_w), true, ctrl);
+        assert!(!ctrl_w.consumed);
+        assert_eq!(ctrl_w.action, None);
+
+        // Meta + c with no held chord edges is not consumed.
+        let meta_c = router.handle_key(Keysym::new(keysyms::KEY_c), true, meta());
+        assert!(!meta_c.consumed);
+        assert_eq!(meta_c.action, None);
+
+        // Meta + W press consumes the prefix without emitting an action yet.
+        let press_w = router.handle_key(Keysym::new(keysyms::KEY_w), true, meta());
+        assert!(press_w.consumed);
+        assert_eq!(press_w.action, None);
+
+        // Meta + Up with W held consumes and emits ResizeEdge(Top, Up).
+        let press_up = router.handle_key(Keysym::new(keysyms::KEY_Up), true, meta());
+        assert!(press_up.consumed);
+        assert_eq!(
+            press_up.action,
+            Some(CompositorAction::ResizeEdge(Edge::Top, Direction::Up))
+        );
+
+        // Unbound key while chord edge is held is still consumed.
+        let chord_c = router.handle_key(Keysym::new(keysyms::KEY_c), true, meta());
+        assert!(chord_c.consumed);
+        assert_eq!(chord_c.action, None);
+
+        // Releasing W removes the held chord edge and is consumed.
+        let release_w = router.handle_key(Keysym::new(keysyms::KEY_w), false, meta());
+        assert!(release_w.consumed);
+        assert_eq!(release_w.action, None);
+
+        // Releasing W again when not held is not consumed.
+        let extra_release_w = router.handle_key(Keysym::new(keysyms::KEY_w), false, meta());
+        assert!(!extra_release_w.consumed);
+        assert_eq!(extra_release_w.action, None);
     }
 }

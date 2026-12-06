@@ -149,30 +149,41 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
 
 #[cfg(feature = "winit-backend")]
 fn run_winit(args: &CliArgs) -> Result<(), String> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use calloop::generic::Generic;
     use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
     use smithay::backend::input::{
-        AbsolutePositionEvent, ButtonState, Event as InputEventTrait, InputEvent, KeyState,
-        KeyboardKeyEvent, PointerButtonEvent,
+        AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
+        PointerButtonEvent,
     };
     use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::winit::{self, WinitEvent};
+    use smithay::desktop::layer_map_for_output;
     use smithay::desktop::space::render_output;
-    use smithay::input::keyboard::FilterResult;
     use smithay::reexports::wayland_server::Display;
-    use smithay::utils::{Logical, Size, SERIAL_COUNTER};
+    use smithay::reexports::winit::dpi::LogicalSize;
+    use smithay::reexports::winit::window::Window as WinitWindow;
+    use smithay::utils::{Logical, Size};
     use smithay::wayland::socket::ListeningSocketSource;
-    use tycho_compositor::input::{CompositorAction, ModifierState};
     use tycho_compositor::ipc::IpcServer;
     use tycho_compositor::state::TychoCompositorState;
 
-    let (mut backend, winit_event_loop) = winit::init::<GlowRenderer>()
-        .map_err(|err| format!("failed to initialize winit backend: {err}"))?;
+    let (backend, winit_event_loop) = winit::init_from_attributes::<GlowRenderer>(
+        WinitWindow::default_attributes()
+            .with_inner_size(LogicalSize::new(args.width as f64, args.height as f64))
+            .with_title("Project-Tycho")
+            .with_visible(true),
+    )
+    .map_err(|err| format!("failed to initialize winit backend: {err}"))?;
 
     let initial_size = backend.window_size();
     let initial_w = u32::try_from(initial_size.w).unwrap_or(args.width).max(1);
     let initial_h = u32::try_from(initial_size.h).unwrap_or(args.height).max(1);
+    let backend = Rc::new(RefCell::new(backend));
+    let backend_for_winit = Rc::clone(&backend);
 
     let mut event_loop: EventLoop<'static, TychoCompositorState> =
         EventLoop::try_new().map_err(|err| format!("failed to create event loop: {err}"))?;
@@ -219,8 +230,10 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                 let w = u32::try_from(size.w).unwrap_or(1).max(1);
                 let h = u32::try_from(size.h).unwrap_or(1).max(1);
                 state.resize_output(w, h, scale_factor);
+                backend_for_winit.borrow().window().request_redraw();
             }
             WinitEvent::Redraw => {
+                let mut backend = backend_for_winit.borrow_mut();
                 let age = backend.buffer_age().unwrap_or(0);
                 let render_damage = match backend.bind() {
                     Ok((renderer, mut framebuffer)) => {
@@ -264,69 +277,42 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                         Some(state.output.clone())
                     });
                 }
+                {
+                    let mut layer_map = layer_map_for_output(&state.output);
+                    for layer in layer_map.layers() {
+                        layer.send_frame(&state.output, elapsed, Some(Duration::ZERO), |_, _| {
+                            Some(state.output.clone())
+                        });
+                    }
+                    layer_map.cleanup();
+                }
 
                 state.space.refresh();
                 state.popups.cleanup();
                 let _ = state.display_handle.flush_clients();
-                backend.window().request_redraw();
             }
             WinitEvent::CloseRequested => {
                 state.running = false;
             }
             WinitEvent::Input(input_event) => match input_event {
                 InputEvent::Keyboard { event } => {
-                    let key_state = event.state();
-                    let pressed = key_state == KeyState::Pressed;
-                    let serial = SERIAL_COUNTER.next_serial();
-                    let time = event.time_msec();
-                    let key_code = event.key_code();
-
-                    let intercepted = state.seat.get_keyboard().and_then(|keyboard| {
-                        keyboard.input::<CompositorAction, _>(
-                            state,
-                            key_code,
-                            key_state,
-                            serial,
-                            time,
-                            |state, modifiers, handle| {
-                                let mod_state = ModifierState {
-                                    logo: modifiers.logo,
-                                    shift: modifiers.shift,
-                                    ctrl: modifiers.ctrl,
-                                    alt: modifiers.alt,
-                                    caps_lock: modifiers.caps_lock,
-                                    num_lock: modifiers.num_lock,
-                                };
-                                let outcome = state.input_router.handle_key(
-                                    handle.modified_sym(),
-                                    pressed,
-                                    mod_state,
-                                );
-                                if let Some(ipc_event) = outcome.ipc_event {
-                                    state.broadcast_ipc_event(&ipc_event);
-                                }
-                                match outcome.action {
-                                    Some(action) => FilterResult::Intercept(action),
-                                    None => FilterResult::Forward,
-                                }
-                            },
-                        )
-                    });
-
-                    if let Some(action) = intercepted {
-                        let _ = state.apply_action(action);
-                    }
+                    let _ = state.process_seat_key_input(
+                        event.key_code(),
+                        event.state(),
+                        event.time_msec(),
+                    );
                 }
                 InputEvent::PointerMotionAbsolute { event } => {
                     let (w, h) = state.workspaces.output_dimensions();
                     let size = Size::<i32, Logical>::from((w as i32, h as i32));
                     let pos = event.position_transformed(size);
-                    state.input_router.handle_pointer_motion(pos.x, pos.y);
+                    state.handle_pointer_motion_logical((pos.x, pos.y), event.time_msec());
                 }
                 InputEvent::PointerButton { event } => {
-                    state.input_router.handle_pointer_button(
+                    state.handle_pointer_button(
                         event.button_code(),
-                        event.state() == ButtonState::Pressed,
+                        event.state(),
+                        event.time_msec(),
                     );
                 }
                 _ => {}
@@ -343,14 +329,21 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
         "tycho-compositor winit backend started"
     );
 
+    backend.borrow().window().request_redraw();
+    let _ = state.take_needs_redraw();
+
     while state.running {
         event_loop
             .dispatch(Some(Duration::from_millis(16)), &mut state)
             .map_err(|err| format!("event loop dispatch failed: {err}"))?;
         state.poll_ipc();
         state.space.refresh();
+        layer_map_for_output(&state.output).cleanup();
         state.popups.cleanup();
         let _ = state.display_handle.flush_clients();
+        if state.take_needs_redraw() {
+            backend.borrow().window().request_redraw();
+        }
     }
 
     info!("tycho-compositor winit backend shutting down cleanly");
