@@ -2,11 +2,11 @@
 id = "FEAT-0027"
 type = "feature"
 title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-tiler"
 created_at = "2026-12-06T04:57:03Z"
-updated_at = "2026-12-06T04:57:03Z"
+updated_at = "2026-12-06T14:32:52Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "b8252e8"
+summary = "Implemented pure-Rust tycho-tiler adaptive lattices (32:9, 21:9, 16:9), seam-consistent pixel rounding, and atomic Slippery Tiles operations passing T1-T12 (STEP 1A)."

@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0012"
+type = "bug"
+title = "Intercept Meta + W/A/S/D chord prefix keys instead of forwarding them to focused clients"
+status = "pending"
+severity = "high"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-06T14:32:18Z"
+updated_at = "2026-12-06T14:32:37Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -6,20 +6,24 @@ description = "Standalone pure-Rust 12x6 grid layout engine (place, edge-aware r
 bound_component = "tycho-tiler"
 tracked_files = ["TILER_SPEC.md"]
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0015"
+title = "Close transitive collinear seam component in resize_floating_seam to prevent T-junction overlap/gap"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T14:32:37Z"
 
 [[items.features]]
 id = "FEAT-0027"
 title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:03Z"
 
 [[items.features]]
 id = "FEAT-0028"
 title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:03Z"
 

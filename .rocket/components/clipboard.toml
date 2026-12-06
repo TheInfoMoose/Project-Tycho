@@ -25,6 +25,11 @@ pushed = true
 external_id = "FEAT-0003"
 
 [[external_tasks]]
+external_id = "FEAT-0003"
+title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0010"
 title = "Research: Clipboard Manager (clipboard) Wayland persistence & history picker"
 status = "pending"

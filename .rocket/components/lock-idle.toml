@@ -28,6 +28,11 @@ pushed = true
 external_id = "FEAT-0012"
 
 [[external_tasks]]
+external_id = "FEAT-0012"
+title = "ext-session-lock-v1 screen locker and ext-idle-notify-v1 idle/DPMS daemon over tycho-compositor"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0012"
 title = "Research: Screen Locker & Idle Daemon (lock-idle) idle & lock integration"
 status = "pending"

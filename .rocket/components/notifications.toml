@@ -17,7 +17,6 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
-external_tasks = []
 
 [position]
 col = 4
@@ -28,3 +27,8 @@ id = "notifications_f1"
 title = "D-Bus org.freedesktop.Notifications daemon rendered on wlr-layer-shell, GTK 4 first or slot-swappable"
 pushed = true
 external_id = "FEAT-0013"
+
+[[external_tasks]]
+external_id = "FEAT-0013"
+title = "D-Bus org.freedesktop.Notifications daemon rendered on wlr-layer-shell, GTK 4 first or slot-swappable"
+status = "pending"

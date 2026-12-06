@@ -26,6 +26,31 @@ pushed = true
 external_id = "FEAT-0006"
 
 [[external_tasks]]
+external_id = "STEPS-desktop"
+title = "Completed 10 implementation steps"
+status = "complete"
+
+[[external_tasks]]
+external_id = "FEAT-0006"
+title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0001"
+title = "Baseline --out appends captures under Section 4 instead of Section 3"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0002"
+title = "measure-baseline.sh Top Compositor/Shell RSS column records arbitrary top-RSS process"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0003"
+title = "Root nebulous.component.toml drifted from .rocket/components/desktop.toml"
+status = "complete"
+
+[[external_tasks]]
 external_id = "TASK-0003"
 title = "Define & integrate top-level Desktop (desktop) architecture"
 status = "pending"
@@ -38,4 +63,19 @@ status = "pending"
 [[external_tasks]]
 external_id = "TASK-0024"
 title = "Research: Per-tile scaling & font sizing approach without foot IPC resize"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0034"
+title = "Reconcile .rocket/components/*.md cards to D1-D6 (remove 5 orphaned, add 5 new, update 11 stale)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0035"
+title = "Extend measure-baseline.sh --self-test for multi-section append, compositor RSS, and meminfo errors"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0045"
+title = "Replace hardcoded /srv/devshare/Project-Tycho path in README.md with relative ."
 status = "pending"

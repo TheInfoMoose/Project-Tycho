@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0009"
+type = "bug"
+title = "Defer xdg_toplevel mapping and initial configure until initial wl_surface.commit so app_id and title are populated"
+status = "pending"
+severity = "high"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-06T14:32:18Z"
+updated_at = "2026-12-06T14:32:36Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

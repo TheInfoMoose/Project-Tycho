@@ -28,6 +28,11 @@ pushed = true
 external_id = "FEAT-0011"
 
 [[external_tasks]]
+external_id = "FEAT-0011"
+title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launcher) with gtk4-layer-shell, XDG .desktop/$XDG_CURRENT_DESKTOP support, Unix toggle socket, and tycho-control slot config"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0004"
 title = "Implement App & Command Launcher (launcher) component"
 status = "pending"

@@ -28,6 +28,11 @@ pushed = true
 external_id = "FEAT-0018"
 
 [[external_tasks]]
+external_id = "FEAT-0018"
+title = "Headless udisks2 + Polkit USB/external drive automount and safe ejection"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0021"
 title = "Research: Removable Media Automount (removable-media) udiskie/gvfs integration"
 status = "pending"

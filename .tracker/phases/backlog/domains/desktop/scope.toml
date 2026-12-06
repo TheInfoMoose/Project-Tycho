@@ -40,3 +40,10 @@ title = "Extend measure-baseline.sh --self-test for multi-section append, compos
 status = "pending"
 severity = "low"
 created_at = "2026-12-06T03:51:11Z"
+
+[[items.tasks]]
+id = "TASK-0045"
+title = "Replace hardcoded /srv/devshare/Project-Tycho path in README.md with relative ."
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T14:32:52Z"

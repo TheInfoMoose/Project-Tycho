@@ -30,6 +30,21 @@ pushed = true
 external_id = "FEAT-0028"
 
 [[external_tasks]]
+external_id = "FEAT-0027"
+title = "Adaptive multi-aspect integer lattices, place, move, edge_jump, and Meta+WASD+Arrow edge-aware resize (Slippery Tiles)"
+status = "complete"
+
+[[external_tasks]]
+external_id = "FEAT-0028"
+title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0015"
+title = "Close transitive collinear seam component in resize_floating_seam to prevent T-junction overlap/gap"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0009"
 title = "Implement Tycho Tiler (tycho-tiler) component"
 status = "pending"

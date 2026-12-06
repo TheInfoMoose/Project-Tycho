@@ -34,6 +34,16 @@ pushed = true
 external_id = "FEAT-0021"
 
 [[external_tasks]]
+external_id = "FEAT-0020"
+title = "Greeter (greetd + ReGreet) handoff, tycho-compositor + audio-media + plumbing launch, systemd --user/D-Bus env propagation, and tycho-control startup wiring"
+status = "pending"
+
+[[external_tasks]]
+external_id = "FEAT-0021"
+title = "Startup profile command launcher coordinating with tycho-compositor IPC"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0007"
 title = "Implement Session Entry & Terminal (session-entry) component"
 status = "pending"

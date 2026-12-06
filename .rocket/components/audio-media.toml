@@ -17,7 +17,6 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
-external_tasks = []
 
 [position]
 col = 2
@@ -28,3 +27,8 @@ id = "audio_media_f1"
 title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
 pushed = true
 external_id = "FEAT-0001"
+
+[[external_tasks]]
+external_id = "FEAT-0001"
+title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
+status = "pending"

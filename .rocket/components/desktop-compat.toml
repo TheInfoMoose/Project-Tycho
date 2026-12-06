@@ -37,6 +37,16 @@ pushed = true
 external_id = "FEAT-0005"
 
 [[external_tasks]]
+external_id = "FEAT-0004"
+title = "Optional XWayland + GLAMOR bridge in tycho-compositor with DPI scaling for Steam, Proton, and legacy X11 apps"
+status = "pending"
+
+[[external_tasks]]
+external_id = "FEAT-0005"
+title = "Unified cursor, GTK/Qt dark-mode portal, font stack, and xdg-mime default handlers"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0018"
 title = "Research: XWayland, Theming & MIME Defaults (desktop-compat) GUI/gaming compatibility"
 status = "pending"

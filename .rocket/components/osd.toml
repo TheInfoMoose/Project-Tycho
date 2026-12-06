@@ -16,7 +16,6 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
-external_tasks = []
 
 [position]
 col = 5
@@ -27,3 +26,8 @@ id = "osd_f1"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
 pushed = true
 external_id = "FEAT-0014"
+
+[[external_tasks]]
+external_id = "FEAT-0014"
+title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
+status = "pending"

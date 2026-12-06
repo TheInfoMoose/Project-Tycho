@@ -18,7 +18,6 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
-external_tasks = []
 
 [position]
 col = 0
@@ -29,3 +28,8 @@ id = "greeter_f1"
 title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
 pushed = true
 external_id = "FEAT-0008"
+
+[[external_tasks]]
+external_id = "FEAT-0008"
+title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
+status = "pending"

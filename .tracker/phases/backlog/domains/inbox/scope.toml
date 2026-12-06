@@ -5,5 +5,18 @@ tech_stack = []
 description = "Default unscoped triage inbox"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0017"
+title = "Fix multi-title StartupRule matching when nth_window_of_app increments globally per app_id (tycho-tiler/layout_bridge)"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T14:32:52Z"
+
+[[items.bugs]]
+id = "BUG-0019"
+title = "Propagate slide direction instead of original push_dir in Layout::displace_overlaps recursion (tycho-tiler)"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T14:32:52Z"

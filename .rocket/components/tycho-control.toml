@@ -40,6 +40,16 @@ pushed = true
 external_id = "FEAT-0026"
 
 [[external_tasks]]
+external_id = "FEAT-0025"
+title = "Declarative slot registry for bar, launcher, notifications, osd, greeter, display-wallpaper, and optional tui-suite"
+status = "pending"
+
+[[external_tasks]]
+external_id = "FEAT-0026"
+title = "user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings port, zero animations)"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0025"
 title = "Implement Control Deck & Slot Registry (tycho-control) component"
 status = "pending"

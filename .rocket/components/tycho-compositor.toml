@@ -19,7 +19,6 @@ tech_stack = [
 ]
 files = ["docs/DE_ARCHITECTURE.md"]
 flags = []
-external_tasks = []
 
 [position]
 col = 1
@@ -36,3 +35,63 @@ id = "tycho_compositor_f2"
 title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
 pushed = true
 external_id = "FEAT-0024"
+
+[[external_tasks]]
+external_id = "FEAT-0023"
+title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
+status = "pending"
+
+[[external_tasks]]
+external_id = "FEAT-0024"
+title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0007"
+title = "Fix drm-kms feature-gated compilation and IPC polling in drm_backend.rs"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0008"
+title = "Wire DRM/KMS connector/CRTC rendering, libinput routing, and VBlank page-flips in drm_backend.rs"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0009"
+title = "Defer xdg_toplevel mapping and initial configure until initial wl_surface.commit so app_id and title are populated"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0010"
+title = "Update WorkspaceSet output dimensions on resize_output so fullscreen, IPC, and pointer scaling stay in sync"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0011"
+title = "Isolate active workspace windows in Space and synchronize focus/events on IPC workspace and layout mutations"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0012"
+title = "Intercept Meta + W/A/S/D chord prefix keys instead of forwarding them to focused clients"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0013"
+title = "Fix winit backend idle redraw spin, layer-shell rendering, pointer seat/drag forwarding, and --width/--height flags"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0014"
+title = "Synchronize xdg_toplevel State::Fullscreen and State::Activated on mode and focus changes"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0016"
+title = "Enforce hard IPC read buffer cap, fix 65536-byte off-by-one, and buffer non-blocking IPC writes"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0044"
+title = "Add real Wayland protocol round-trip tests for xdg_toplevel, zwlr_layer_shell_v1, workspace isolation, and keybind interception"
+status = "pending"
