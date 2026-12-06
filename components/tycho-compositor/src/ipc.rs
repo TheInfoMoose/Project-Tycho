@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -19,6 +20,9 @@ pub const IPC_SOCKET_ENV: &str = "TYCHO_COMPOSITOR_SOCK";
 
 /// Maximum permitted length (in bytes) for a single newline-delimited IPC frame.
 pub const MAX_IPC_LINE_BYTES: usize = 65_536;
+
+/// Maximum permitted outbound write buffer size (in bytes) per IPC peer.
+pub const MAX_IPC_WRITE_BUF_BYTES: usize = 262_144;
 
 /// Versioned request envelope sent by IPC clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +139,12 @@ pub enum IpcError {
 struct ClientConn {
     stream: UnixStream,
     buf: Vec<u8>,
+    write_buf: VecDeque<u8>,
+}
+
+struct SubscriberConn {
+    stream: UnixStream,
+    write_buf: VecDeque<u8>,
 }
 
 /// Non-blocking newline-delimited JSON Unix-socket IPC server (`TYCHO_COMPOSITOR_SOCK`).
@@ -142,7 +152,7 @@ pub struct IpcServer {
     socket_path: PathBuf,
     listener: UnixListener,
     clients: Vec<ClientConn>,
-    subscribers: Vec<UnixStream>,
+    subscribers: Vec<SubscriberConn>,
     exit_requested: bool,
 }
 
@@ -204,12 +214,18 @@ impl IpcServer {
     /// broadcasts any generated [`IpcEvent`]s to subscribers, and returns those events.
     pub fn poll_once(&mut self, workspaces: &mut WorkspaceSet) -> Result<Vec<IpcEvent>, IpcError> {
         self.accept_pending()?;
+        self.subscribers
+            .retain_mut(|sub| flush_outbound(&mut sub.stream, &mut sub.write_buf));
 
         let mut events = Vec::new();
         let clients = std::mem::take(&mut self.clients);
         let mut remaining_clients = Vec::with_capacity(clients.len());
 
         for mut client in clients {
+            if !flush_outbound(&mut client.stream, &mut client.write_buf) {
+                continue;
+            }
+
             let mut keep = true;
             let mut promote_subscriber = false;
             let mut chunk = [0u8; 4096];
@@ -222,22 +238,58 @@ impl IpcServer {
                     }
                     Ok(n) => {
                         client.buf.extend_from_slice(&chunk[..n]);
-                        if client.buf.len() > MAX_IPC_LINE_BYTES
-                            && !client.buf[..MAX_IPC_LINE_BYTES].contains(&b'\n')
-                        {
-                            let resp = IpcResponse::Error {
-                                version: IPC_PROTOCOL_VERSION,
-                                code: "frame_too_large".to_string(),
-                                message: format!(
-                                    "IPC frame exceeds maximum allowed size of {MAX_IPC_LINE_BYTES} bytes"
-                                ),
-                            };
-                            let _ = write_json_line(&mut client.stream, &resp);
+                        while let Some(nl_pos) = client.buf.iter().position(|&b| b == b'\n') {
+                            let mut line: Vec<u8> = client.buf.drain(..=nl_pos).collect();
+                            // Strip trailing '\n' and optional '\r'.
+                            if line.last() == Some(&b'\n') {
+                                line.pop();
+                            }
+                            if line.last() == Some(&b'\r') {
+                                line.pop();
+                            }
+
+                            if line.len() > MAX_IPC_LINE_BYTES {
+                                let resp = frame_too_large_response();
+                                let _ = enqueue_json_line(
+                                    &mut client.stream,
+                                    &mut client.write_buf,
+                                    &resp,
+                                );
+                                keep = false;
+                                break;
+                            }
+
+                            let (response, mut cmd_events, subscribed) =
+                                self.handle_line(&line, workspaces);
+                            events.append(&mut cmd_events);
+                            if !enqueue_json_line(
+                                &mut client.stream,
+                                &mut client.write_buf,
+                                &response,
+                            ) {
+                                keep = false;
+                                break;
+                            }
+                            if subscribed {
+                                promote_subscriber = true;
+                                break;
+                            }
+                        }
+
+                        if !keep || promote_subscriber {
+                            break;
+                        }
+
+                        if client.buf.len() > MAX_IPC_LINE_BYTES + 2 {
+                            let resp = frame_too_large_response();
+                            let _ =
+                                enqueue_json_line(&mut client.stream, &mut client.write_buf, &resp);
                             keep = false;
                             break;
                         }
                     }
                     Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                     Err(_) => {
                         keep = false;
                         break;
@@ -245,47 +297,11 @@ impl IpcServer {
                 }
             }
 
-            if keep {
-                while let Some(nl_pos) = client.buf.iter().position(|&b| b == b'\n') {
-                    let mut line: Vec<u8> = client.buf.drain(..=nl_pos).collect();
-                    // Strip trailing '\n' and optional '\r'.
-                    if line.last() == Some(&b'\n') {
-                        line.pop();
-                    }
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-
-                    if line.len() > MAX_IPC_LINE_BYTES {
-                        let resp = IpcResponse::Error {
-                            version: IPC_PROTOCOL_VERSION,
-                            code: "frame_too_large".to_string(),
-                            message: format!(
-                                "IPC frame exceeds maximum allowed size of {MAX_IPC_LINE_BYTES} bytes"
-                            ),
-                        };
-                        let _ = write_json_line(&mut client.stream, &resp);
-                        keep = false;
-                        break;
-                    }
-
-                    let (response, maybe_event, subscribed) = self.handle_line(&line, workspaces);
-                    if write_json_line(&mut client.stream, &response).is_err() {
-                        keep = false;
-                        break;
-                    }
-                    if let Some(ev) = maybe_event {
-                        events.push(ev);
-                    }
-                    if subscribed {
-                        promote_subscriber = true;
-                        break;
-                    }
-                }
-            }
-
             if promote_subscriber {
-                self.subscribers.push(client.stream);
+                self.subscribers.push(SubscriberConn {
+                    stream: client.stream,
+                    write_buf: client.write_buf,
+                });
             } else if keep {
                 remaining_clients.push(client);
             }
@@ -303,7 +319,7 @@ impl IpcServer {
     /// Broadcasts an [`IpcEvent`] to all connected event subscribers, dropping dead peers.
     pub fn broadcast_event(&mut self, event: &IpcEvent) {
         self.subscribers
-            .retain_mut(|stream| write_json_line(stream, event).is_ok());
+            .retain_mut(|sub| enqueue_json_line(&mut sub.stream, &mut sub.write_buf, event));
     }
 
     fn accept_pending(&mut self) -> Result<(), IpcError> {
@@ -314,6 +330,7 @@ impl IpcServer {
                     self.clients.push(ClientConn {
                         stream,
                         buf: Vec::new(),
+                        write_buf: VecDeque::new(),
                     });
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => break,
@@ -327,7 +344,7 @@ impl IpcServer {
         &mut self,
         line: &[u8],
         workspaces: &mut WorkspaceSet,
-    ) -> (IpcResponse, Option<IpcEvent>, bool) {
+    ) -> (IpcResponse, Vec<IpcEvent>, bool) {
         let request: IpcRequest = match serde_json::from_slice(line) {
             Ok(req) => req,
             Err(err) => {
@@ -337,7 +354,7 @@ impl IpcServer {
                         code: "invalid_request".to_string(),
                         message: err.to_string(),
                     },
-                    None,
+                    Vec::new(),
                     false,
                 );
             }
@@ -353,7 +370,7 @@ impl IpcServer {
                         request.version, IPC_PROTOCOL_VERSION
                     ),
                 },
-                None,
+                Vec::new(),
                 false,
             );
         }
@@ -364,7 +381,7 @@ impl IpcServer {
                     version: IPC_PROTOCOL_VERSION,
                     payload: IpcPayload::Pong,
                 },
-                None,
+                Vec::new(),
                 false,
             ),
             IpcCommand::GetState => {
@@ -386,7 +403,7 @@ impl IpcServer {
                         version: IPC_PROTOCOL_VERSION,
                         payload: IpcPayload::State(snapshot),
                     },
-                    None,
+                    Vec::new(),
                     false,
                 )
             }
@@ -406,7 +423,7 @@ impl IpcServer {
                         version: IPC_PROTOCOL_VERSION,
                         payload: IpcPayload::Workspaces(summaries),
                     },
-                    None,
+                    Vec::new(),
                     false,
                 )
             }
@@ -423,97 +440,149 @@ impl IpcServer {
                         version: IPC_PROTOCOL_VERSION,
                         payload: IpcPayload::Outputs(outputs),
                     },
-                    None,
+                    Vec::new(),
                     false,
                 )
             }
-            IpcCommand::SwitchWorkspace { index } => match workspaces.switch_workspace(index) {
-                Ok(commits) => (
-                    IpcResponse::Ok {
-                        version: IPC_PROTOCOL_VERSION,
-                        payload: IpcPayload::GeometryCommits(commits),
-                    },
-                    Some(IpcEvent::WorkspaceChanged { active: index }),
-                    false,
-                ),
-                Err(err) => (bridge_error_response(err), None, false),
-            },
+            IpcCommand::SwitchWorkspace { index } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.switch_workspace(index) {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
             IpcCommand::ResizeActive { edge, direction } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
                 match workspaces.resize_active(edge, direction) {
-                    Ok(commits) => (
-                        IpcResponse::Ok {
-                            version: IPC_PROTOCOL_VERSION,
-                            payload: IpcPayload::GeometryCommits(commits),
-                        },
-                        None,
-                        false,
-                    ),
-                    Err(err) => (bridge_error_response(err), None, false),
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
                 }
             }
-            IpcCommand::MoveActive { direction } => match workspaces.move_active(direction) {
-                Ok(commits) => (
-                    IpcResponse::Ok {
-                        version: IPC_PROTOCOL_VERSION,
-                        payload: IpcPayload::GeometryCommits(commits),
-                    },
-                    None,
-                    false,
-                ),
-                Err(err) => (bridge_error_response(err), None, false),
-            },
+            IpcCommand::MoveActive { direction } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.move_active(direction) {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
             IpcCommand::EdgeJumpActive { direction } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
                 match workspaces.edge_jump_active(direction) {
-                    Ok(commits) => (
-                        IpcResponse::Ok {
-                            version: IPC_PROTOCOL_VERSION,
-                            payload: IpcPayload::GeometryCommits(commits),
-                        },
-                        None,
-                        false,
-                    ),
-                    Err(err) => (bridge_error_response(err), None, false),
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
                 }
             }
-            IpcCommand::ToggleFloating => match workspaces.toggle_floating_active() {
-                Ok(commits) => (
-                    IpcResponse::Ok {
-                        version: IPC_PROTOCOL_VERSION,
-                        payload: IpcPayload::GeometryCommits(commits),
-                    },
-                    None,
-                    false,
-                ),
-                Err(err) => (bridge_error_response(err), None, false),
-            },
-            IpcCommand::ToggleFullscreen => match workspaces.toggle_fullscreen_active() {
-                Ok(commits) => (
-                    IpcResponse::Ok {
-                        version: IPC_PROTOCOL_VERSION,
-                        payload: IpcPayload::GeometryCommits(commits),
-                    },
-                    None,
-                    false,
-                ),
-                Err(err) => (bridge_error_response(err), None, false),
-            },
-            IpcCommand::ApplyZonePreset { preset } => match workspaces.apply_zone_preset(preset) {
-                Ok(commits) => (
-                    IpcResponse::Ok {
-                        version: IPC_PROTOCOL_VERSION,
-                        payload: IpcPayload::GeometryCommits(commits),
-                    },
-                    None,
-                    false,
-                ),
-                Err(err) => (bridge_error_response(err), None, false),
-            },
+            IpcCommand::ToggleFloating => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.toggle_floating_active() {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
+            IpcCommand::ToggleFullscreen => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.toggle_fullscreen_active() {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
+            IpcCommand::ApplyZonePreset { preset } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.apply_zone_preset(preset) {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
             IpcCommand::SubscribeEvents => (
                 IpcResponse::Ok {
                     version: IPC_PROTOCOL_VERSION,
                     payload: IpcPayload::Subscribed,
                 },
-                None,
+                Vec::new(),
                 true,
             ),
             IpcCommand::ExitSession => {
@@ -523,7 +592,7 @@ impl IpcServer {
                         version: IPC_PROTOCOL_VERSION,
                         payload: IpcPayload::Ack,
                     },
-                    None,
+                    Vec::new(),
                     false,
                 )
             }
@@ -541,6 +610,76 @@ impl Drop for IpcServer {
     }
 }
 
+fn frame_too_large_response() -> IpcResponse {
+    IpcResponse::Error {
+        version: IPC_PROTOCOL_VERSION,
+        code: "frame_too_large".to_string(),
+        message: format!("IPC frame exceeds maximum allowed size of {MAX_IPC_LINE_BYTES} bytes"),
+    }
+}
+
+fn mutation_events(
+    workspaces: &WorkspaceSet,
+    prev_workspace: u32,
+    prev_focused: Option<TileId>,
+    commits: &[(TileId, u32, PixelRect)],
+) -> Vec<IpcEvent> {
+    let mut events = Vec::new();
+    let active_workspace = workspaces.active_workspace();
+    if !commits.is_empty() || active_workspace != prev_workspace {
+        events.push(IpcEvent::WorkspaceChanged {
+            active: active_workspace,
+        });
+    }
+    let focused = workspaces.focused_window();
+    if focused != prev_focused || active_workspace != prev_workspace {
+        let app_id = focused
+            .and_then(|id| workspaces.window_app_id(id))
+            .map(str::to_string);
+        events.push(IpcEvent::FocusChanged {
+            window_id: focused.map(|id| id.0),
+            app_id,
+        });
+    }
+    events
+}
+
+fn flush_outbound(stream: &mut UnixStream, out_buf: &mut VecDeque<u8>) -> bool {
+    while !out_buf.is_empty() {
+        let (front, back) = out_buf.as_slices();
+        let slice = if !front.is_empty() { front } else { back };
+        match stream.write(slice) {
+            Ok(0) => return false,
+            Ok(n) => {
+                out_buf.drain(..n);
+            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn enqueue_json_line<T: Serialize>(
+    stream: &mut UnixStream,
+    out_buf: &mut VecDeque<u8>,
+    value: &T,
+) -> bool {
+    if !flush_outbound(stream, out_buf) {
+        return false;
+    }
+    let Ok(mut encoded) = serde_json::to_vec(value) else {
+        return false;
+    };
+    encoded.push(b'\n');
+    if out_buf.len().saturating_add(encoded.len()) > MAX_IPC_WRITE_BUF_BYTES {
+        return false;
+    }
+    out_buf.extend(encoded);
+    flush_outbound(stream, out_buf)
+}
+
 fn bridge_error_response(err: BridgeError) -> IpcResponse {
     IpcResponse::Error {
         version: IPC_PROTOCOL_VERSION,
@@ -549,6 +688,7 @@ fn bridge_error_response(err: BridgeError) -> IpcResponse {
     }
 }
 
+#[cfg(test)]
 fn write_json_line<T: Serialize>(stream: &mut UnixStream, value: &T) -> io::Result<()> {
     let mut encoded = serde_json::to_vec(value)
         .map_err(|err| io::Error::new(ErrorKind::InvalidData, err.to_string()))?;
@@ -772,6 +912,348 @@ mod tests {
 
         stop.store(true, Ordering::Relaxed);
         server_handle.join().expect("server thread panicked");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_exact_64k_frame_pipelined_cap_and_wouldblock_flush() {
+        let dir = unique_temp_dir("ipc-framing-and-backpressure");
+        let sock_path = dir.join("tycho-compositor.sock");
+        let mut server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+        let mut workspaces = WorkspaceSet::default();
+
+        // 1. Exact 65_536-byte whitespace-padded Ping + '\n' -> Ok(Pong).
+        {
+            let ping_json = serde_json::to_vec(&IpcRequest {
+                version: IPC_PROTOCOL_VERSION,
+                command: IpcCommand::Ping,
+            })
+            .expect("failed to serialize Ping");
+            let mut exact = vec![b' '; MAX_IPC_LINE_BYTES - ping_json.len()];
+            exact.extend_from_slice(&ping_json);
+            assert_eq!(exact.len(), MAX_IPC_LINE_BYTES);
+            exact.push(b'\n');
+
+            let mut client = UnixStream::connect(&sock_path).expect("exact connect failed");
+            client
+                .set_nonblocking(true)
+                .expect("set_nonblocking failed");
+            let mut offset = 0;
+            while offset < exact.len() {
+                match client.write(&exact[offset..]) {
+                    Ok(n) => offset += n,
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                        server
+                            .poll_once(&mut workspaces)
+                            .expect("poll_once failed during exact write");
+                    }
+                    Err(err) => panic!("unexpected write error on exact 64k frame: {err}"),
+                }
+            }
+            server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed after exact write");
+
+            client
+                .set_nonblocking(false)
+                .expect("set_nonblocking(false) failed");
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            let mut reader = BufReader::new(client);
+            let mut line = String::new();
+            reader
+                .read_line(&mut line)
+                .expect("failed to read exact 64k response");
+            let resp: IpcResponse =
+                serde_json::from_str(&line).expect("invalid JSON for exact 64k response");
+            assert_eq!(
+                resp,
+                IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Pong,
+                }
+            );
+        }
+
+        // 2. Pipelined valid Ping\n + (MAX_IPC_LINE_BYTES + 64) non-newline bytes ->
+        //    reads Pong, then frame_too_large, then EOF without unbounded buffer growth.
+        {
+            let mut payload = serde_json::to_vec(&IpcRequest {
+                version: IPC_PROTOCOL_VERSION,
+                command: IpcCommand::Ping,
+            })
+            .expect("failed to serialize Ping");
+            payload.push(b'\n');
+            payload.extend(std::iter::repeat_n(b'x', MAX_IPC_LINE_BYTES + 64));
+
+            let mut client = UnixStream::connect(&sock_path).expect("pipelined connect failed");
+            client
+                .set_nonblocking(true)
+                .expect("set_nonblocking failed");
+            let mut offset = 0;
+            while offset < payload.len() {
+                match client.write(&payload[offset..]) {
+                    Ok(n) => offset += n,
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                        server
+                            .poll_once(&mut workspaces)
+                            .expect("poll_once failed during pipelined write");
+                    }
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(err) => panic!("unexpected write error on pipelined payload: {err}"),
+                }
+                server
+                    .poll_once(&mut workspaces)
+                    .expect("poll_once failed during pipelined step");
+            }
+            server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed after pipelined payload");
+            assert!(
+                server.clients.is_empty(),
+                "oversized pipelined client must be disconnected immediately"
+            );
+
+            client
+                .set_nonblocking(false)
+                .expect("set_nonblocking(false) failed");
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            let mut reader = BufReader::new(client);
+
+            let mut first_line = String::new();
+            reader
+                .read_line(&mut first_line)
+                .expect("failed to read Pong response");
+            let first_resp: IpcResponse =
+                serde_json::from_str(&first_line).expect("invalid JSON for Pong response");
+            assert_eq!(
+                first_resp,
+                IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Pong,
+                }
+            );
+
+            let mut second_line = String::new();
+            reader
+                .read_line(&mut second_line)
+                .expect("failed to read frame_too_large response");
+            let second_resp: IpcResponse = serde_json::from_str(&second_line)
+                .expect("invalid JSON for frame_too_large response");
+            match second_resp {
+                IpcResponse::Error { version, code, .. } => {
+                    assert_eq!(version, IPC_PROTOCOL_VERSION);
+                    assert_eq!(code, "frame_too_large");
+                }
+                other => panic!("expected frame_too_large error, got {other:?}"),
+            }
+
+            let mut eof_line = String::new();
+            let eof_bytes = reader
+                .read_line(&mut eof_line)
+                .expect("failed to check EOF after frame_too_large");
+            assert_eq!(eof_bytes, 0, "expected EOF after frame_too_large");
+        }
+
+        // 3. Saturate a non-blocking subscriber until WouldBlock, flush via poll_once,
+        //    and verify IPC ResizeActive & SwitchWorkspace emit WorkspaceChanged + FocusChanged.
+        {
+            let mut sub = UnixStream::connect(&sock_path).expect("subscriber connect failed");
+            sub.set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            write_json_line(
+                &mut sub,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::SubscribeEvents,
+                },
+            )
+            .expect("failed to send SubscribeEvents");
+            server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed for SubscribeEvents");
+
+            let mut sub_reader = BufReader::new(sub);
+            let mut ack_line = String::new();
+            sub_reader
+                .read_line(&mut ack_line)
+                .expect("failed to read Subscribed ack");
+            let ack: IpcResponse =
+                serde_json::from_str(&ack_line).expect("invalid Subscribed ack JSON");
+            assert_eq!(
+                ack,
+                IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Subscribed,
+                }
+            );
+            let mut sub = sub_reader.into_inner();
+            sub.set_nonblocking(true)
+                .expect("failed to set subscriber nonblocking");
+
+            let mut total_broadcast = 0usize;
+            while server
+                .subscribers
+                .first()
+                .is_some_and(|s| s.write_buf.is_empty())
+            {
+                server.broadcast_event(&IpcEvent::OutputsChanged);
+                total_broadcast += 1;
+                assert!(
+                    total_broadcast < 100_000,
+                    "subscriber socket failed to trigger WouldBlock backpressure"
+                );
+            }
+            for _ in 0..8 {
+                server.broadcast_event(&IpcEvent::OutputsChanged);
+                total_broadcast += 1;
+            }
+            assert_eq!(server.subscribers.len(), 1);
+            assert!(
+                !server.subscribers[0].write_buf.is_empty(),
+                "expected queued outbound bytes after WouldBlock"
+            );
+
+            let mut raw_received = Vec::new();
+            let mut read_buf = [0u8; 8192];
+            for _ in 0..5000 {
+                loop {
+                    match sub.read(&mut read_buf) {
+                        Ok(0) => panic!("subscriber unexpectedly reached EOF"),
+                        Ok(n) => raw_received.extend_from_slice(&read_buf[..n]),
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                        Err(err) => panic!("subscriber read error: {err}"),
+                    }
+                }
+                server
+                    .poll_once(&mut workspaces)
+                    .expect("poll_once failed while flushing subscriber");
+                let line_count = raw_received.iter().filter(|&&b| b == b'\n').count();
+                if line_count == total_broadcast && server.subscribers[0].write_buf.is_empty() {
+                    break;
+                }
+            }
+
+            assert_eq!(
+                server.subscribers.len(),
+                1,
+                "subscriber must remain alive after WouldBlock drain"
+            );
+            assert!(
+                server.subscribers[0].write_buf.is_empty(),
+                "subscriber write_buf must be fully flushed"
+            );
+
+            let text = String::from_utf8(raw_received).expect("non-UTF8 subscriber payload");
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), total_broadcast);
+            for line in lines {
+                let ev: IpcEvent =
+                    serde_json::from_str(line).expect("corrupted/truncated IpcEvent JSON");
+                assert_eq!(ev, IpcEvent::OutputsChanged);
+            }
+
+            // Verify IPC ResizeActive and SwitchWorkspace emit WorkspaceChanged and FocusChanged.
+            workspaces.map_window(TileId(1), "org.example.Terminal", None);
+
+            let mut cmd_client = UnixStream::connect(&sock_path).expect("cmd connect failed");
+            cmd_client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            write_json_line(
+                &mut cmd_client,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::ResizeActive {
+                        edge: Edge::Right,
+                        direction: Direction::Right,
+                    },
+                },
+            )
+            .expect("failed to send ResizeActive");
+            let resize_events = server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed for ResizeActive");
+            assert_eq!(
+                resize_events,
+                vec![IpcEvent::WorkspaceChanged { active: 1 }]
+            );
+
+            let mut cmd_reader = BufReader::new(cmd_client);
+            let mut resize_resp_line = String::new();
+            cmd_reader
+                .read_line(&mut resize_resp_line)
+                .expect("failed to read ResizeActive response");
+            assert!(matches!(
+                serde_json::from_str::<IpcResponse>(&resize_resp_line)
+                    .expect("invalid ResizeActive response JSON"),
+                IpcResponse::Ok {
+                    payload: IpcPayload::GeometryCommits(_),
+                    ..
+                }
+            ));
+
+            let mut cmd_client = cmd_reader.into_inner();
+            write_json_line(
+                &mut cmd_client,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::SwitchWorkspace { index: 2 },
+                },
+            )
+            .expect("failed to send SwitchWorkspace");
+            let switch_events = server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed for SwitchWorkspace");
+            assert_eq!(
+                switch_events,
+                vec![
+                    IpcEvent::WorkspaceChanged { active: 2 },
+                    IpcEvent::FocusChanged {
+                        window_id: None,
+                        app_id: None,
+                    },
+                ]
+            );
+
+            sub.set_nonblocking(false)
+                .expect("failed to set subscriber blocking");
+            sub.set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            let mut sub_reader = BufReader::new(sub);
+            let mut received_mutation_events = Vec::new();
+            for _ in 0..3 {
+                let mut ev_line = String::new();
+                sub_reader
+                    .read_line(&mut ev_line)
+                    .expect("failed to read mutation IpcEvent");
+                let ev: IpcEvent =
+                    serde_json::from_str(&ev_line).expect("invalid mutation IpcEvent JSON");
+                received_mutation_events.push(ev);
+            }
+            assert_eq!(
+                received_mutation_events,
+                vec![
+                    IpcEvent::WorkspaceChanged { active: 1 },
+                    IpcEvent::WorkspaceChanged { active: 2 },
+                    IpcEvent::FocusChanged {
+                        window_id: None,
+                        app_id: None,
+                    },
+                ]
+            );
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

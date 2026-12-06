@@ -201,6 +201,36 @@ impl WorkspaceSet {
         self.windows.get(&id).map(|w| w.app_id.as_str())
     }
 
+    /// Updates the `app_id` of a tracked window, returning `true` when it changed.
+    pub fn set_window_app_id(&mut self, id: TileId, app_id: &str) -> bool {
+        let Some(record) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        if record.app_id == app_id {
+            return false;
+        }
+        record.app_id = app_id.to_string();
+        true
+    }
+
+    /// Focuses `id` if it is tracked on the active workspace, returning `true` when focus changed.
+    pub fn focus_window(&mut self, id: TileId) -> bool {
+        let Some(record) = self.windows.get(&id) else {
+            return false;
+        };
+        if record.workspace != self.active_workspace {
+            return false;
+        }
+        let Some(ws) = self.workspaces.get_mut(&self.active_workspace) else {
+            return false;
+        };
+        if ws.focused == Some(id) {
+            return false;
+        }
+        ws.focused = Some(id);
+        true
+    }
+
     /// Returns the current [`WindowMode`] of `id`, if tracked.
     pub fn window_mode(&self, id: TileId) -> Option<WindowMode> {
         self.windows.get(&id).map(|w| w.mode)
@@ -303,6 +333,57 @@ impl WorkspaceSet {
         Vec::new()
     }
 
+    /// Updates the logical output dimensions, adjusts the usable area, migrates compatible
+    /// workspace lattices to the new [`AspectProfile`], and returns immediate geometry commits
+    /// for all managed windows.
+    pub fn set_output_dimensions(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Vec<(TileId, u32, PixelRect)> {
+        let clamped_w = width.max(1);
+        let clamped_h = height.max(1);
+
+        if (
+            self.usable_x,
+            self.usable_y,
+            self.usable_width,
+            self.usable_height,
+        ) == (0, 0, self.output_width, self.output_height)
+        {
+            self.usable_x = 0;
+            self.usable_y = 0;
+            self.usable_width = clamped_w;
+            self.usable_height = clamped_h;
+        } else {
+            let max_origin_x = i32::try_from(clamped_w.saturating_sub(1)).unwrap_or(i32::MAX);
+            let max_origin_y = i32::try_from(clamped_h.saturating_sub(1)).unwrap_or(i32::MAX);
+            let clamped_x = self.usable_x.clamp(0, max_origin_x);
+            let clamped_y = self.usable_y.clamp(0, max_origin_y);
+            let max_w = clamped_w.saturating_sub(clamped_x as u32).max(1);
+            let max_h = clamped_h.saturating_sub(clamped_y as u32).max(1);
+            self.usable_x = clamped_x;
+            self.usable_y = clamped_y;
+            self.usable_width = self.usable_width.clamp(1, max_w);
+            self.usable_height = self.usable_height.clamp(1, max_h);
+        }
+
+        self.output_width = clamped_w;
+        self.output_height = clamped_h;
+
+        let new_profile = AspectProfile::from_dimensions(clamped_w, clamped_h);
+        for ws in self.workspaces.values_mut() {
+            if ws.layout.tiles().is_empty() {
+                ws.layout = Layout::new(new_profile);
+            } else if let Ok(migrated) = Layout::from_tiles(new_profile, ws.layout.tiles().to_vec())
+            {
+                ws.layout = migrated;
+            }
+        }
+
+        self.all_window_commits()
+    }
+
     /// Updates the usable pixel area (e.g., when a layer-shell bar reserves exclusive space)
     /// and returns immediate instant-snap geometry commits for all managed windows.
     pub fn set_usable_area(
@@ -317,6 +398,10 @@ impl WorkspaceSet {
         self.usable_width = usable_w;
         self.usable_height = usable_h;
 
+        self.all_window_commits()
+    }
+
+    fn all_window_commits(&self) -> Vec<(TileId, u32, PixelRect)> {
         let mut commits = Vec::new();
         for (&ws_idx, ws) in &self.workspaces {
             for tile in ws.layout.tiles() {
@@ -998,5 +1083,67 @@ mod tests {
                 height: 720,
             }
         );
+    }
+
+    #[test]
+    fn set_output_dimensions_app_id_and_focus_helpers() {
+        let mut set = WorkspaceSet::default();
+        assert_eq!(set.output_dimensions(), (5120, 1440));
+
+        set.map_window(TileId(1), "org.example.One", None);
+        set.map_window(TileId(2), "org.example.Two", None);
+        set.toggle_fullscreen(TileId(1))
+            .expect("toggle_fullscreen failed");
+
+        // Allocate empty workspace 2, then return to workspace 1.
+        set.switch_workspace(2).expect("switch_workspace(2) failed");
+        set.switch_workspace(1).expect("switch_workspace(1) failed");
+        assert_eq!(set.focused_window(), Some(TileId(2)));
+
+        let commits = set.set_output_dimensions(1920, 1080);
+        assert_eq!(set.output_dimensions(), (1920, 1080));
+        assert_eq!(
+            set.usable_area(),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            }
+        );
+        assert_eq!(set.aspect_profile(), AspectProfile::Standard16x9);
+
+        let fs_commit = commits
+            .iter()
+            .find(|(id, _, _)| *id == TileId(1))
+            .copied()
+            .expect("missing fullscreen commit for TileId(1)");
+        assert_eq!(
+            fs_commit,
+            (
+                TileId(1),
+                1,
+                PixelRect {
+                    x: 0,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                }
+            )
+        );
+
+        let ws2 = set.workspaces.get(&2).expect("workspace 2 missing");
+        assert_eq!(ws2.layout.cols(), 6);
+        assert_eq!(ws2.layout.rows(), 6);
+
+        assert!(set.set_window_app_id(TileId(1), "org.example.Renamed"));
+        assert_eq!(set.window_app_id(TileId(1)), Some("org.example.Renamed"));
+        assert!(!set.set_window_app_id(TileId(1), "org.example.Renamed"));
+        assert!(!set.set_window_app_id(TileId(999), "org.example.Missing"));
+
+        assert!(set.focus_window(TileId(1)));
+        assert_eq!(set.focused_window(), Some(TileId(1)));
+        assert!(!set.focus_window(TileId(1)));
+        assert!(!set.focus_window(TileId(999)));
     }
 }
