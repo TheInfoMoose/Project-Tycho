@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0054"
 type = "task"
 title = "Implement wp_viewporter, wp_fractional_scale_v1, zwp_linux_dmabuf_v1, and zwlr_screencopy_manager_v1 v3 SHM/DMA-BUF capture engine (FEAT-0024)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T19:08:12Z"
-updated_at = "2026-12-06T19:08:12Z"
+updated_at = "2026-12-06T22:25:01Z"
 source_ref = "STEP 2D"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 9
 iteration_count = 1
+last_timer_session = "TASK-0054@2026-12-06T22:15:17Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "eede2b7"
+summary = "STEP 2D: Implement Scaling, DMA-BUF & `zwlr_screencopy_manager_v1` Capture Engine (`FEAT-0024`) (phased check PASS)"

@@ -166,7 +166,7 @@ created_at = "2026-12-06T19:08:12Z"
 [[items.tasks]]
 id = "TASK-0054"
 title = "Implement wp_viewporter, wp_fractional_scale_v1, zwp_linux_dmabuf_v1, and zwlr_screencopy_manager_v1 v3 SHM/DMA-BUF capture engine (FEAT-0024)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T19:08:12Z"
 
