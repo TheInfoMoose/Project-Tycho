@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0029"
 type = "task"
 title = "Reconcile 6 core & shell chrome manifests (desktop, tycho-tiler, tycho-control, bar, launcher, power-session) to D1–D6"
-status = "open"
+status = "pending"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T02:57:15Z"
-updated_at = "2026-12-06T02:57:15Z"
+updated_at = "2026-12-06T03:08:14Z"
 source_ref = "STEP 0C"
 
 [effort]
