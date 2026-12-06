@@ -159,7 +159,7 @@ created_at = "2026-12-06T19:08:12Z"
 [[items.tasks]]
 id = "TASK-0053"
 title = "Implement zwp_virtual_keyboard_v1 (routed through process_seat_key_input), zwlr_virtual_pointer_manager_v1, and unified wl_touch seat pipeline (FEAT-0024)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T19:08:12Z"
 
