@@ -96,6 +96,13 @@ created_at = "2026-12-06T14:32:37Z"
 [[items.tasks]]
 id = "TASK-0048"
 title = "Defer xdg_toplevel mapping until initial wl_surface.commit, sync resize_output dimensions, isolate active-workspace Space, sync Fullscreen/Activated states, and add Wayland protocol round-trip tests (BUG-0009, BUG-0010, BUG-0011, BUG-0014, TASK-0044)"
-status = "open"
+status = "pending"
 severity = "medium"
 created_at = "2026-12-06T15:06:30Z"
+
+[[items.tasks]]
+id = "TASK-0050"
+title = "Include components/tycho-compositor/Cargo.lock in STEP 1K ALLOWED_FILES"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T15:24:08Z"
