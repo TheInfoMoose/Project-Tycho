@@ -26,51 +26,93 @@ created_at = "2026-12-06T14:32:02Z"
 [[items.bugs]]
 id = "BUG-0009"
 title = "Defer xdg_toplevel mapping and initial configure until initial wl_surface.commit so app_id and title are populated"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T14:32:18Z"
 
 [[items.bugs]]
 id = "BUG-0010"
 title = "Update WorkspaceSet output dimensions on resize_output so fullscreen, IPC, and pointer scaling stay in sync"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T14:32:18Z"
 
 [[items.bugs]]
 id = "BUG-0011"
 title = "Isolate active workspace windows in Space and synchronize focus/events on IPC workspace and layout mutations"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T14:32:18Z"
 
 [[items.bugs]]
 id = "BUG-0012"
 title = "Intercept Meta + W/A/S/D chord prefix keys instead of forwarding them to focused clients"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T14:32:18Z"
 
 [[items.bugs]]
 id = "BUG-0013"
 title = "Fix winit backend idle redraw spin, layer-shell rendering, pointer seat/drag forwarding, and --width/--height flags"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T14:32:37Z"
 
 [[items.bugs]]
 id = "BUG-0014"
 title = "Synchronize xdg_toplevel State::Fullscreen and State::Activated on mode and focus changes"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T14:32:37Z"
 
 [[items.bugs]]
 id = "BUG-0016"
 title = "Enforce hard IPC read buffer cap, fix 65536-byte off-by-one, and buffer non-blocking IPC writes"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T14:32:37Z"
+
+[[items.bugs]]
+id = "BUG-0020"
+title = "Suppress orphan KeyState::Released events for intercepted hotkeys and Meta-first chord releases"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0021"
+title = "Honor pre-initial-commit xdg_toplevel.set_fullscreen requests on deferred map"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0022"
+title = "Convert physical resize_output dimensions to logical WorkspaceSet coordinates on HiDPI and deduplicate configures"
+status = "pending"
+severity = "high"
+created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0023"
+title = "Preserve deterministic tiled/floating/fullscreen z-order in sync_active_workspace_space and redraw on raise"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0024"
+title = "Restrict Meta-drag to BTN_LEFT, suppress client pointer forwarding during drag, and cancel drag on workspace switch"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0025"
+title = "Render zwlr_layer_shell_v1 surfaces in winit backend render_output"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T18:40:51Z"
 
 [[items.features]]
 id = "FEAT-0023"
@@ -89,7 +131,7 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.tasks]]
 id = "TASK-0044"
 title = "Add real Wayland protocol round-trip tests for xdg_toplevel, zwlr_layer_shell_v1, workspace isolation, and keybind interception"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T14:32:37Z"
 

@@ -2,11 +2,11 @@
 id = "BUG-0010"
 type = "bug"
 title = "Update WorkspaceSet output dimensions on resize_output so fullscreen, IPC, and pointer scaling stay in sync"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T14:32:18Z"
-updated_at = "2026-12-06T14:32:37Z"
+updated_at = "2026-12-06T18:41:07Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "539c518"
+summary = "Added WorkspaceSet::set_output_dimensions and wired resize_output sync (STEP 1J/1K; HiDPI logical conversion tracked in BUG-0022)"

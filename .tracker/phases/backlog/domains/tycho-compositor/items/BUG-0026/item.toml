@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0026"
+type = "bug"
+title = "Drain unflushed IPC client write_buf after half-closed read EOF (shutdown Write)"
+status = "pending"
+severity = "low"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-06T18:40:51Z"
+updated_at = "2026-12-06T18:41:07Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

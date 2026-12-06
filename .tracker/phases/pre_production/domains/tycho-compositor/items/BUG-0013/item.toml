@@ -2,11 +2,11 @@
 id = "BUG-0013"
 type = "bug"
 title = "Fix winit backend idle redraw spin, layer-shell rendering, pointer seat/drag forwarding, and --width/--height flags"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T14:32:37Z"
-updated_at = "2026-12-06T14:32:52Z"
+updated_at = "2026-12-06T18:41:07Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "3c875d4"
+summary = "Fixed winit idle spin, layer-shell frame callbacks, pointer seat/drag forwarding, and --width/--height (STEP 1L; winit layer rendering tracked in BUG-0025, drag polish in BUG-0024)"

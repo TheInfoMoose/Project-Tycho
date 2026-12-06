@@ -2,11 +2,11 @@
 id = "BUG-0012"
 type = "bug"
 title = "Intercept Meta + W/A/S/D chord prefix keys instead of forwarding them to focused clients"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T14:32:18Z"
-updated_at = "2026-12-06T14:32:37Z"
+updated_at = "2026-12-06T18:41:07Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "3c875d4"
+summary = "Intercepted Meta+WASD chord prefixes via InputOutcome.consumed and process_seat_key_input (STEP 1L; orphan key-release suppression tracked in BUG-0020)"
