@@ -1,8 +1,40 @@
 # AGENTS.md — Project-Tycho Agent Guidance
 
-Read `CLAUDE.md` before making any changes. Key invariants:
+## Phased Workflow (`rktb` -> `neb` -> `orrery`)
 
-1. **Zero root `Cargo.toml` workspace:** Every Rust component under `components/<id>/` is an isolated Cargo package with its own `Cargo.toml` and `Cargo.lock`. Do not add a root `Cargo.toml` or cross-component path dependencies.
-2. **`tycho-tiler` boundary:** Keep `components/tycho-tiler` free of Wayland, Smithay, and Cosmic dependencies.
-3. **Per-component Rust CI gates:** Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` inside each modified `components/<id>/` directory.
-4. **Phased workflow (`rktb` -> `neb` -> `orrery`):** Follow `**Workflow:** phased` in `STEPPED_IMPLEMENTATION_PLAN.md` (`step_marker = "### STEP "`). Never hand-edit `.tracker/`; use `neb`. During Neon step execution, stay strictly inside `ALLOWED_FILES`, never modify `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`, and file out-of-scope issues as `pending` `neb` items.
+- **Workflow mode:** `**Workflow:** phased` (`STEPPED_IMPLEMENTATION_PLAN.md`).
+- **Orrery step marker:** `.orrery/project.toml` uses `step_marker = "### STEP "`.
+- **Tracker ownership:** `.tracker/` is owned exclusively by `neb` (`neb --root .`). Never hand-edit `.tracker/*.toml`, scope files, or task files directly.
+- **Role isolation:**
+  - `Neon High` (`gemini-4-neon-high`, baseline; `Carbon` only for complex/high-assurance phases or escalations) handles `project-plan`, `phase-plan`, blind `phase-review`, and `phase-issue`.
+  - `Neon Medium` (`neon-coder`, escalating via `--high` on `/boost` or Strike-1) executes one step inside `ALLOWED_FILES` and never edits `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `.orrery/*`, or `.phased/*` during step execution.
+  - `Hydrogen` (`hydrogen-orchestrator`) is restricted strictly to mechanical intra-phase step dispatch and diff-checklist validation inside `orrery`.
+  - Side findings outside the active step's `ALLOWED_FILES` are filed as `pending` `neb` items rather than fixed inline.
+
+## Non-Workspace Component Isolation & `tycho-tiler` Carve-Out
+
+- **Zero root `Cargo.toml` workspace:** NEVER create a `Cargo.toml` at the repository root. Every Rust component (`tycho-tiler`, `tycho-compositor`, `tycho-control`, and any custom Rust/GTK 4 shell components such as `bar`, `launcher`, `notifications`, `osd`, `power-session`) owns an independent `Cargo.toml` and `Cargo.lock` inside `components/<id>/`.
+- **Explicit `tycho-tiler` library carve-out:** `tycho-compositor` is permitted to link pure-Rust `tycho-tiler = { path = "../tycho-tiler" }` directly as an in-process layout library crate. All other separate desktop processes interact strictly through Wayland protocols, D-Bus interfaces, versioned IPC, or `tycho-control` slot and configuration contracts.
+- **`tycho-tiler` purity boundary:** `components/tycho-tiler/Cargo.toml` MUST contain zero Wayland, Smithay, or Cosmic dependencies.
+
+## Per-Component Rust CI & Audit Gates
+
+Before marking any work inside a Rust component `components/<id>/` complete, run all three gates from `components/<id>/` (and include them in every Rust step's `POST_GATE` / verification contract):
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Repo-level schema/audit gate:
+
+```bash
+rktb --path . audit --strict
+```
+
+## Architecture Authority & Unpinned Slots
+
+- **Active DE Architecture:** `docs/DE_ARCHITECTURE.md` is the canonical component, protocol, and dependency specification (`tycho-compositor` on `smithay`, instant snaps with zero animations, decoupled `greetd`+`ReGreet`, `PipeWire`+`WirePlumber`, GTK 4 first shell chrome with Phase 5 pure-Rust UI evaluation).
+- **Retired paths:** `river-adapter`, `cosmic-adapter`, `panel-host`, standalone `system-tray` (folded into `bar`), Spike S1 (`TASK-0026`), and Spike S4 (`TASK-0027`) are retired.
+- **Unpinned optional slots:** Optional `tui-suite` companion tools and pluggable off-the-shelf slots remain unpinned at the architecture level and are configured via `tycho-control` slot contracts.

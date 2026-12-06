@@ -1,0 +1,45 @@
+//! Project-Tycho compositor core: `tycho-tiler` workspace/overflow/fullscreen
+//! orchestration (`layout_bridge`) and versioned Unix-socket IPC (`ipc`).
+
+pub mod ipc;
+pub mod layout_bridge;
+
+pub use ipc::{
+    send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
+    IpcRequest, IpcResponse, IpcServer, OutputInfo, WorkspaceSummary, IPC_PROTOCOL_VERSION,
+    IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
+};
+pub use layout_bridge::{
+    BridgeError, OverflowPolicy, SavedMode, WindowMode, WorkspaceSet, DEFAULT_OUTPUT_HEIGHT,
+    DEFAULT_OUTPUT_WIDTH,
+};
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn claude_md_removed_and_agents_self_contained() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let claude_path = repo_root.join("CLAUDE.md");
+        let agents_path = repo_root.join("AGENTS.md");
+
+        assert!(
+            !claude_path.exists(),
+            "CLAUDE.md must be retired and removed at {}",
+            claude_path.display()
+        );
+        assert!(
+            agents_path.exists(),
+            "AGENTS.md must exist at {}",
+            agents_path.display()
+        );
+
+        let agents_contents =
+            std::fs::read_to_string(&agents_path).expect("failed to read AGENTS.md");
+        assert!(
+            !agents_contents.contains("CLAUDE.md"),
+            "AGENTS.md must be self-contained and must not mention CLAUDE.md"
+        );
+    }
+}

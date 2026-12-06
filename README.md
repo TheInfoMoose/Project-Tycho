@@ -4,8 +4,8 @@ Project-Tycho is a lean, modular, keyboard- and mouse-driven Wayland desktop env
 
 ## Topology & Component Isolation
 
-- **Zero root `Cargo.toml` workspace:** Components live independently under `components/<id>/` with standalone `Cargo.toml` and `Cargo.lock` files where Rust is used. There are no cross-component Rust workspace or path dependencies.
-- **Versioned contracts only:** Components interact exclusively over Wayland protocols, D-Bus, versioned IPC, or declarative `tycho-control` slot and configuration contracts.
+- **Zero root `Cargo.toml` workspace:** Components live independently under `components/<id>/` with standalone `Cargo.toml` and `Cargo.lock` files where Rust is used. `tycho-compositor` links pure-Rust `tycho-tiler` (`path = "../tycho-tiler"`) directly as an in-process layout library; there is no root Cargo workspace.
+- **Versioned contracts across processes:** All separate desktop processes interact exclusively over Wayland protocols, D-Bus, versioned IPC, or declarative `tycho-control` slot and configuration contracts.
 
 ## Core Architecture
 

@@ -3,7 +3,7 @@
 Custom Rust Wayland compositor built on `smithay` (Anvil-derived) for Project-Tycho.
 
 - **Target Phase:** Phase 1–2 (`docs/DE_ARCHITECTURE.md`)
-- **Isolation:** Standalone Rust package inside `components/tycho-compositor/` with its own `Cargo.toml` and `Cargo.lock` (zero root Cargo workspace, zero cross-component path dependencies).
+- **Isolation:** Standalone Rust package inside `components/tycho-compositor/` with its own `Cargo.toml` and `Cargo.lock` (zero root Cargo workspace). Links pure-Rust `tycho-tiler` (`path = "../tycho-tiler"`) directly as an in-process layout library crate while all other desktop components remain process-isolated over Wayland, D-Bus, or versioned IPC.
 
 ## Responsibilities
 
