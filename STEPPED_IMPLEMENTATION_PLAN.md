@@ -21,24 +21,26 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 0):** Reconcile `.rocket/` component manifests, `.rocket/project.toml` edges, and `components/*/nebulous.component.toml` with the D1–D6 architecture in `docs/DE_ARCHITECTURE.md` (21 active functional components + `desktop`), scaffold the 5 new component directories/READMEs, retire the 5 obsolete components, prepare the reproducible zero-Python RAM/VRAM baseline harness (`TASK-0022`), and complete operator-owned `.tracker/` sync and hardware baseline capture.
+**Phase goal (Phase 0.1):** Phase 0 Polish — close the 3 active-phase (`pre_production`) Phase 0 review findings (`BUG-0001`, `BUG-0002`, `BUG-0003`) so root `nebulous.component.toml` matches `.rocket/components/desktop.toml` and `scripts/measure-baseline.sh` + `docs/baselines/phase0-ram-vram.md` cleanly support operator `[USER] 0G` (`TASK-0022`) hardware captures before Phase 1.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 0B** | `/goal` | Scaffold 5 new D1–D4 components (`tycho-compositor`, `greeter`, `audio-media`, `notifications`, `osd`) manifests & READMEs | `.rocket/components/{tycho-compositor,greeter,audio-media,notifications,osd}.toml`, `components/{tycho-compositor,greeter,audio-media,notifications,osd}/{nebulous.component.toml,README.md}` | — |
-| 2 | **STEP 0C** | `/goal` | Reconcile 6 core & shell chrome manifests (`desktop`, `tycho-tiler`, `tycho-control`, `bar`, `launcher`, `power-session`) to D1–D6 | `.rocket/components/{desktop,tycho-tiler,tycho-control,bar,launcher,power-session}.toml`, `components/{tycho-tiler,tycho-control,bar,launcher,power-session}/nebulous.component.toml` | — |
-| 3 | **STEP 0D** | `/goal` | Reconcile 11 session/plumbing manifests, rewire `.rocket/project.toml` connections, and remove 5 retired components | `.rocket/project.toml`, 11 retained `.rocket/components/*.toml` & `components/*/nebulous.component.toml`, remove 5 retired manifests/dirs | STEP 0B |
-| 4 | **STEP 0E** | `/goal` | Add zero-Python Phase 0 RAM/VRAM measurement harness (`--self-test`) & baseline report template (`TASK-0022`) | `scripts/measure-baseline.sh`, `docs/baselines/phase0-ram-vram.md` | — |
-| 5 | **[USER] 0F** | `manual` | Enable `nebulous` adapter, run `rktb push`, and retire obsolete pre-pivot `neb` tasks (`TASK-0002/0005/0006/0020/0026/0027`) | `.rocket/project.toml`, `.rocket/components/*.toml`, `.tracker/` (via `rktb`/`neb` only) | STEP 0C, STEP 0D |
-| 6 | **[USER] 0G** | `manual` | Capture real-hardware Phase 0 idle RAM/VRAM baselines (`TASK-0022`: stock COSMIC vs. lean Wayland tiling, Steam open/closed) | `docs/baselines/phase0-ram-vram.md` | STEP 0E |
+| 1 | **STEP 0H** | `/goal` | Sync root `nebulous.component.toml` (`description`, `files`) to `.rocket/components/desktop.toml` (`BUG-0003`) | `nebulous.component.toml` | — |
+| 2 | **STEP 0I** | `/goal` | Fix baseline report append section order and `Top Compositor/Shell RSS` selection (`BUG-0001`, `BUG-0002`) | `docs/baselines/phase0-ram-vram.md`, `scripts/measure-baseline.sh` | — |
+| 3 | **[USER] 0F** | `manual` | Enable `nebulous` adapter, run `rktb push`, and retire obsolete pre-pivot `neb` tasks (`TASK-0002/0005/0006/0020/0026/0027`) | `.rocket/project.toml`, `.rocket/components/*.toml`, `.tracker/` (via `rktb`/`neb` only) | STEP 0H |
+| 4 | **[USER] 0G** | `manual` | Capture real-hardware Phase 0 idle RAM/VRAM baselines (`TASK-0022`: stock COSMIC vs. lean Wayland tiling, Steam open/closed) | `docs/baselines/phase0-ram-vram.md` | STEP 0I |
 
 ### Completed
 
 | # | Step | Command | Scope | Target Files |
 |---|---|---|---|---|
-| **STEP 0A** | **COMPLETED** (2026-12-02) | — | M2 repository init, `tycho-control` scaffold, `.rocket/` alignment, `neb` & `orrery` onboarding | `.gitignore`, `README.md`, `CLAUDE.md`, `AGENTS.md`, `.rocket/`, `.orrery/` |
+| 1 | **STEP 0A** | `COMPLETED (2026-12-02)` | M2 repository init, `tycho-control` scaffold, `.rocket/` alignment, `neb` & `orrery` onboarding | `.gitignore`, `README.md`, `CLAUDE.md`, `AGENTS.md`, `.rocket/`, `.orrery/` |
+| 2 | **STEP 0B** | `COMPLETED (2026-12-05)` | Scaffold 5 new D1–D4 components (`tycho-compositor`, `greeter`, `audio-media`, `notifications`, `osd`) manifests & READMEs | `.rocket/components/{tycho-compositor,greeter,audio-media,notifications,osd}.toml`, `components/{tycho-compositor,greeter,audio-media,notifications,osd}/{nebulous.component.toml,README.md}` |
+| 3 | **STEP 0C** | `COMPLETED (2026-12-05)` | Reconcile 6 core & shell chrome manifests (`desktop`, `tycho-tiler`, `tycho-control`, `bar`, `launcher`, `power-session`) to D1–D6 | `.rocket/components/{desktop,tycho-tiler,tycho-control,bar,launcher,power-session}.toml`, `components/{tycho-tiler,tycho-control,bar,launcher,power-session}/nebulous.component.toml` |
+| 4 | **STEP 0D** | `COMPLETED (2026-12-05)` | Reconcile 11 session/plumbing manifests, rewire `.rocket/project.toml` connections, and remove 5 retired components | `.rocket/project.toml`, 11 retained `.rocket/components/*.toml` & `components/*/nebulous.component.toml`, remove 5 retired manifests/dirs |
+| 5 | **STEP 0E** | `COMPLETED (2026-12-05)` | Add zero-Python Phase 0 RAM/VRAM measurement harness (`--self-test`) & baseline report template (`TASK-0022`) | `scripts/measure-baseline.sh`, `docs/baselines/phase0-ram-vram.md` |
 
 ### Future phases
 
@@ -443,3 +445,119 @@ Halt immediately after POST_GATE exits 0 and report verification status.
   1. Boot stock COSMIC and capture `scripts/measure-baseline.sh --label cosmic-steam-closed` and `--label cosmic-steam-open` after 60s idle.
   2. Boot lean Wayland tiling session and capture `scripts/measure-baseline.sh --label lean-steam-closed` and `--label lean-steam-open` after 60s idle.
   3. Populate `docs/baselines/phase0-ram-vram.md` and close `TASK-0022` in `neb` during `phase-review`.
+
+### STEP 0H: Sync Root `nebulous.component.toml` to `.rocket/components/desktop.toml` (`BUG-0003`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0003`
+
+```text
+[STEP_ID]
+STEP 0H: Update root `nebulous.component.toml` (`description`, `files`) to match `.rocket/components/desktop.toml` so all 22 components have 100% manifest parity (`BUG-0003`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - nebulous.component.toml
+READ_ONLY_REFS:
+  - .rocket/components/desktop.toml:1-26 (authoritative desktop component manifest)
+  - docs/DE_ARCHITECTURE.md:1-46 (D1-D6 architecture summary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `.rocket/components/desktop.toml`, `.rocket/project.toml`, any `components/*/nebulous.component.toml`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Eliminate metadata drift between root `nebulous.component.toml` and `.rocket/components/desktop.toml` so `desktop` reflects the custom Smithay `tycho-compositor` / GTK 4 / `greetd`+`ReGreet` architecture and tracks `docs/DE_ARCHITECTURE.md`.
+
+Contract & Behavior:
+  1. `nebulous.component.toml`:
+     - Set `description` identically to `.rocket/components/desktop.toml`:
+       `"Umbrella Project-Tycho desktop architecture: custom smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps, zero animations), decoupled greetd+ReGreet greeter, GTK 4 first shell chrome, tycho-control slot architecture, and amd64/arm64 NovOS consumption."`
+     - Set `files` identically to `.rocket/components/desktop.toml`:
+       `["docs/DE_ARCHITECTURE.md", "TILER_SPEC.md", "TUI_DESKTOP_SUMMARY.md"]`
+     - Preserve `id = "desktop"`, `name = "Desktop"`, `relative_path = "."`, `component_type = "custom"`, `tech_stack = []`, `tags = ["desktop", "top-level"]`, and `flags = []`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - All other 21 `components/*/nebulous.component.toml` files remain untouched and synchronized with `.rocket/components/*.toml`.
+
+Drops: none
+
+Tests:
+  - `rktb_audit_strict`: run `rktb --path . audit --strict` -> exits `0`.
+  - `desktop_manifest_parity`: compare `description` and `files` in `nebulous.component.toml` against `.rocket/components/desktop.toml` -> identical values, including `docs/DE_ARCHITECTURE.md`, `tycho-compositor`, and `GTK 4 first shell chrome`.
+
+[POST_GATE]
+rktb --path . audit --strict && grep -qF 'description = "Umbrella Project-Tycho desktop architecture: custom smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps, zero animations), decoupled greetd+ReGreet greeter, GTK 4 first shell chrome, tycho-control slot architecture, and amd64/arm64 NovOS consumption."' nebulous.component.toml && grep -qF '"docs/DE_ARCHITECTURE.md"' nebulous.component.toml && grep -qF '"TILER_SPEC.md"' nebulous.component.toml && grep -qF '"TUI_DESKTOP_SUMMARY.md"' nebulous.component.toml
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+### STEP 0I: Fix Baseline Report Append Order & `Top Compositor/Shell RSS` Metric (`BUG-0001`, `BUG-0002`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0001`, `BUG-0002`
+
+```text
+[STEP_ID]
+STEP 0I: Reorder `docs/baselines/phase0-ram-vram.md` so `Raw Captures` is the final EOF-appendable section and update `scripts/measure-baseline.sh` so `Top Compositor/Shell RSS` filters known compositor/shell processes with deterministic `--ps-file` test coverage (`BUG-0001`, `BUG-0002`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - docs/baselines/phase0-ram-vram.md
+  - scripts/measure-baseline.sh
+READ_ONLY_REFS:
+  - .phased/reviews/phase-0.md:7-16,83-98 (F1 and F2 findings and fix sketches)
+  - docs/DE_ARCHITECTURE.md:21-83 (compositor and shell component names)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not invoke `python` or `python3` in `scripts/measure-baseline.sh`. Do not hardcode real hostnames, usernames, or IPs; use reserved placeholders (`test-host`, `testuser`). Do not modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure `scripts/measure-baseline.sh --out docs/baselines/phase0-ram-vram.md` appends `### Capture:` blocks under the `Raw Captures` section (not inside `Takeaways & Budget Thresholds`), and ensure the `Top Compositor/Shell RSS` table cell reports the highest-RSS running Wayland compositor or desktop shell process rather than unrelated heavy apps such as `steamwebhelper`.
+
+Contract & Behavior:
+  1. `docs/baselines/phase0-ram-vram.md`:
+     - Reorder Sections 3 and 4 so `## 3. Takeaways & Budget Thresholds` precedes `## 4. Raw Captures`, making `## 4. Raw Captures` the final section at EOF where `--out` appends `### Capture:` blocks.
+     - Update step 5 under `## 2. Capture Protocol` so section cross-references point accurately to `## 4. Raw Captures` and `## 3. Takeaways & Budget Thresholds`.
+     - Preserve `# Phase 0 RAM & VRAM Baseline (TASK-0022)`, `## 1. Test Matrix` with all 4 profile rows (`cosmic-steam-closed`, `cosmic-steam-open`, `lean-steam-closed`, `lean-steam-open`), and all existing capture commands and placeholder host/user conventions.
+  2. `scripts/measure-baseline.sh` (preserve executable mode `chmod +x`, `#!/usr/bin/env bash`, `set -euo pipefail`, zero Python):
+     - Add optional `--ps-file <path>` CLI override (accepting lines of `<rss_kib> <comm>`, mirroring `--meminfo` and `--vram-file`) for deterministic process-table testing; reject missing/empty `--ps-file` value with usage on stderr and non-zero exit without touching `--out`; reject unreadable `--ps-file` with error on stderr and non-zero exit without touching `--out`.
+     - Scan the full user process table (`ps -u "$uid" -o rss=,comm=` fallback `ps -eo rss=,comm=`, or `--ps-file` when provided) — not just the top 10 — to select the highest-RSS process whose `comm` matches (case-insensitively) a known Wayland compositor or desktop shell process, accounting for Linux's 15-char `TASK_COMM_LEN` truncation:
+       - `tycho-compositor`, `tycho-composito`, `tycho-bar`, `tycho-launcher`, `tycho-osd`, `tycho-notificat`, `tycho-notifications`, `tycho-control`
+       - `cosmic-comp`, `cosmic-panel`, `cosmic-bg`, `cosmic-osd`, `cosmic-applets`, `cosmic-launcher`, `cosmic-notifica`, `cosmic-notifications`, `cosmic-workspaces`, `cosmic-greeter`
+       - `sway`, `swaybg`, `swaybar`, `swaync`, `river`, `hyprland`, `niri`, `labwc`, `wayfire`, `cage`, `weston`, `kwin_wayland`, `gnome-shell`, `mutter`
+       - `waybar`, `mako`, `dunst`, `fnott`, `ironbar`, `yambar`, `sfwbar`, `eww`, `ags`, `fuzzel`, `wofi`, `rofi`, `tofi`
+     - Format the `Top Compositor/Shell RSS` table cell as `<comm>: <rss_mib> MiB` (rounded integer MiB) when a matching process is found, or `N/A (see top 10)` when no matching compositor/shell process is present.
+     - Keep `Top 10 user processes by RSS:` listing the top 10 overall user processes sorted descending by RSS (so heavy non-shell apps like `steamwebhelper` remain visible below the summary row).
+     - Update `usage()` to document `--ps-file <path>`.
+  3. `--self-test` in `scripts/measure-baseline.sh`:
+     - Preserve all 4 existing checks (synthetic RAM/Swap/VRAM math, missing `--vram-file` `N/A` fallback, missing `--label` error, unknown flag error).
+     - Add test checks using synthetic fixtures in `mktemp -d`:
+       - Compositor/shell RSS filtering when a non-compositor process has higher RSS (`steamwebhelper` at 655360 kB vs. `cosmic-comp` at 143360 kB and `cosmic-panel` at 51200 kB -> `Top Compositor/Shell RSS` cell is `cosmic-comp: 140 MiB` while `steamwebhelper: 640 MiB` still appears in `Top 10 user processes by RSS:`).
+       - Truncated 15-char Linux `comm` matching (`tycho-composito` at 30720 kB alongside heavier non-shell processes -> cell is `tycho-composito: 30 MiB`).
+       - No matching compositor/shell process (`steamwebhelper`, `bash` only -> cell is `N/A (see top 10)`).
+       - Appending via `--out` to a copy of a multi-section report matching `docs/baselines/phase0-ram-vram.md` (`## 3. Takeaways & Budget Thresholds` followed by `## 4. Raw Captures`) -> `### Capture:` appears after `## 4. Raw Captures` and not between `## 3.` and `## 4.`.
+
+Must still work:
+  - Existing CLI flags (`--label`, `--out`, `--meminfo`, `--vram-file`, `--self-test`, `-h`/`--help`) keep identical behavior and exit codes.
+  - `Top 10 user processes by RSS:` still prints up to 10 overall user processes in `- <comm>: <mib> MiB` format.
+  - `rktb --path . audit --strict` exits `0`.
+
+Drops: none
+
+Tests:
+  - `measure_baseline_syntax`: `bash -n scripts/measure-baseline.sh` -> exits `0`.
+  - `measure_baseline_self_test`: `scripts/measure-baseline.sh --self-test` -> passes all original checks plus compositor/shell RSS filtering (`cosmic-comp` over `steamwebhelper`), 15-char `tycho-composito` matching, `N/A (see top 10)` fallback, and multi-section `--out` append placement under `## 4. Raw Captures`; exits `0`.
+  - `baseline_doc_section_order`: `docs/baselines/phase0-ram-vram.md` contains `## 3. Takeaways & Budget Thresholds` strictly before `## 4. Raw Captures`, and retains `## 1. Test Matrix` and all 4 profile rows.
+
+[POST_GATE]
+rktb --path . audit --strict && bash -n scripts/measure-baseline.sh && test -x scripts/measure-baseline.sh && scripts/measure-baseline.sh --self-test && grep -q -- '--ps-file' scripts/measure-baseline.sh && grep -qE '^## 1\. Test Matrix$' docs/baselines/phase0-ram-vram.md && awk '/^## 3\. Takeaways & Budget Thresholds$/ { s3 = NR } /^## 4\. Raw Captures$/ { s4 = NR } END { exit !(s3 > 0 && s4 > s3) }' docs/baselines/phase0-ram-vram.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```

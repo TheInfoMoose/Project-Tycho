@@ -95,3 +95,17 @@ title = "Make STEP 0C POST_GATE portable and provide rktb in container"
 status = "closed"
 severity = "high"
 created_at = "2026-12-06T03:06:50Z"
+
+[[items.tasks]]
+id = "TASK-0036"
+title = "Sync root nebulous.component.toml (description, files) to .rocket/components/desktop.toml (BUG-0003)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:40:16Z"
+
+[[items.tasks]]
+id = "TASK-0037"
+title = "Fix baseline report append section order and Top Compositor/Shell RSS selection (BUG-0001, BUG-0002)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T04:40:16Z"

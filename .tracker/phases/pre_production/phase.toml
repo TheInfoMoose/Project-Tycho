@@ -125,5 +125,5 @@ type = "rust_crate"
 path = "domains/tycho-control"
 
 [summary]
-total_items = 36
+total_items = 38
 completed_items = 7
