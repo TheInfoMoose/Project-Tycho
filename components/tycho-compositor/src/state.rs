@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
+use smithay::backend::allocator::Format as DrmFormat;
 use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
@@ -20,9 +21,14 @@ use smithay::reexports::wayland_server::backend::{
     ClientData, ClientId, DisconnectReason, InitError, ObjectId,
 };
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::reexports::wayland_server::{BindError, Display, DisplayHandle, Resource};
+use smithay::reexports::wayland_server::{BindError, Display, DisplayHandle, Resource, Weak};
 use smithay::utils::{Logical, Point, Size, Transform, SERIAL_COUNTER};
-use smithay::wayland::compositor::{with_states, CompositorClientState, CompositorState};
+use smithay::wayland::compositor::{
+    with_states, with_surface_tree_downward, CompositorClientState, CompositorState,
+    TraversalAction,
+};
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::fractional_scale::{with_fractional_scale, FractionalScaleManagerState};
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer, WlrLayerShellState};
@@ -30,9 +36,11 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::viewporter::ViewporterState;
 use thiserror::Error;
 use tycho_tiler::{Edge, PixelRect, TileId};
 
+use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{IpcError, IpcEvent, IpcServer};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
@@ -116,6 +124,11 @@ pub struct TychoCompositorState {
     pub xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
     pub virtual_input_state: VirtualInputState,
+    pub viewporter_state: ViewporterState,
+    pub fractional_scale_manager_state: FractionalScaleManagerState,
+    pub dmabuf_state: DmabufState,
+    pub dmabuf_global: Option<DmabufGlobal>,
+    pub screencopy_state: ScreencopyManagerState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
     pub workspaces: WorkspaceSet,
@@ -131,6 +144,7 @@ pub struct TychoCompositorState {
     floating_drag: Option<FloatingDragState>,
     intercepted_keycodes: HashSet<Keycode>,
     floating_z_order: Vec<TileId>,
+    fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
 }
 
 impl TychoCompositorState {
@@ -157,6 +171,11 @@ impl TychoCompositorState {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
         let virtual_input_state = VirtualInputState::new(&display_handle);
+        let viewporter_state = ViewporterState::new::<Self>(&display_handle);
+        let fractional_scale_manager_state =
+            FractionalScaleManagerState::new::<Self>(&display_handle);
+        let dmabuf_state = DmabufState::new();
+        let screencopy_state = ScreencopyManagerState::new(&display_handle);
 
         let output = Output::new(
             "tycho-0".to_string(),
@@ -201,6 +220,11 @@ impl TychoCompositorState {
             xdg_decoration_state,
             layer_shell_state,
             virtual_input_state,
+            viewporter_state,
+            fractional_scale_manager_state,
+            dmabuf_state,
+            dmabuf_global: None,
+            screencopy_state,
             damage_tracker,
             output,
             workspaces,
@@ -216,6 +240,7 @@ impl TychoCompositorState {
             floating_drag: None,
             intercepted_keycodes: HashSet::new(),
             floating_z_order: Vec::new(),
+            fractional_scale_surfaces: HashMap::new(),
         }
     }
 
@@ -1163,8 +1188,105 @@ impl TychoCompositorState {
             self.apply_window_rect(tile_id, rect);
         }
         self.refresh_keyboard_focus();
+        self.sync_all_fractional_scales();
         self.request_redraw();
         self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+    }
+
+    pub(crate) fn track_fractional_scale_surface(&mut self, surface: &WlSurface) {
+        self.fractional_scale_surfaces
+            .retain(|_, weak| weak.upgrade().is_ok());
+        self.fractional_scale_surfaces
+            .insert(surface.id(), surface.downgrade());
+    }
+
+    /// Propagates the primary output's current fractional scale to `surface` via
+    /// `wp_fractional_scale_v1`.
+    pub fn sync_surface_fractional_scale(&self, surface: &WlSurface) {
+        let scale = self.output.current_scale().fractional_scale();
+        with_states(surface, |states| {
+            with_fractional_scale(states, |fractional_scale| {
+                fractional_scale.set_preferred_scale(scale);
+            });
+        });
+    }
+
+    /// Propagates the primary output's current fractional scale to all tracked
+    /// `wp_fractional_scale_v1` surfaces, mapped windows, and layer surfaces.
+    pub fn sync_all_fractional_scales(&self) {
+        let scale = self.output.current_scale().fractional_scale();
+        for weak in self.fractional_scale_surfaces.values() {
+            if let Ok(surface) = weak.upgrade() {
+                self.sync_surface_fractional_scale(&surface);
+            }
+        }
+        for window in self.tile_to_window.values() {
+            if let Some(toplevel) = window.toplevel() {
+                with_surface_tree_downward(
+                    toplevel.wl_surface(),
+                    (),
+                    |_, _, _| TraversalAction::DoChildren(()),
+                    |_, states, _| {
+                        with_fractional_scale(states, |fractional_scale| {
+                            fractional_scale.set_preferred_scale(scale);
+                        });
+                    },
+                    |_, _, _| true,
+                );
+            }
+        }
+        let layer_map = layer_map_for_output(&self.output);
+        for layer in layer_map.layers() {
+            with_surface_tree_downward(
+                layer.wl_surface(),
+                (),
+                |_, _, _| TraversalAction::DoChildren(()),
+                |_, states, _| {
+                    with_fractional_scale(states, |fractional_scale| {
+                        fractional_scale.set_preferred_scale(scale);
+                    });
+                },
+                |_, _, _| true,
+            );
+        }
+    }
+
+    /// Advertises `zwp_linux_dmabuf_v1` with `formats` and stores the resulting
+    /// [`DmabufGlobal`] on `self.dmabuf_global`.
+    pub fn init_dmabuf_global(&mut self, formats: Vec<DrmFormat>) -> DmabufGlobal {
+        if let Some(old) = self.dmabuf_global.take() {
+            self.dmabuf_state
+                .destroy_global::<Self>(&self.display_handle, old);
+        }
+        let global = self
+            .dmabuf_state
+            .create_global::<Self>(&self.display_handle, formats);
+        self.dmabuf_global = Some(global);
+        global
+    }
+
+    /// Returns `true` when at least one immediate (non-damage-gated)
+    /// `zwlr_screencopy_frame_v1` capture is queued.
+    pub fn has_immediate_screencopy(&self) -> bool {
+        self.screencopy_state.has_immediate()
+    }
+
+    /// Fulfills queued `zwlr_screencopy_frame_v1` captures by software-compositing
+    /// committed `wl_shm` surfaces into the client's `wl_shm` target buffer.
+    pub fn fulfill_pending_screencopies_software(&mut self, damaged: bool) {
+        crate::capture::fulfill_pending_screencopies_software_impl(self, damaged);
+    }
+
+    /// Fulfills queued `zwlr_screencopy_frame_v1` captures using [`GlowRenderer`]
+    /// (`Bind<Dmabuf>` for DMA-BUF targets and offscreen `GlesRenderbuffer` +
+    /// `ExportMem::copy_framebuffer` for SHM targets).
+    #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+    pub fn fulfill_pending_screencopies_glow(
+        &mut self,
+        renderer: &mut smithay::backend::renderer::glow::GlowRenderer,
+        damaged: bool,
+    ) {
+        crate::capture::fulfill_pending_screencopies_glow_impl(self, renderer, damaged);
     }
 
     /// Polls the optional [`IpcServer`] once, synchronizes any IPC-mutated

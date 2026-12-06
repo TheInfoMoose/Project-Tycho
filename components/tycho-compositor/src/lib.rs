@@ -2,6 +2,7 @@
 //! `tycho-tiler` workspace/overflow/fullscreen orchestration (`layout_bridge`), and
 //! versioned Unix-socket IPC (`ipc`).
 
+pub mod capture;
 pub mod drm_backend;
 pub mod input;
 pub mod ipc;
@@ -11,6 +12,7 @@ pub mod shell;
 pub mod state;
 pub mod virtual_input;
 
+pub use capture::ScreencopyManagerState;
 pub use drm_backend::{
     run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
 };
