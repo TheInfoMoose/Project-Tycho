@@ -1088,6 +1088,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 1K: Defer `xdg_toplevel` Commit Mapping, Isolate Workspace `Space`, Sync Toplevel States & Add Protocol Tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -1096,6 +1097,7 @@ STEP 1K: Defer `xdg_toplevel` mapping until initial `wl_surface.commit`, sync `r
 [SCOPE_LOCK]
 ALLOWED_FILES:
   - components/tycho-compositor/Cargo.toml
+  - components/tycho-compositor/Cargo.lock
   - components/tycho-compositor/src/state.rs
   - components/tycho-compositor/src/shell.rs
 READ_ONLY_REFS:
@@ -1105,7 +1107,7 @@ READ_ONLY_REFS:
   - components/tycho-compositor/src/shell.rs:172-301 (XdgShellHandler, WlrLayerShellHandler)
   - components/tycho-compositor/src/layout_bridge.rs:245-415 (map_window, set_output_dimensions, set_window_app_id, set_fullscreen)
 FORBIDDEN_SCOPE:
-  - Any file not listed in ALLOWED_FILES (updating `components/tycho-compositor/Cargo.lock` for the offline `wayland-protocols-wlr` dev-dependency is permitted). Do not modify `src/main.rs`, `src/input.rs`, `src/drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+  - Any file not listed in ALLOWED_FILES. Do not modify `src/main.rs`, `src/input.rs`, `src/drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
 
 [PRE_GATE]
 grep -qE 'pub fn set_output_dimensions' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'pub fn set_window_app_id' components/tycho-compositor/src/layout_bridge.rs
@@ -1154,6 +1156,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 1L: Intercept `Meta+WASD` Chords, Wire Unified Pointer Focus/Drag & Fix `winit` Loop (`BUG-0012`, `BUG-0013`, `TASK-0044`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
