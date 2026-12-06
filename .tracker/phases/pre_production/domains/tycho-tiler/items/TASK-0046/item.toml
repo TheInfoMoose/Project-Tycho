@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0046"
+type = "task"
+title = "Close transitive collinear seam component in tycho-tiler resize_floating_seam so 3+ bonded T-junction windows resize atomically without overlap or gap (BUG-0015, TASK-0009)"
+status = "open"
+severity = "medium"
+scope_ref = "tycho-tiler"
+created_at = "2026-12-06T15:06:30Z"
+updated_at = "2026-12-06T15:06:30Z"
+source_ref = "STEP 1I"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

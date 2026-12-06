@@ -21,19 +21,18 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 1):** Deliver the pure-Rust `tycho-tiler` layout engine (`32:9` `5120×1440` `12×6` primary lattice + `21:9` and `16:9`/`16:10` fallbacks, Slippery Tiles, Sticky Tiles + `EdgeBond`, startup profile resolver, and property tests with zero Wayland/Smithay deps), retire `CLAUDE.md` into `AGENTS.md`, and bootstrap the custom `smithay` `tycho-compositor` linking `tycho-tiler` directly (`xdg-shell`, `zwlr_layer_shell_v1` exclusive zones, headless + nested `winit` + feature-gated `drm-kms` backends, multi-output/DPI config, unified input/keybind routing, instant-snap commits, and versioned Unix-socket IPC).
+**Phase goal (Phase 1.1):** Phase 1 Fix Sub-Phase — resolve all 11 active-phase (`pre_production`) Phase 1 review findings across `tycho-tiler` (`BUG-0015` / `TASK-0009` T-junction transitive seam resize) and `tycho-compositor` (`BUG-0016` IPC framing & non-blocking write buffering, `BUG-0009` deferred `xdg_toplevel` initial commit, `BUG-0010` `resize_output` dimension sync, `BUG-0011` active-workspace `Space` isolation & IPC event parity, `BUG-0014` `Fullscreen`/`Activated` state sync, `BUG-0012` `Meta+WASD` chord interception, `BUG-0013` `winit` demand redraw / layer frames / pointer focus+drag / `--width`+`--height`, `BUG-0007`+`BUG-0008` full `--features drm-kms` compilation, `GbmBufferedSurface` connector/CRTC scanout, `libinput`/`udev` routing, and VBlank page-flips, plus `TASK-0044` real Wayland round-trip tests) so `[USER] 1G` (`--all-features` + nested `winit` smoke run) closes `FEAT-0023` cleanly before Phase 2.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 1A** | `/boost` | Implement `tycho-tiler` adaptive lattices (`32:9` `5120×1440` primary + `21:9`/`16:9` fallbacks), pixel seam rounding, `place`, `resize`, `move_tile`, `edge_jump`, and T1–T12 (`FEAT-0027`, `TASK-0009`) | `components/tycho-tiler/Cargo.toml`, `components/tycho-tiler/src/{lib,grid,slippery}.rs` | — |
-| 2 | **STEP 1B** | `/goal` | Implement `tycho-tiler` Sticky Tiles (`snap`, `EdgeBond` coupled seam resize), `StartupRule` resolver, and `proptest` invariants (`FEAT-0028`, `TASK-0009`) | `components/tycho-tiler/Cargo.toml`, `components/tycho-tiler/src/{lib,sticky,profile}.rs` | STEP 1A |
-| 3 | **STEP 1C** | `/goal` | Retire `CLAUDE.md` into `AGENTS.md`, bootstrap `tycho-compositor` linking `tycho-tiler`, and implement `WorkspaceSet` layout bridge + Unix-socket `IpcServer` (`FEAT-0023`) | `CLAUDE.md`, `AGENTS.md`, `README.md`, `components/tycho-compositor/{README.md,Cargo.toml}`, `components/tycho-compositor/src/{lib,layout_bridge,ipc}.rs` | STEP 1B |
-| 4 | **STEP 1D** | `/boost` | Bootstrap `tycho-compositor` `smithay` core (`xdg-shell`, core Wayland globals, damage tracking, headless & nested `winit` backends) *(Carbon escalation candidate)* (`FEAT-0023`) | `components/tycho-compositor/Cargo.toml`, `components/tycho-compositor/src/{lib,state,shell,main}.rs` | STEP 1C |
-| 5 | **STEP 1E** | `/boost` | Add multi-output/HiDPI config, zero-animation `FramePacer`, unified `Meta+WASD+Arrow` input routing, and feature-gated `drm-kms` backend *(Carbon escalation candidate)* (`FEAT-0023`) | `components/tycho-compositor/Cargo.toml`, `components/tycho-compositor/src/{lib,output_config,input,drm_backend}.rs` | STEP 1D |
-| 6 | **STEP 1F** | `/boost` | Add `zwlr_layer_shell_v1` exclusive zones and wire live `tycho-tiler` instant-snap keybinds, Sticky pointer snap, and `TYCHO_COMPOSITOR_SOCK` loop *(Carbon escalation candidate)* (`FEAT-0023`) | `components/tycho-compositor/src/{state,shell,main}.rs` | STEP 1E |
-| 7 | **[USER] 1G** | `manual` | Install host DRM/seat/input dev headers (`libinput-dev`, `libseat-dev`, `libdisplay-info-dev`), run `cargo clippy/test --all-features`, and smoke-test nested `winit` (`FEAT-0023`) | Host packages & `components/tycho-compositor/` verification | STEP 1F |
+| 1 | **STEP 1I** | `/goal` | Close transitive collinear seam component in `tycho-tiler` `resize_floating_seam` so 3+ bonded T-junction windows resize atomically without overlap or gap (`BUG-0015`, `TASK-0009`) | `components/tycho-tiler/src/sticky.rs` | — |
+| 2 | **STEP 1J** | `/goal` | Harden `IpcServer` read cap, exact `65536`-byte framing, non-blocking write queues & mutation events, and add `WorkspaceSet` output-dimension, `app_id`, and focus helpers (`BUG-0016`, `BUG-0009`, `BUG-0010`, `BUG-0011`) | `components/tycho-compositor/src/{ipc,layout_bridge}.rs` | — |
+| 3 | **STEP 1K** | `/boost` | Defer `xdg_toplevel` mapping until initial `wl_surface.commit`, sync `resize_output` dimensions, isolate active-workspace `Space`, sync `Fullscreen`/`Activated` states, and add Wayland protocol round-trip tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`) | `components/tycho-compositor/Cargo.toml`, `components/tycho-compositor/src/{state,shell}.rs` | STEP 1J |
+| 4 | **STEP 1L** | `/boost` | Intercept `Meta + W/A/S/D` chord prefixes, add unified seat keyboard/pointer focus & Sticky drag helpers, and fix `run_winit` idle spin, layer-shell frame callbacks, and `--width`/`--height` flags (`BUG-0012`, `BUG-0013`, `TASK-0044`) | `components/tycho-compositor/src/{input,state,main}.rs` | STEP 1K |
+| 5 | **[USER] 1M** | `Carbon /boost` | Standalone post-Orrery `Carbon` step: fix `--features drm-kms` compilation & IPC polling, and wire DRM/KMS connector/CRTC `GbmBufferedSurface` rendering, `libinput`/`udev` routing, and VBlank page-flips (`BUG-0007`, `BUG-0008`, `FEAT-0023`) | `components/tycho-compositor/src/drm_backend.rs` | STEP 1L |
+| 6 | **[USER] 1G** | `manual` | Run host `--all-features` CI verification (`cargo clippy/test --all-features`) and interactive nested `winit` smoke run (`FEAT-0023`) | `components/tycho-compositor/` verification | [USER] 1M |
 
 ### Completed
 
@@ -48,6 +47,13 @@
 | 7 | **STEP 0I** | `COMPLETED (2026-12-05)` | Fix baseline report append section order and `Top Compositor/Shell RSS` selection (`BUG-0001`, `BUG-0002`) | `docs/baselines/phase0-ram-vram.md`, `scripts/measure-baseline.sh` |
 | 8 | **[USER] 0F** | `COMPLETED (2026-12-05)` | Enable `nebulous` adapter, run `rktb push`, and retire obsolete pre-pivot `neb` tasks (`TASK-0002/0005/0006/0020/0026/0027`) | `.rocket/project.toml`, `.rocket/components/*.toml`, `.tracker/` |
 | 9 | **[USER] 0G** | `COMPLETED (2026-12-05)` | Capture partial `sway` hardware RAM/VRAM baseline (`TASK-0022`; stock COSMIC deferred until laptop available) | `docs/baselines/phase0-ram-vram.md` |
+| 10 | **STEP 1A** | `COMPLETED (2026-12-05)` | Implement `tycho-tiler` adaptive lattices (`32:9` `5120×1440` primary + `21:9`/`16:9` fallbacks), pixel seam rounding, `place`, `resize`, `move_tile`, `edge_jump`, and T1–T12 (`FEAT-0027`, `TASK-0009`) | `components/tycho-tiler/Cargo.toml`, `components/tycho-tiler/src/{lib,grid,slippery}.rs` |
+| 11 | **STEP 1B** | `COMPLETED (2026-12-05)` | Implement `tycho-tiler` Sticky Tiles (`snap`, `EdgeBond` coupled seam resize), `StartupRule` resolver, and `proptest` invariants (`FEAT-0028`, `TASK-0009`) | `components/tycho-tiler/Cargo.toml`, `components/tycho-tiler/src/{lib,sticky,profile}.rs` |
+| 12 | **STEP 1C** | `COMPLETED (2026-12-05)` | Retire `CLAUDE.md` into `AGENTS.md`, bootstrap `tycho-compositor` linking `tycho-tiler`, and implement `WorkspaceSet` layout bridge + Unix-socket `IpcServer` (`FEAT-0023`) | `CLAUDE.md`, `AGENTS.md`, `README.md`, `components/tycho-compositor/{README.md,Cargo.toml}`, `components/tycho-compositor/src/{lib,layout_bridge,ipc}.rs` |
+| 13 | **STEP 1D** | `COMPLETED (2026-12-06)` | Bootstrap `tycho-compositor` `smithay` core (`xdg-shell`, core Wayland globals, damage tracking, headless & nested `winit` backends) (`FEAT-0023`) | `components/tycho-compositor/Cargo.toml`, `components/tycho-compositor/src/{lib,state,shell,main}.rs` |
+| 14 | **STEP 1E** | `COMPLETED (2026-12-06)` | Add multi-output/HiDPI config, zero-animation `FramePacer`, unified `Meta+WASD+Arrow` input routing, and feature-gated `drm-kms` backend (`FEAT-0023`) | `components/tycho-compositor/Cargo.toml`, `components/tycho-compositor/src/{lib,output_config,input,drm_backend}.rs` |
+| 15 | **STEP 1F** | `COMPLETED (2026-12-06)` | Add `zwlr_layer_shell_v1` exclusive zones and wire live `tycho-tiler` instant-snap keybinds, Sticky pointer snap, and `TYCHO_COMPOSITOR_SOCK` loop (`FEAT-0023`) | `components/tycho-compositor/src/{state,shell,main}.rs` |
+| 16 | **[USER] 1H** | `COMPLETED (2026-12-06)` | Install host DRM/seat/input dev headers (`libinput-dev` 1.25.0, `libseat-dev` 0.8.0, `libdisplay-info-dev` 0.1.1) and warm offline Cargo cache (`cargo fetch`) | Host `apt` packages & `~/.cargo/registry` cache |
 
 ### Future phases
 
@@ -956,3 +962,329 @@ Halt immediately after POST_GATE exits 0 and report verification status.
      ```bash
      cargo run --manifest-path /srv/devshare/Project-Tycho/components/tycho-compositor/Cargo.toml -- --backend winit --width 1920 --height 1080
      ```
+
+### STEP 1I: Close Transitive Collinear Seam Component in `tycho-tiler` `resize_floating_seam` (`BUG-0015`, `TASK-0009`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 1I: Traverse the full transitive connected seam component in `tycho_tiler::resize_floating_seam` so 3+ bonded floating windows forming a T-junction or staircase seam resize atomically with zero overlap and zero gap (`BUG-0015`, `TASK-0009`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-tiler/src/sticky.rs
+READ_ONLY_REFS:
+  - components/tycho-tiler/src/sticky.rs:240-339 (apply_edge_delta, shares_opposing_seam, resize_floating_seam)
+  - components/tycho-tiler/src/sticky.rs:412-462 (edge_bond_coupled_seam_resize_and_min_size_block)
+  - components/tycho-tiler/Cargo.toml:1-20 (zero Wayland/Smithay/Cosmic purity invariant)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-tiler/Cargo.toml`, `components/tycho-compositor/*`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Guarantee `tycho_tiler::resize_floating_seam` preserves the Sticky Tiles zero-gap / zero-overlap coupled-seam invariant across 3+ bonded windows in a `GroupId` forming T-junctions or multi-segment seams, aborting atomically if any transitive seam member violates `min_size` or `screen_bounds`.
+
+Contract & Behavior:
+  1. `components/tycho-tiler/src/sticky.rs` (`pub fn resize_floating_seam(windows: &[FloatingWindow], id: TileId, edge: Edge, delta_px: i32, min_size: (u32, u32), screen_bounds: PixelRect) -> Result<Vec<FloatingWindow>, LayoutError>`):
+     - Preserve the exact public function signature, `FloatingWindow` / `GroupId` types, and ungrouped behavior (`target.group == None` resizes `id` alone).
+     - When `target.group` is `Some(group)`: discover the **transitive connected seam component** of windows in `windows` having `w.group == Some(group)` along `target.rect`'s pre-resize `edge` coordinate line (`S`):
+       - Seed BFS/DFS with `(target_idx, edge)`.
+       - From each visited `(curr_idx, curr_edge)`, visit every unvisited window `other_idx` with `w.group == Some(group)` where `shares_opposing_seam(windows[curr_idx].rect, curr_edge, windows[other_idx].rect)` returns `Some(opposing_edge)`, recording `(other_idx, opposing_edge)` in the component and pushing it onto the worklist so both opposing-side neighbors and same-side collinear split siblings connected through an opposing neighbor are discovered.
+       - Do NOT include windows with `group != Some(group)` or same-group windows on the same infinite line `S` whose orthogonal interval is disconnected from `target_idx`'s connected component.
+       - Apply `apply_edge_delta(windows[member_idx].rect, member_edge, delta_px, min_size, screen_bounds)` to every `(member_idx, member_edge)` in the discovered component. If `id` or ANY member in the component fails `min_size` or `screen_bounds`, return `Err(LayoutError::Blocked)` without partial mutation.
+
+Must still work:
+  - Existing 2-window `edge_bond_coupled_seam_resize_and_min_size_block`, `sticky_snap_modes_free_screen_and_magnetic`, `snap_tie_breaks_screen_over_window_over_grid_then_smaller_coord`, and all `proptest` invariants in `tycho-tiler` continue to pass unchanged.
+
+Drops: none
+
+Tests:
+  - `t_junction_transitive_seam_resize_and_atomic_block` in `components/tycho-tiler/src/sticky.rs`: construct `W1 = (0, 0, 500, 500)`, `W2 = (500, 0, 500, 250)`, `W3 = (500, 250, 500, 250)` bonded in `GroupId(9)`, plus a disconnected `W4 = (500, 700, 500, 200)` also in `GroupId(9)` on `5120×1440`:
+    1. `resize_floating_seam(&windows, W2, Edge::Left, 100, (200, 150), px(0, 0, 5120, 1440))` -> `W1 = (0, 0, 600, 500)`, `W2 = (600, 0, 400, 250)`, `W3 = (600, 250, 400, 250)` (zero overlap/gap along `x = 600`), while disconnected `W4` remains `(500, 700, 500, 200)`.
+    2. `resize_floating_seam(&windows, W2, Edge::Left, -100, (200, 150), px(0, 0, 5120, 1440))` -> `W1 = (0, 0, 400, 500)`, `W2 = (400, 0, 600, 250)`, `W3 = (400, 250, 600, 250)`.
+    3. Shrink `W3` to `(500, 250, 250, 250)` and call `resize_floating_seam(&windows, W2, Edge::Left, 100, (200, 150), px(0, 0, 5120, 1440))` -> returns `Err(LayoutError::Blocked)` atomically because transitive sibling `W3` would shrink to width `150 < 200`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-tiler && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'fn t_junction_transitive_seam_resize_and_atomic_block' components/tycho-tiler/src/sticky.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 1J: Harden `IpcServer` Framing & Write Queues and Add `WorkspaceSet` Output/Focus Helpers (`BUG-0016`, `BUG-0009`, `BUG-0010`, `BUG-0011`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 1J: Enforce hard per-client IPC read caps, accept exact `65536`-byte lines, buffer non-blocking IPC writes, emit IPC mutation events, and add `WorkspaceSet` `set_output_dimensions`, `set_window_app_id`, and `focus_window` helpers (`BUG-0016`, `BUG-0009`, `BUG-0010`, `BUG-0011`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/layout_bridge.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:140-315 (IpcServer, poll_once, broadcast_event)
+  - components/tycho-compositor/src/ipc.rs:430-560 (handle_line, write_json_line)
+  - components/tycho-compositor/src/layout_bridge.rs:85-355 (WorkspaceSet, map_window, set_usable_area, switch_workspace)
+  - components/tycho-compositor/src/state.rs:380-396 (apply_action event ordering reference)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/src/state.rs`, `shell.rs`, `main.rs`, `input.rs`, `drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Make `IpcServer` memory-safe against pipelined un-terminated payloads, accept exact `65536`-byte frames, survive `WouldBlock` socket backpressure without truncating JSON or dropping active subscribers, emit consistent `WorkspaceChanged`/`FocusChanged` events on IPC mutations, and expose output-dimension, `app_id`, and focus helpers on `WorkspaceSet`.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/ipc.rs` (`BUG-0016`, `BUG-0011`):
+     - Export `pub const MAX_IPC_WRITE_BUF_BYTES: usize = 262_144;` (keeping `MAX_IPC_LINE_BYTES = 65_536`).
+     - **Bounded read framing (`poll_once`):**
+       - Drain and handle complete `\n`-delimited lines iteratively so a pipelined valid line followed by an un-terminated payload cannot bypass the line cap.
+       - A stripped line payload (after removing trailing `\n` and optional `\r`) of length `<= MAX_IPC_LINE_BYTES` (`65_536` bytes, i.e. up to `65_537` bytes with `\n` or `65_538` with `\r\n`) is valid and must be parsed normally.
+       - If unparsed bytes remaining in `client.buf` without a `\n` exceed `MAX_IPC_LINE_BYTES + 2` (or a drained stripped line exceeds `MAX_IPC_LINE_BYTES`), queue/write `IpcResponse::Error { version: IPC_PROTOCOL_VERSION, code: "frame_too_large", .. }` and disconnect that client immediately so `client.buf` never grows without bound.
+     - **Non-blocking outbound write buffering (`poll_once` & `broadcast_event`):**
+       - Replace synchronous `stream.write_all` on non-blocking client and subscriber `UnixStream`s with per-peer outbound byte queues flushed via non-blocking `stream.write`:
+         - Retain unwritten bytes on `ErrorKind::WouldBlock` / `ErrorKind::Interrupted` or partial writes (`Ok(n)` with `n < buf.len()`), flushing queued bytes at the start of subsequent `poll_once` and `broadcast_event` calls.
+         - Drop a peer only on `Ok(0)`, hard I/O error, or when its queued outbound bytes exceed `MAX_IPC_WRITE_BUF_BYTES`.
+     - **IPC mutation event parity (`handle_line` / `poll_once`):**
+       - Record `prev_workspace = workspaces.active_workspace()` and `prev_focused = workspaces.focused_window()` before executing `SwitchWorkspace`, `ResizeActive`, `MoveActive`, `EdgeJumpActive`, `ToggleFloating`, `ToggleFullscreen`, or `ApplyZonePreset`.
+       - On `Ok(commits)`: emit `IpcEvent::WorkspaceChanged { active: workspaces.active_workspace() }` first whenever `!commits.is_empty() || workspaces.active_workspace() != prev_workspace`, followed by `IpcEvent::FocusChanged { window_id: focused.map(|id| id.0), app_id }` whenever `workspaces.focused_window() != prev_focused || workspaces.active_workspace() != prev_workspace`.
+  2. `components/tycho-compositor/src/layout_bridge.rs` (`BUG-0010`, `BUG-0009`, `BUG-0013` support):
+     - Add `pub fn set_output_dimensions(&mut self, width: u32, height: u32) -> Vec<(TileId, u32, PixelRect)>` on `WorkspaceSet`:
+       - Clamps `clamped_w = width.max(1)` and `clamped_h = height.max(1)`.
+       - If `(self.usable_x, self.usable_y, self.usable_width, self.usable_height)` equaled `(0, 0, self.output_width, self.output_height)`, updates usable area to `(0, 0, clamped_w, clamped_h)`; otherwise clamps usable origin/dimensions inside `(0, 0, clamped_w, clamped_h)` with width/height `>= 1`.
+       - Updates `self.output_width = clamped_w` and `self.output_height = clamped_h`, computes `new_profile = AspectProfile::from_dimensions(clamped_w, clamped_h)`, migrates empty workspaces (`Layout::new(new_profile)`) and occupied workspaces whose tile rects fit `new_profile` (`Layout::with_tiles(new_profile, ...)` while preserving incompatible occupied lattices without dropping windows), and returns updated `(TileId, u32, PixelRect)` commits for all managed windows (with `WindowMode::Fullscreen` returning `(0, 0, clamped_w, clamped_h)`).
+     - Add `pub fn set_window_app_id(&mut self, id: TileId, app_id: &str) -> bool`: updates `record.app_id` if `id` exists and `record.app_id != app_id`, returning `true` when changed and `false` otherwise.
+     - Add `pub fn focus_window(&mut self, id: TileId) -> bool`: if `id` is tracked on `self.active_workspace`, sets that workspace's `focused = Some(id)` and returns `true` if `focused` changed (`false` if already focused or not on `active_workspace`).
+
+Must still work:
+  - Existing `ipc_unix_socket_roundtrip_and_guards` in `src/ipc.rs`, all `layout_bridge.rs` unit tests, and `live_keybind_and_ipc_resize_commit_instant_snap` in `src/state.rs` pass unchanged.
+
+Drops: none
+
+Tests:
+  - `ipc_exact_64k_frame_pipelined_cap_and_wouldblock_flush` in `components/tycho-compositor/src/ipc.rs`:
+    1. Send a valid whitespace-padded JSON `Ping` request of exact length `MAX_IPC_LINE_BYTES` (`65_536`) bytes + `\n` -> receives `IpcResponse::Ok` (`Pong`).
+    2. Send `"{\"version\":1,\"command\":{\"type\":\"ping\"}}\n"` concatenated with `MAX_IPC_LINE_BYTES + 64` non-newline bytes -> reads `Pong`, then receives `frame_too_large` error and EOF without unbounded buffer allocation.
+    3. Saturate a non-blocking subscriber socket until `broadcast_event` encounters `WouldBlock`, then drain events while calling `poll_once` -> subscriber stays alive and decodes every queued JSON `IpcEvent` cleanly; verify IPC `ResizeActive` and `SwitchWorkspace` emit `WorkspaceChanged` and `FocusChanged`.
+  - `set_output_dimensions_app_id_and_focus_helpers` in `components/tycho-compositor/src/layout_bridge.rs`: resize `WorkspaceSet` from `5120×1440` to `1920×1080` with a fullscreen window on workspace 1 and an empty workspace 2 -> `output_dimensions()` and fullscreen commit become `(1920, 1080)`, workspace 2 switches to `Standard16x9` (`6×6`), `set_window_app_id` updates `window_app_id`, and `focus_window` switches active-workspace focus and returns `true` then `false` on repeat.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub const MAX_IPC_WRITE_BUF_BYTES' components/tycho-compositor/src/ipc.rs && grep -qE 'pub fn set_output_dimensions' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'pub fn set_window_app_id' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'pub fn focus_window' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn ipc_exact_64k_frame_pipelined_cap_and_wouldblock_flush' components/tycho-compositor/src/ipc.rs && grep -qE 'fn set_output_dimensions_app_id_and_focus_helpers' components/tycho-compositor/src/layout_bridge.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 1K: Defer `xdg_toplevel` Commit Mapping, Isolate Workspace `Space`, Sync Toplevel States & Add Protocol Tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 1K: Defer `xdg_toplevel` mapping until initial `wl_surface.commit`, sync `resize_output` dimensions, isolate active-workspace windows in `Space`, sync `Fullscreen`/`Activated` states, and add real `wayland-client` protocol round-trip tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/Cargo.toml
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:69-397 (TychoCompositorState, map_toplevel, apply_window_rect, refresh_keyboard_focus, apply_action)
+  - components/tycho-compositor/src/state.rs:468-538 (resize_output, poll_ipc)
+  - components/tycho-compositor/src/shell.rs:57-133 (CompositorHandler::commit, ensure_initial_configure)
+  - components/tycho-compositor/src/shell.rs:172-301 (XdgShellHandler, WlrLayerShellHandler)
+  - components/tycho-compositor/src/layout_bridge.rs:245-415 (map_window, set_output_dimensions, set_window_app_id, set_fullscreen)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES (updating `components/tycho-compositor/Cargo.lock` for the offline `wayland-protocols-wlr` dev-dependency is permitted). Do not modify `src/main.rs`, `src/input.rs`, `src/drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn set_output_dimensions' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'pub fn set_window_app_id' components/tycho-compositor/src/layout_bridge.rs
+
+[MUTATION_SPEC]
+Goal: Ensure real Wayland `xdg_toplevel` clients populate `app_id` and `title` before initial placement/configure, isolate `Space<Window>` strictly to the active workspace across keybind and IPC transitions, keep `WorkspaceSet` dimensions in sync on `resize_output`, synchronize `xdg_toplevel::State::Fullscreen` and `State::Activated`, track dirty redraw state, and prove protocol behavior through real `wayland-client` round-trip tests.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/Cargo.toml`:
+     - Add `wayland-protocols-wlr = { version = "0.3", features = ["client"] }` to `[dev-dependencies]` (using the cached `0.3.12` crate) for real `zwlr_layer_shell_v1` client tests.
+  2. **Dirty redraw tracking (`src/state.rs`, `src/shell.rs`):**
+     - Track `needs_redraw: bool` (initialized `true` in `TychoCompositorState::new`) with `pub fn request_redraw(&mut self)`, `pub const fn needs_redraw(&self) -> bool`, and `pub fn take_needs_redraw(&mut self) -> bool`.
+     - Call `self.request_redraw()` whenever client surfaces commit (`CompositorHandler::commit`), layer surfaces map/destroy, toplevels map/unmap, outputs resize, actions/drags/seam-resizes apply, or `poll_ipc` mutates workspace/geometry/focus state.
+  3. **Deferred `xdg_toplevel` initial commit & `app_id` updates (`BUG-0009`, `src/state.rs`, `src/shell.rs`):**
+     - `XdgShellHandler::new_toplevel` must queue the new `ToplevelSurface` as pending (do NOT call `map_toplevel` or `send_configure` inside `new_toplevel`), removing it from pending if `toplevel_destroyed` fires before initial commit.
+     - In `CompositorHandler::commit`, if `surface` belongs to a pending unmapped `ToplevelSurface`, remove it from pending and invoke `self.map_toplevel(toplevel)` so `app_id` and `title` set before the initial empty commit are read into `WorkspaceSet::map_window` (triggering `StartupRule` matches) and the initial `send_configure()` carries the placed size, `ServerSide` decoration mode, and accurate `Activated`/`Fullscreen` states. Keep `pub fn map_toplevel(&mut self, surface: ToplevelSurface) -> TileId` public for direct callers.
+     - On subsequent `CompositorHandler::commit` calls for an already-mapped toplevel, read `app_id` from `XdgToplevelSurfaceData`, call `self.workspaces.set_window_app_id(tile_id, &app_id)`, and if it changed while `self.workspaces.focused_window() == Some(tile_id)`, broadcast `FocusChanged`.
+  4. **Output resize & active-workspace `Space` isolation (`BUG-0010`, `BUG-0011`, `src/state.rs`):**
+     - In `TychoCompositorState::resize_output`, invoke `self.workspaces.set_output_dimensions(clamped_w, clamped_h)` and apply resulting window rect commits before `self.arrange_layers_and_resnap(&output)`.
+     - Add `pub fn sync_active_workspace_space(&mut self)`: unmaps from `self.space` every tracked `Window` whose `window_workspace(tile_id) != Some(self.workspaces.active_workspace())`, and maps into `self.space` (at its committed `(rect.x, rect.y)`) every tracked `Window` on `self.workspaces.active_workspace()`.
+     - Call `sync_active_workspace_space()` in `map_toplevel`, `apply_action`, and `poll_ipc` so inactive-workspace windows never remain stacked in `self.space`.
+     - In `poll_ipc`, capture `prev_workspace` and `prev_focused` before `ipc.poll_once(&mut self.workspaces)`, apply updated rects, run `sync_active_workspace_space()` when workspace or geometry changed, and run `refresh_keyboard_focus()` whenever `geometry_changed || self.workspaces.active_workspace() != prev_workspace || self.workspaces.focused_window() != prev_focused`.
+  5. **`xdg_toplevel::State::Fullscreen` & `State::Activated` sync (`BUG-0014`, `src/state.rs`, `src/shell.rs`):**
+     - Synchronize `xdg_toplevel::State::Fullscreen` on `ToplevelSurface` pending state in `apply_window_rect` (and `map_toplevel` / `fullscreen_request` / `unfullscreen_request`) according to `matches!(self.workspaces.window_mode(tile_id), Some(WindowMode::Fullscreen { .. }))`.
+     - Inside `refresh_keyboard_focus`, ensure `xdg_toplevel::State::Activated` is set **only** on the active workspace's focused toplevel (when no exclusive `Overlay`/`Top` layer surface holds focus) and cleared on all other mapped toplevels, calling `send_configure()` on any already-mapped toplevel whose `Activated` state changed.
+
+Must still work:
+  - `check_init_headless_bootstrap_succeeds`, `live_keybind_and_ipc_resize_commit_instant_snap`, and `advertises_core_wayland_globals_to_client` continue to pass.
+
+Drops: none
+
+Tests:
+  - `xdg_toplevel_deferred_commit_startup_rule_and_states_roundtrip` in `components/tycho-compositor/src/shell.rs`: connect a `wayland-client` over `UnixStream::pair()` with a `StartupRule` matching `app_id = "org.example.tycho"` + `title_substring = Some("Logs")` onto workspace `2` (`Rect(4, 0, 8, 6)` on `5120×1440`); verify `get_toplevel` alone leaves `workspaces` empty before initial commit, then `set_app_id("org.example.tycho")` + `set_title("Session Logs")` + `wl_surface.commit()` maps onto workspace `2` with `window_app_id == Some("org.example.tycho")`, leaves workspace `1`'s `space.elements()` empty, maps into `space` with `State::Activated` upon `SwitchWorkspace(2)`, clears `Activated` on window 1 when a second window focuses, and toggles `State::Fullscreen` on `set_fullscreen` / `unset_fullscreen`.
+  - `layer_shell_exclusive_zone_shrinks_usable_area_and_resnaps_tiles` in `components/tycho-compositor/src/shell.rs`: bind `zwlr_layer_shell_v1` via `wayland_protocols_wlr::layer_shell::v1::client`, create a real `zwlr_layer_surface_v1` (`Layer::Top`, anchored `Top | Left | Right`, size `(0, 32)`, `exclusive_zone = 32`) and a real `xdg_toplevel` over the Wayland socket -> verify `WlrLayerShellHandler::new_layer_surface` + `commit` shrink `usable_area()` to `(0, 32, 5120, 1408)` and configure/snap the toplevel to `(0, 32, 1280, 704)`, and `layer_surface.destroy()` restores `(0, 0, 5120, 1440)` and `(0, 0, 1280, 720)`.
+  - `workspace_isolation_and_resize_output_sync` in `components/tycho-compositor/src/state.rs`: verify IPC `SwitchWorkspace` updates `space.elements()` and keyboard focus across workspaces, and `resize_output(2560, 1080, 1.0)` updates `workspaces.output_dimensions()`, `GetState`, and fullscreen window geometry to `(0, 0, 2560, 1080)`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub fn sync_active_workspace_space' components/tycho-compositor/src/state.rs && grep -qE 'pub fn take_needs_redraw' components/tycho-compositor/src/state.rs && grep -qE 'fn xdg_toplevel_deferred_commit_startup_rule_and_states_roundtrip' components/tycho-compositor/src/shell.rs && grep -qE 'fn workspace_isolation_and_resize_output_sync' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 1L: Intercept `Meta+WASD` Chords, Wire Unified Pointer Focus/Drag & Fix `winit` Loop (`BUG-0012`, `BUG-0013`, `TASK-0044`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 1L: Intercept `Meta + W/A/S/D` chord prefix keys before client delivery, add unified seat keyboard and pointer focus/Sticky-drag handlers on `TychoCompositorState`, and fix `run_winit` idle spin, layer-shell frame callbacks, and `--width`/`--height` flags (`BUG-0012`, `BUG-0013`, `TASK-0044`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/input.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/main.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/input.rs:32-185 (InputOutcome, InputRouter::handle_key, pointer helpers)
+  - components/tycho-compositor/src/state.rs:398-455 (handle_key_event, drag_floating_window, resize_floating_window_seam)
+  - components/tycho-compositor/src/main.rs:150-358 (run_winit)
+  - components/tycho-compositor/src/layout_bridge.rs:588-644 (snap_floating_drag, focus_window)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `src/drm_backend.rs`, `src/shell.rs`, `src/ipc.rs`, `src/layout_bridge.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn sync_active_workspace_space' components/tycho-compositor/src/state.rs && grep -qE 'pub fn take_needs_redraw' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Prevent `Meta + W/A/S/D` resize chords from leaking keystrokes to focused Wayland clients, route pointer motion/clicks/Sticky-drags through `smithay`'s seat pointer across backends, and make `tycho-compositor --backend winit` honor `--width`/`--height`, deliver layer-shell frame callbacks, and sleep when idle.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/input.rs` (`BUG-0012`):
+     - Add `pub consumed: bool` to `InputOutcome`:
+       - `consumed == true` whenever `action.is_some()`, OR `keysym` is a `W`/`A`/`S`/`D` edge selector pressed while `modifiers.logo` is held, OR `keysym` is a `W`/`A`/`S`/`D` release that removes a previously held chord edge, OR `pressed && modifiers.logo && !self.held_edges.is_empty()`.
+       - `consumed == false` for non-compositor keys (e.g., plain `w`, `Ctrl + w`, `Meta + c` with empty `held_edges`).
+  2. `components/tycho-compositor/src/state.rs` (unified seat keyboard & pointer helpers for `winit` and `drm`):
+     - Add `pub fn process_seat_key_input(&mut self, key_code: Keycode, key_state: KeyState, time_msec: u32) -> bool`:
+       - Feeds `key_code`/`key_state` through `self.seat.get_keyboard()`'s `keyboard.input(...)` filter; inside the filter closure, builds `ModifierState`, calls `self.input_router.handle_key(...)`, broadcasts any `outcome.ipc_event`, and returns `FilterResult::Intercept(outcome.action)` whenever `outcome.consumed` is `true` (`FilterResult::Forward` only when `outcome.consumed` is `false`).
+       - Executes `self.apply_action(action)` when `Some(action)` was intercepted, marks redraw needed on state change, and returns `true` when intercepted (`false` when forwarded).
+     - Add `pub fn handle_pointer_motion_logical(&mut self, pos: (f64, f64), time_msec: u32)`, `pub fn handle_pointer_motion_delta(&mut self, delta: (f64, f64), time_msec: u32)` (clamping `pointer_position + delta` within `(0.0..output_w as f64, 0.0..output_h as f64)` and delegating to `handle_pointer_motion_logical`), and `pub fn handle_pointer_button(&mut self, button_code: u32, state: ButtonState, time_msec: u32)`:
+       - Updates `self.input_router` pointer position/button state.
+       - On button press: hit-tests active-workspace surfaces (`Overlay`/`Top` layer surfaces first, then `self.space.element_under(pos)`), focuses any clicked `Window`'s `TileId` via `self.workspaces.focus_window(tile_id)` + `self.space.raise_element(&window, true)` + `self.refresh_keyboard_focus()` + `FocusChanged` broadcast when focus changed, and starts an interactive floating drag grab when `self.input_router.modifiers().logo` is held over a `WindowMode::Floating(rect)` window (updating window geometry via `self.drag_floating_window(tile_id, proposed, 16)` during motion and ending the grab when all buttons release).
+       - Forwards `MotionEvent` and `ButtonEvent` + `pointer.frame(self)` through `self.seat.get_pointer()`.
+  3. `components/tycho-compositor/src/main.rs` (`BUG-0013`):
+     - Initialize `winit` via `winit::init_from_attributes::<GlowRenderer>(WinitWindow::default_attributes().with_inner_size(LogicalSize::new(args.width as f64, args.height as f64)).with_title("Project-Tycho").with_visible(true))` so `--width` and `--height` configure the initial host window size.
+     - Eliminate the unconditional `backend.window().request_redraw()` inside `WinitEvent::Redraw`; instead request a redraw only on initial start, `WinitEvent::Resized`, and at the end of each dispatch tick when `state.take_needs_redraw()` returns `true`.
+     - In `WinitEvent::Redraw`, send frame callbacks to all mapped layer surfaces (`layer_map_for_output(&state.output).layers()`) in addition to `state.space.elements()`, and call `layer_map_for_output(&state.output).cleanup()`.
+     - Route `WinitEvent::Input` `Keyboard`, `PointerMotionAbsolute`, and `PointerButton` through `state.process_seat_key_input`, `state.handle_pointer_motion_logical`, and `state.handle_pointer_button`.
+
+Must still work:
+  - Existing `meta_wasd_arrow_chords_and_caps_lock_events`, `workspace_fullscreen_floating_and_exit_bindings`, `--check-init`, and all `STEP 1K` protocol tests continue to pass.
+
+Drops: none
+
+Tests:
+  - `chord_prefix_consumed_without_leaking_to_client` in `components/tycho-compositor/src/input.rs`: verify `Meta + W` press -> `consumed == true, action == None`, `Meta + Up` with `W` held -> `consumed == true, action == Some(ResizeEdge(Top, Up))`, `W` release -> `consumed == true, action == None`, plain `w` and `Ctrl + w` -> `consumed == false`.
+  - `seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags` in `components/tycho-compositor/src/state.rs`: connect a `wayland-client` binding `wl_keyboard` and `wl_pointer` with two mapped windows -> feed XKB keycodes for `Super_L` press, `w` press, `Up` press, `w` release, `Super_L` release via `process_seat_key_input` and verify the client receives zero `wl_keyboard::Event::Key` events for `w` or `Up` while plain `a` IS delivered; verify `handle_pointer_motion_logical` + `handle_pointer_button` clicks transfer focus (`focused_window()` + `FocusChanged`) and `Meta` + pointer drag snaps a floating window via `drag_floating_window`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub consumed: bool' components/tycho-compositor/src/input.rs && grep -qE 'pub fn process_seat_key_input' components/tycho-compositor/src/state.rs && grep -qE 'pub fn handle_pointer_motion_delta' components/tycho-compositor/src/state.rs && grep -qE 'init_from_attributes' components/tycho-compositor/src/main.rs && grep -qE 'fn chord_prefix_consumed_without_leaking_to_client' components/tycho-compositor/src/input.rs && grep -qE 'fn seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### [USER] 1M: Standalone Carbon `/boost` — Fix `drm-kms` Compilation & Wire DRM/KMS Scanout, `libinput`/`udev` Routing & VBlank Flips (`BUG-0007`, `BUG-0008`, `FEAT-0023`)
+
+* **Recommended Command:** `/boost` in a fresh **`Carbon` (`gemini-4-carbon-medium` / `gemini-4-carbon-high`)** session **after** Orrery completes `STEP 1I`–`STEP 1L` (excluded from `### STEP ` Orrery marker so Orrery runs `1I`–`1L` end-to-end on `Neon` without mid-run model swapping):
+  - Dispatch prompt: `/boost Execute STEP 1M from STEPPED_IMPLEMENTATION_PLAN.md using the neon-coder skill`
+  - After `POST_GATE` exits `0`, commit `components/tycho-compositor/src/drm_backend.rs` with `[BUG-0007](tycho-compositor) STEP 1M: Fix drm-kms Compilation & Wire DRM/KMS Scanout, libinput/udev Routing & VBlank Flips (BUG-0008, FEAT-0023)`.
+
+```text
+[STEP_ID]
+STEP 1M: Fix `--features drm-kms` compilation and IPC polling, and wire DRM/KMS connector/CRTC `GbmBufferedSurface` rendering, `libinput`/`udev` event routing, and VBlank page-flip pacing in `drm_backend.rs` (`BUG-0007`, `BUG-0008`, `FEAT-0023`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/drm_backend.rs:1-340 (DrmModeCandidate, DrmBackendConfig, DrmBackendError, select_best_drm_mode, run_drm_compositor)
+  - components/tycho-compositor/src/state.rs:468-612 (resize_output, poll_ipc, HeadlessBootstrap, init_headless_compositor, process_seat_key_input, handle_pointer_motion_delta, handle_pointer_motion_logical, handle_pointer_button, take_needs_redraw)
+  - components/tycho-compositor/src/output_config.rs:1-190 (OutputProfileConfig, arrange_outputs, FramePacer, CommitDecision)
+  - components/tycho-compositor/src/main.rs:223-272 (render_output + send_frame + layer_map cleanup reference)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `src/state.rs`, `src/main.rs`, `src/shell.rs`, `src/input.rs`, `src/ipc.rs`, `src/layout_bridge.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn process_seat_key_input' components/tycho-compositor/src/state.rs && grep -qE 'pub fn handle_pointer_motion_delta' components/tycho-compositor/src/state.rs && pkg-config --exists libinput libseat
+
+[MUTATION_SPEC]
+Goal: Make `tycho-compositor` compile and pass all targets/tests cleanly under `--all-features` (`drm-kms`) and turn `run_drm_compositor` into a working TTY KMS backend with connector/CRTC mode selection, `GbmBufferedSurface` + `GlowRenderer` scanout, `libinput` keyboard/pointer routing, `udev` hotplug refresh, `poll_ipc()`, and accurate VBlank-driven `FramePacer` page-flips.
+
+Contract & Behavior:
+  1. **Error surface & pure testable helpers (`components/tycho-compositor/src/drm_backend.rs`):**
+     - Add `#[error("no connected DRM connector with a compatible CRTC and mode found")] NoConnectedOutput` to `DrmBackendError`.
+     - Add `pub fn resolve_drm_ipc_socket_path(explicit: Option<PathBuf>) -> PathBuf`: returns `explicit` when `Some`, otherwise `$XDG_RUNTIME_DIR/tycho-compositor.sock` when `XDG_RUNTIME_DIR` is non-empty, falling back to `std::env::temp_dir().join(format!("tycho-compositor-{}.sock", std::process::id()))`.
+     - Add `pub fn select_drm_mode_index(modes: &[DrmModeCandidate], target_px: Option<(u32, u32)>, target_mhz: Option<u32>) -> Option<usize>`: selects the winning `DrmModeCandidate` via `select_best_drm_mode` and returns its exact index in `modes` so `run_drm_compositor` maps back to the corresponding `drm::control::Mode` deterministically.
+  2. **`#[cfg(feature = "drm-kms")] pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendError>` (`BUG-0007`, `BUG-0008`):**
+     - **Compile & bootstrap fixes (`BUG-0007`):**
+       - Pass `resolve_drm_ipc_socket_path(config.ipc_socket_path)` (`PathBuf`) into `init_headless_compositor`.
+       - Remove nonexistent `bootstrap.display.*` calls; dispatch Wayland clients through `bootstrap.event_loop.dispatch(...)`, and on every iteration call `bootstrap.state.poll_ipc()`, `bootstrap.state.space.refresh()`, `layer_map_for_output(&bootstrap.state.output).cleanup()`, `bootstrap.state.popups.cleanup()`, and `let _ = bootstrap.state.display_handle.flush_clients();`.
+     - **Connector/CRTC scan & `GbmBufferedSurface` initialization (`BUG-0008`):**
+       - Scan `drm_device.resource_handles()` for a `connector::State::Connected` connector with non-empty `modes()` and a compatible encoder -> `crtc::Handle` (returning `Err(DrmBackendError::NoConnectedOutput)` if none is connected).
+       - Convert the connector's hardware `drm::control::Mode` list into `Vec<DrmModeCandidate>` (`size_px` from `mode.size()`, `refresh_mhz` from `smithay::output::Mode::from(mode).refresh as u32`, `preferred` from `mode.mode_type().contains(ModeTypeFlags::PREFERRED)`), pick the target `(target_px, target_mhz)` from `config.output_profiles.first()` (`None` when `output_profiles` is empty so native monitor preferred mode wins), select the mode index via `select_drm_mode_index`, create `DrmSurface` via `drm_device.create_surface(crtc, chosen_drm_mode, &[connector_handle])`, and wrap it in `GbmBufferedSurface::new(drm_surface, GbmAllocator::new(gbm_device.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT), &[Fourcc::Abgr8888, Fourcc::Xbgr8888, Fourcc::Argb8888, Fourcc::Xrgb8888], renderer_formats)`.
+       - Sync `bootstrap.state.resize_output(chosen_w, chosen_h, scale)` and initialize `FramePacer::new(chosen_refresh_mhz)`.
+     - **`libinput`, `udev`, `session`, and `VBlank` event wiring (`BUG-0008`):**
+       - `libinput_backend`: route `InputEvent::Keyboard` -> `bootstrap.state.process_seat_key_input(event.key_code(), event.state(), event.time_msec())`, `InputEvent::PointerMotion` -> `bootstrap.state.handle_pointer_motion_delta((event.delta_x(), event.delta_y()), event.time_msec())`, `InputEvent::PointerMotionAbsolute` -> transform to `bootstrap.state.workspaces.output_dimensions()` and call `bootstrap.state.handle_pointer_motion_logical(...)`, and `InputEvent::PointerButton` -> `bootstrap.state.handle_pointer_button(event.button_code(), event.state(), event.time_msec())`.
+       - `udev_backend`: on `UdevEvent::Changed` / `UdevEvent::Added`, re-scan connectors/modes so monitor hotplug/mode changes rebuild or resize the scanout surface and mark redraw needed.
+       - `drm_notifier`: on `DrmEvent::VBlank(vblank_crtc)` matching the active CRTC, call `gbm_surface.frame_submitted()` and `pacer.on_vblank()`.
+       - `session_notifier`: on `SessionEvent::ActivateSession`, resume `libinput`, activate `drm` (`drm.activate(false)`), clear any stale VBlank latch (`pacer.on_vblank()`), and call `bootstrap.state.request_redraw()`.
+     - **Demand-driven scanout & VBlank pacing (`BUG-0008`):**
+       - Render and queue a KMS page-flip **only** when `bootstrap.state.needs_redraw()` is `true` AND `pacer.decide_commit() == CommitDecision::CommitNow`:
+         - Acquire `(mut dmabuf, age) = gbm_surface.next_buffer()?`, bind `&mut dmabuf` on `GlowRenderer`, run `smithay::desktop::space::render_output` over `[&bootstrap.state.space]` + `bootstrap.state.damage_tracker`, call `gbm_surface.queue_buffer(None, damage, ())`, and ONLY upon successful `queue_buffer` call `bootstrap.state.take_needs_redraw()`, `pacer.mark_commit_scheduled()`, and send `send_frame` callbacks to `space.elements()` and `layer_map_for_output(&bootstrap.state.output).layers()`. Never call `pacer.mark_commit_scheduled()` when idle or when no flip was submitted.
+
+Must still work:
+  - Default build (`winit-backend` without `drm-kms`) and `--no-default-features` build both compile cleanly and pass `drm_backend_returns_feature_disabled_without_feature_flag` and `drm_mode_selection_prefers_requested_5120x1440_120hz`.
+
+Drops: none
+
+Tests:
+  - `drm_frame_pacer_and_mode_index_contracts` in `components/tycho-compositor/src/drm_backend.rs` (compiled under both default and `--features drm-kms`):
+    1. Verify `select_drm_mode_index` returns `Some(1)` for `5120×1440@120_000` when targeted, `Some(0)` (`preferred = true`) when untargeted (`None, None`), and `None` on `&[]`.
+    2. Verify `resolve_drm_ipc_socket_path(Some(custom))` returns `custom` and `resolve_drm_ipc_socket_path(None)` resolves `<XDG_RUNTIME_DIR>/tycho-compositor.sock`.
+    3. Verify `FramePacer` stays unlatched (`decide_commit() == CommitDecision::CommitNow`) across idle ticks when no flip is queued, latches to `WaitForVBlank` after a queued flip calls `mark_commit_scheduled()`, and unlatches back to `CommitNow` upon `on_vblank()`.
+  - Full-feature compilation & test gate: `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo test --workspace --all-features` exit `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features && cargo test --workspace) && grep -qE 'NoConnectedOutput' components/tycho-compositor/src/drm_backend.rs && grep -qE 'pub fn select_drm_mode_index' components/tycho-compositor/src/drm_backend.rs && grep -qE 'GbmBufferedSurface|DrmCompositor' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn drm_frame_pacer_and_mode_index_contracts' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### [USER] 1H: Install Host DRM/Seat/Input Dev Headers & Warm Offline Cargo Cache (`BUG-0007`, `BUG-0008`) — COMPLETED
+
+* **Outcome:** Completed on 2026-12-06 (`libinput` 1.25.0, `libseat` 0.8.0, `libdisplay-info` 0.1.1 installed; `input-0.9.1`, `libseat-0.2.4`, `udev-0.9.3` cached in `~/.cargo/registry`).

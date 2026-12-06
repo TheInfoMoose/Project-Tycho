@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0049"
+type = "task"
+title = "Intercept Meta + W/A/S/D chord prefixes, add unified seat keyboard/pointer focus & Sticky drag helpers, and fix run_winit idle spin, layer-shell frame callbacks, and --width/--height flags (BUG-0012, BUG-0013, TASK-0044)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-06T15:06:30Z"
+updated_at = "2026-12-06T15:06:30Z"
+source_ref = "STEP 1L"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
