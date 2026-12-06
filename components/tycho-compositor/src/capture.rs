@@ -453,10 +453,6 @@ fn handle_copy_request(
         phys_h: geom.phys_h,
         wait_for_damage,
     });
-
-    if !wait_for_damage {
-        state.request_redraw();
-    }
 }
 
 fn emit_frame_ready(
@@ -1048,6 +1044,7 @@ mod tests {
         linux_dmabufs: Vec<(u32, u32, u32)>,
         buffer_done: bool,
         flags: Option<u32>,
+        damages: Vec<(u32, u32, u32, u32)>,
         ready: bool,
         failed: bool,
     }
@@ -1391,6 +1388,14 @@ mod tests {
                     flags: wayland_client::WEnum::Value(f),
                 } => {
                     rec.flags = Some(f.bits());
+                }
+                client_frame::Event::Damage {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    rec.damages.push((x, y, width, height));
                 }
                 client_frame::Event::Ready { .. } => {
                     rec.ready = true;
@@ -2223,5 +2228,170 @@ mod tests {
         let _ = std::fs::remove_file(sub_path);
         let _ = std::fs::remove_file(popup_path);
         let _ = std::fs::remove_file(cap_path);
+    }
+
+    #[test]
+    fn screencopy_copy_with_damage_waits_for_scene_damage_and_ignores_immediate_copy() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 320, 200, None);
+
+        let (conn, mut queue, mut client_state) = connect_test_client(&mut display, &mut state);
+        let qh = queue.handle();
+
+        let compositor = client_state
+            .compositor
+            .clone()
+            .expect("wl_compositor missing");
+        let wm_base = client_state.wm_base.clone().expect("xdg_wm_base missing");
+        let shm = client_state.shm.clone().expect("wl_shm missing");
+        let output = client_state.output.clone().expect("wl_output missing");
+        let screencopy_mgr = client_state
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1 missing");
+
+        // 1. Map an SHM xdg_toplevel.
+        let win_surface = compositor.create_surface(&qh, ());
+        let win_xdg = wm_base.get_xdg_surface(&win_surface, &qh, ());
+        let _win_toplevel = win_xdg.get_toplevel(&qh, ());
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let (win_w, win_h) = client_state.configured_size.unwrap_or((320, 200));
+        let win_bytes = vec![0x44u8; (win_w as usize) * (win_h as usize) * 4];
+        let (win_path, win_file) = create_shm_file("cwd-win", &win_bytes);
+        let win_pool = shm.create_pool(win_file.as_fd(), win_bytes.len() as i32, &qh, ());
+        let win_buf = win_pool.create_buffer(
+            0,
+            win_w,
+            win_h,
+            win_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+        win_surface.attach(Some(&win_buf), 0, 0);
+        win_surface.damage(0, 0, win_w, win_h);
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // 2. Clear scene damage, then submit both copy_with_damage (frame A, idx 0) and immediate copy (frame B, idx 1).
+        let _ = state.take_needs_redraw();
+        assert!(!state.needs_redraw());
+
+        client_state.frames.push(FrameRecord::default());
+        let frame_a = screencopy_mgr.capture_output(0, &output, &qh, 0);
+        client_state.frames.push(FrameRecord::default());
+        let frame_b = screencopy_mgr.capture_output(0, &output, &qh, 1);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let cap_bytes = vec![0u8; 320 * 200 * 4];
+        let (cap_a_path, cap_a_file) = create_shm_file("cwd-cap-a", &cap_bytes);
+        let cap_a_pool = shm.create_pool(cap_a_file.as_fd(), cap_bytes.len() as i32, &qh, ());
+        let cap_a_buf =
+            cap_a_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+
+        let (cap_b_path, cap_b_file) = create_shm_file("cwd-cap-b", &cap_bytes);
+        let cap_b_pool = shm.create_pool(cap_b_file.as_fd(), cap_bytes.len() as i32, &qh, ());
+        let cap_b_buf =
+            cap_b_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+
+        frame_a.copy_with_damage(&cap_a_buf);
+        frame_b.copy(&cap_b_buf);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        assert!(
+            !state.needs_redraw(),
+            "immediate copy() must not set needs_redraw()"
+        );
+        assert!(
+            state.has_immediate_screencopy(),
+            "immediate copy() must be tracked via has_immediate_screencopy()"
+        );
+
+        // 3. Fulfill without scene damage: frame B emits ready, frame A stays pending.
+        let damaged = state.take_needs_redraw();
+        assert!(!damaged);
+        state.fulfill_pending_screencopies_software(damaged);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        assert!(
+            client_state.frames[1].ready && !client_state.frames[1].failed,
+            "immediate copy frame B must emit ready"
+        );
+        assert!(
+            !client_state.frames[0].ready && !client_state.frames[0].failed,
+            "copy_with_damage frame A must remain pending until real scene damage occurs"
+        );
+
+        // 4. Commit new surface damage and fulfill: frame A emits damage and ready.
+        win_surface.damage(0, 0, win_w, win_h);
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            state.needs_redraw(),
+            "surface damage commit must set needs_redraw()"
+        );
+
+        let damaged = state.take_needs_redraw();
+        assert!(damaged);
+        state.fulfill_pending_screencopies_software(damaged);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        assert!(
+            !client_state.frames[0].damages.is_empty(),
+            "copy_with_damage frame A must emit damage event upon scene damage"
+        );
+        assert!(
+            client_state.frames[0].ready && !client_state.frames[0].failed,
+            "copy_with_damage frame A must emit ready after scene damage"
+        );
+
+        let _ = std::fs::remove_file(win_path);
+        let _ = std::fs::remove_file(cap_a_path);
+        let _ = std::fs::remove_file(cap_b_path);
     }
 }

@@ -560,6 +560,18 @@ impl DrmScanoutTracker {
     const fn vblank_period(&self) -> std::time::Duration {
         self.pacer.vblank_period()
     }
+
+    fn screencopy_dispatch(&self, flip_damaged: bool, has_immediate: bool) -> Option<bool> {
+        if !self.session_active {
+            None
+        } else if flip_damaged {
+            Some(true)
+        } else if has_immediate {
+            Some(false)
+        } else {
+            None
+        }
+    }
 }
 
 /// Selects a compatible CRTC for a connector, preferring its current CRTC when uncontested,
@@ -1072,10 +1084,10 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
         }
 
-        fn render_and_queue_flip(&mut self) {
+        fn render_and_queue_flip(&mut self) -> bool {
             let Some(scanout) = self.scanout.as_mut() else {
                 self.tracker.on_scanout_reconfigured(None);
-                return;
+                return false;
             };
 
             let (mut dmabuf, age) = match scanout.gbm_surface.next_buffer() {
@@ -1089,7 +1101,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     scanout.buffer_state.on_next_buffer_failed(fail_kind);
                     tracing::error!(error = %err, "failed to acquire next GBM scanout buffer");
                     self.tracker.on_flip_failed();
-                    return;
+                    return false;
                 }
             };
             let render_age = scanout.buffer_state.on_next_buffer_acquired(age);
@@ -1101,7 +1113,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         tracing::error!(error = %err, "failed to bind GBM dmabuf on GlowRenderer");
                         scanout.buffer_state.on_render_failed_before_queue();
                         self.tracker.on_flip_failed();
-                        return;
+                        return false;
                     }
                 };
 
@@ -1121,11 +1133,14 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         tracing::error!(error = %err, "DRM render_output failed");
                         scanout.buffer_state.on_render_failed_before_queue();
                         self.tracker.on_flip_failed();
-                        return;
+                        return false;
                     }
                 }
             };
 
+            let flip_damaged = render_damage
+                .as_ref()
+                .is_some_and(|rects| !rects.is_empty());
             let was_modeset_commit = scanout.gbm_surface.surface().commit_pending();
             match scanout.gbm_surface.queue_buffer(None, render_damage, ()) {
                 Ok(()) => {
@@ -1149,6 +1164,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                             Some(output.clone())
                         });
                     }
+                    flip_damaged
                 }
                 Err(err) => {
                     let outcome = if matches!(
@@ -1177,6 +1193,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         }
                     }
                     self.tracker.on_flip_failed();
+                    false
                 }
             }
         }
@@ -1390,16 +1407,23 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime.bootstrap.state.poll_ipc();
 
-        let damaged = runtime.bootstrap.state.needs_redraw();
-        if runtime.tracker.can_commit(damaged) {
-            runtime.render_and_queue_flip();
-        }
+        let flip_damaged = if runtime
+            .tracker
+            .can_commit(runtime.bootstrap.state.needs_redraw())
+        {
+            runtime.render_and_queue_flip()
+        } else {
+            false
+        };
 
-        if damaged || runtime.bootstrap.state.has_immediate_screencopy() {
+        if let Some(sc_damaged) = runtime.tracker.screencopy_dispatch(
+            flip_damaged,
+            runtime.bootstrap.state.has_immediate_screencopy(),
+        ) {
             runtime
                 .bootstrap
                 .state
-                .fulfill_pending_screencopies_glow(&mut runtime.renderer, damaged);
+                .fulfill_pending_screencopies_glow(&mut runtime.renderer, sc_damaged);
         }
 
         runtime.bootstrap.state.space.refresh();
@@ -1859,6 +1883,27 @@ mod tests {
             classify_udev_device_event(UdevEventKind::Removed, 226_u64, 226_u64, true),
             UdevEventAction::PrimaryDeviceRemoved
         );
+    }
+
+    #[test]
+    fn drm_scanout_tracker_gates_screencopy_on_vt_pause_and_vblank() {
+        let mut tracker = DrmScanoutTracker::new(60_000, true);
+
+        // Simulate an in-flight VBlank while session is active.
+        let _ = tracker.on_flip_queued();
+        assert_eq!(tracker.screencopy_dispatch(false, false), None);
+        assert_eq!(tracker.screencopy_dispatch(false, true), Some(false));
+        assert_eq!(tracker.screencopy_dispatch(true, false), Some(true));
+
+        // Pause VT session: never dispatch GlowRenderer screencopy on inactive VT.
+        tracker.on_pause_session();
+        assert_eq!(tracker.screencopy_dispatch(true, true), None);
+        assert_eq!(tracker.screencopy_dispatch(false, true), None);
+
+        // Reactivate VT session: screencopy dispatch resumes according to flip_damaged / has_immediate.
+        let _ = tracker.on_activate_session();
+        assert_eq!(tracker.screencopy_dispatch(true, false), Some(true));
+        assert_eq!(tracker.screencopy_dispatch(false, true), Some(false));
     }
 
     #[cfg(feature = "drm-kms")]

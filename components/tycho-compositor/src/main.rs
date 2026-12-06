@@ -289,7 +289,10 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                 if let Err(err) = backend.submit(render_damage.as_deref()) {
                     error!(error = %err, "winit backend.submit failed");
                 }
-                state.fulfill_pending_screencopies_glow(backend.renderer(), true);
+                let damaged = render_damage
+                    .as_ref()
+                    .is_some_and(|rects| !rects.is_empty());
+                state.fulfill_pending_screencopies_glow(backend.renderer(), damaged);
 
                 let elapsed = state.start_time.elapsed();
                 for window in state.space.elements() {
