@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0005"
+type = "bug"
+title = "measure-baseline.sh collect_top_processes sort | head triggers SIGPIPE 141 under pipefail"
+status = "pending"
+severity = "low"
+scope_ref = "desktop"
+created_at = "2026-12-06T03:51:01Z"
+updated_at = "2026-12-06T03:52:53Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

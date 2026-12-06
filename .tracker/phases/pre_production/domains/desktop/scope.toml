@@ -10,8 +10,28 @@ tracked_files = [
 ]
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0001"
+title = "Baseline --out appends captures under Section 4 instead of Section 3"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T03:50:15Z"
+
+[[items.bugs]]
+id = "BUG-0002"
+title = "measure-baseline.sh Top Compositor/Shell RSS column records arbitrary top-RSS process"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T03:50:27Z"
+
+[[items.bugs]]
+id = "BUG-0003"
+title = "Root nebulous.component.toml drifted from .rocket/components/desktop.toml"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-06T03:50:34Z"
 
 [[items.tasks]]
 id = "TASK-0003"
@@ -65,13 +85,13 @@ created_at = "2026-12-06T02:57:15Z"
 [[items.tasks]]
 id = "TASK-0032"
 title = "Make STEP 0B POST_GATE portable and provide rktb in container"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T03:02:13Z"
 
 [[items.tasks]]
 id = "TASK-0033"
 title = "Make STEP 0C POST_GATE portable and provide rktb in container"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T03:06:50Z"

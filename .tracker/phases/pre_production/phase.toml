@@ -31,7 +31,7 @@ path = "domains/cosmic-adapter"
 
 [[scopes.manifest]]
 id = "desktop"
-type = "custom"
+type = "rust_crate"
 path = "domains/desktop"
 
 [[scopes.manifest]]
@@ -125,5 +125,5 @@ type = "rust_crate"
 path = "domains/tycho-control"
 
 [summary]
-total_items = 33
-completed_items = 5
+total_items = 36
+completed_items = 7

@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0034"
+type = "task"
+title = "Reconcile .rocket/components/*.md cards to D1-D6 (remove 5 orphaned, add 5 new, update 11 stale)"
+status = "pending"
+severity = "low"
+scope_ref = "desktop"
+created_at = "2026-12-06T03:50:47Z"
+updated_at = "2026-12-06T03:52:08Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

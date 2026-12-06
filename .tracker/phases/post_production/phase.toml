@@ -31,7 +31,7 @@ path = "domains/cosmic-adapter"
 
 [[scopes.manifest]]
 id = "desktop"
-type = "custom"
+type = "rust_crate"
 path = "domains/desktop"
 
 [[scopes.manifest]]

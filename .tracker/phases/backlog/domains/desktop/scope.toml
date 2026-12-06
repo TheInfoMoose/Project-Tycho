@@ -1,0 +1,35 @@
+[scope]
+id = "desktop"
+target = "crates/desktop"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0004"
+title = "measure-baseline.sh silently accepts missing meminfo fields and prints N/A MiB"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:50:53Z"
+
+[[items.bugs]]
+id = "BUG-0005"
+title = "measure-baseline.sh collect_top_processes sort | head triggers SIGPIPE 141 under pipefail"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:51:01Z"
+
+[[items.tasks]]
+id = "TASK-0034"
+title = "Reconcile .rocket/components/*.md cards to D1-D6 (remove 5 orphaned, add 5 new, update 11 stale)"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:50:47Z"
+
+[[items.tasks]]
+id = "TASK-0035"
+title = "Extend measure-baseline.sh --self-test for multi-section append, compositor RSS, and meminfo errors"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:51:11Z"
