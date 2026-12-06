@@ -37,7 +37,7 @@ created_at = "2026-11-24T03:08:44Z"
 [[items.tasks]]
 id = "TASK-0028"
 title = "Scaffold 5 new D1–D4 components (tycho-compositor, greeter, audio-media, notifications, osd) manifests & READMEs"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T02:57:15Z"
 
