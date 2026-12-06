@@ -57,8 +57,8 @@ impl CompositorHandler for TychoCompositorState {
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
 
-        if let Some(toplevel) = self.take_pending_toplevel(surface) {
-            let _ = self.map_toplevel(toplevel);
+        if let Some((toplevel, requested_fullscreen)) = self.take_pending_toplevel(surface) {
+            let _ = self.map_toplevel_with_fullscreen(toplevel, requested_fullscreen);
         } else if let Some(tile_id) = self.tile_id_for_wl_surface(surface) {
             let app_id = with_states(surface, |states| {
                 states
@@ -226,6 +226,8 @@ impl XdgShellHandler for TychoCompositorState {
                     self.apply_window_rect(id, rect);
                 }
             }
+        } else {
+            self.set_pending_toplevel_fullscreen(&surface, true);
         }
     }
 
@@ -236,6 +238,8 @@ impl XdgShellHandler for TychoCompositorState {
                     self.apply_window_rect(id, rect);
                 }
             }
+        } else {
+            self.set_pending_toplevel_fullscreen(&surface, false);
         }
     }
 }
@@ -450,6 +454,7 @@ mod tests {
     #[derive(Default)]
     struct ProtocolTestClient {
         compositor: Option<wayland_client::protocol::wl_compositor::WlCompositor>,
+        shm: Option<wayland_client::protocol::wl_shm::WlShm>,
         wm_base: Option<wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase>,
         layer_shell: Option<
             wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1,
@@ -486,6 +491,9 @@ mod tests {
                 match interface.as_str() {
                     "wl_compositor" => {
                         state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                    }
+                    "wl_shm" => {
+                        state.shm = Some(registry.bind(name, version.min(1), qh, ()));
                     }
                     "xdg_wm_base" => {
                         state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
@@ -536,6 +544,42 @@ mod tests {
             _state: &mut Self,
             _proxy: &wayland_client::protocol::wl_surface::WlSurface,
             _event: wayland_client::protocol::wl_surface::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_shm::WlShm, ()> for ProtocolTestClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_shm::WlShm,
+            _event: wayland_client::protocol::wl_shm::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_shm_pool::WlShmPool, ()> for ProtocolTestClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_shm_pool::WlShmPool,
+            _event: wayland_client::protocol::wl_shm_pool::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wayland_client::protocol::wl_buffer::WlBuffer, ()> for ProtocolTestClient {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_client::protocol::wl_buffer::WlBuffer,
+            _event: wayland_client::protocol::wl_buffer::Event,
             _data: &(),
             _conn: &Connection,
             _qh: &QueueHandle<Self>,
@@ -1101,5 +1145,304 @@ mod tests {
             .and_then(|v| v.last())
             .expect("toplevel should receive restored configure");
         assert_eq!((restored_cfg.width, restored_cfg.height), (1280, 720));
+    }
+
+    fn attach_shm_buffer(
+        shm: &wayland_client::protocol::wl_shm::WlShm,
+        surface: &wayland_client::protocol::wl_surface::WlSurface,
+        width: i32,
+        height: i32,
+        qh: &QueueHandle<ProtocolTestClient>,
+        tag: &str,
+    ) -> (
+        wayland_client::protocol::wl_shm_pool::WlShmPool,
+        wayland_client::protocol::wl_buffer::WlBuffer,
+    ) {
+        use std::os::fd::AsFd;
+
+        let stride = width * 4;
+        let size = (stride * height) as usize;
+        let path =
+            std::env::temp_dir().join(format!("tycho-shm-test-{}-{tag}.bin", std::process::id()));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .expect("failed to create shm backing file");
+        file.set_len(size as u64)
+            .expect("failed to size shm backing file");
+        let _ = std::fs::remove_file(&path);
+
+        let pool = shm.create_pool(file.as_fd(), size as i32, qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            stride,
+            wayland_client::protocol::wl_shm::Format::Argb8888,
+            qh,
+            (),
+        );
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        surface.commit();
+        (pool, buffer)
+    }
+
+    #[test]
+    fn precommit_fullscreen_hidpi_resize_and_layer_render_order() {
+        use smithay::backend::renderer::element::Element;
+        use smithay::backend::renderer::test::DummyRenderer;
+        use smithay::desktop::layer_map_for_output;
+        use smithay::desktop::space::space_render_elements;
+        use smithay::utils::{Logical, Point, Scale};
+        use smithay::wayland::shell::wlr_layer::Layer;
+        use wayland_protocols::xdg::shell::client::xdg_toplevel::State as ClientToplevelState;
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert in-process client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<ProtocolTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = ProtocolTestClient::default();
+
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+        let layer_shell = client
+            .layer_shell
+            .clone()
+            .expect("zwlr_layer_shell_v1 must be bound");
+
+        // 1. Pre-commit xdg_toplevel.set_fullscreen(None) before initial empty commit.
+        let fs_surface = compositor.create_surface(&qh, ());
+        let fs_xdg = wm_base.get_xdg_surface(&fs_surface, &qh, 1);
+        let fs_toplevel = fs_xdg.get_toplevel(&qh, 1);
+        fs_toplevel.set_app_id("app.fullscreen".to_string());
+        fs_toplevel.set_fullscreen(None);
+        fs_surface.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let first_fs_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.first())
+            .expect("pre-commit fullscreen toplevel must receive initial configure");
+        assert_eq!(
+            (first_fs_cfg.width, first_fs_cfg.height),
+            (DEFAULT_OUTPUT_WIDTH as i32, DEFAULT_OUTPUT_HEIGHT as i32)
+        );
+        assert!(
+            first_fs_cfg
+                .states
+                .contains(&(ClientToplevelState::Fullscreen as u32)),
+            "first configure must carry State::Fullscreen"
+        );
+
+        // Map a second tiled window so both fullscreen and tiled windows are present on resize.
+        let tiled_surface = compositor.create_surface(&qh, ());
+        let tiled_xdg = wm_base.get_xdg_surface(&tiled_surface, &qh, 2);
+        let tiled_toplevel = tiled_xdg.get_toplevel(&qh, 2);
+        tiled_toplevel.set_app_id("app.tiled".to_string());
+        tiled_surface.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let fs_cfg_before_resize = client.toplevel_configures.get(&1).map_or(0, Vec::len);
+        let tiled_cfg_before_resize = client.toplevel_configures.get(&2).map_or(0, Vec::len);
+
+        // 2. HiDPI resize_output(3840, 2160, 2.0) -> logical 1920x1080, exactly 1 configure each.
+        state.resize_output(3840, 2160, 2.0);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(state.workspaces.output_dimensions(), (1920, 1080));
+
+        let fs_cfgs = client
+            .toplevel_configures
+            .get(&1)
+            .expect("fullscreen toplevel configures");
+        let tiled_cfgs = client
+            .toplevel_configures
+            .get(&2)
+            .expect("tiled toplevel configures");
+        assert_eq!(
+            fs_cfgs.len() - fs_cfg_before_resize,
+            1,
+            "fullscreen toplevel must receive exactly 1 configure on resize_output"
+        );
+        assert_eq!(
+            tiled_cfgs.len() - tiled_cfg_before_resize,
+            1,
+            "tiled toplevel must receive exactly 1 configure on resize_output"
+        );
+
+        let fs_resized = fs_cfgs.last().expect("resized fullscreen configure");
+        assert_eq!((fs_resized.width, fs_resized.height), (1920, 1080));
+        assert!(
+            fs_resized
+                .states
+                .contains(&(ClientToplevelState::Fullscreen as u32)),
+            "fullscreen state must persist across HiDPI resize"
+        );
+
+        // Destroy the fullscreen window so only the tiled window remains in Space for part 3.
+        fs_toplevel.destroy();
+        fs_xdg.destroy();
+        fs_surface.destroy();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        // 3. Map Layer::Background, tiled xdg_toplevel, and Layer::Overlay with committed wl_shm
+        //    buffers and verify front-to-back render order + Background hit-testing.
+        let tiled_cfg = client
+            .toplevel_configures
+            .get(&2)
+            .and_then(|v| v.last())
+            .cloned()
+            .expect("tiled toplevel configure");
+        let (tiled_w, tiled_h) = (tiled_cfg.width, tiled_cfg.height);
+        let _tiled_buf = attach_shm_buffer(&shm, &tiled_surface, tiled_w, tiled_h, &qh, "tiled");
+
+        let bg_surface = compositor.create_surface(&qh, ());
+        let bg_layer = layer_shell.get_layer_surface(
+            &bg_surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Background,
+            "tycho-wallpaper".to_string(),
+            &qh,
+            (),
+        );
+        bg_layer
+            .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
+        bg_layer.set_size(800, 600);
+        bg_surface.commit();
+
+        let overlay_surface = compositor.create_surface(&qh, ());
+        let overlay_layer = layer_shell.get_layer_surface(
+            &overlay_surface,
+            None,
+            zwlr_layer_shell_v1::Layer::Overlay,
+            "tycho-osd".to_string(),
+            &qh,
+            (),
+        );
+        overlay_layer
+            .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
+        overlay_layer.set_size(200, 100);
+        overlay_surface.commit();
+
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let _bg_buf = attach_shm_buffer(&shm, &bg_surface, 800, 600, &qh, "bg");
+        let _overlay_buf = attach_shm_buffer(&shm, &overlay_surface, 200, 100, &qh, "overlay");
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let mut renderer = DummyRenderer;
+        let elements = space_render_elements(&mut renderer, [&state.space], &state.output, 1.0)
+            .expect("space_render_elements must succeed");
+
+        assert_eq!(
+            elements.len(),
+            3,
+            "Overlay, Space window, and Background must each produce 1 render element"
+        );
+        let sizes: Vec<(i32, i32)> = elements
+            .iter()
+            .map(|elem| {
+                let geo = elem.geometry(Scale::from(1.0));
+                (geo.size.w, geo.size.h)
+            })
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![(200, 100), (tiled_w, tiled_h), (800, 600)],
+            "render elements must be ordered front-to-back: Overlay, Space window, Background"
+        );
+
+        // Uncovered region inside Background (800x600) outside Overlay (200x100) and tiled window (480x540).
+        let bg_wl_surface = {
+            let map = layer_map_for_output(&state.output);
+            let surface = map
+                .layers_on(Layer::Background)
+                .next()
+                .expect("background layer must be mapped")
+                .wl_surface()
+                .clone();
+            surface
+        };
+        let (hit_surface, _) = state
+            .surface_under(Point::<f64, Logical>::from((700.0, 500.0)))
+            .expect("surface_under must hit Background layer in uncovered region");
+        assert_eq!(hit_surface, bg_wl_surface);
     }
 }

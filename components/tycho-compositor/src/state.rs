@@ -72,6 +72,30 @@ struct FloatingDragState {
     start_rect: PixelRect,
 }
 
+struct PendingToplevel {
+    surface: ToplevelSurface,
+    requested_fullscreen: Option<bool>,
+}
+
+fn deduplicate_commits(
+    commits: impl IntoIterator<Item = (TileId, u32, PixelRect)>,
+) -> Vec<(TileId, PixelRect)> {
+    let mut order: Vec<TileId> = Vec::new();
+    let mut latest: HashMap<TileId, PixelRect> = HashMap::new();
+    for (tile_id, _, rect) in commits {
+        if let Some(existing) = latest.get_mut(&tile_id) {
+            *existing = rect;
+        } else {
+            order.push(tile_id);
+            latest.insert(tile_id, rect);
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|tile_id| latest.remove(&tile_id).map(|rect| (tile_id, rect)))
+        .collect()
+}
+
 /// Core `smithay` Wayland compositor state for Project-Tycho.
 ///
 /// Owns protocol globals, damage tracking, seat/input state, `tycho-tiler`
@@ -98,7 +122,7 @@ pub struct TychoCompositorState {
     pub start_time: Instant,
     needs_redraw: bool,
     next_tile_id: u64,
-    pending_toplevels: HashMap<ObjectId, ToplevelSurface>,
+    pending_toplevels: HashMap<ObjectId, PendingToplevel>,
     surface_to_tile: HashMap<ObjectId, TileId>,
     tile_to_window: HashMap<TileId, Window>,
     floating_drag: Option<FloatingDragState>,
@@ -229,12 +253,32 @@ impl TychoCompositorState {
     }
 
     pub(crate) fn queue_pending_toplevel(&mut self, surface: ToplevelSurface) {
-        self.pending_toplevels
-            .insert(surface.wl_surface().id(), surface);
+        self.pending_toplevels.insert(
+            surface.wl_surface().id(),
+            PendingToplevel {
+                surface,
+                requested_fullscreen: None,
+            },
+        );
     }
 
-    pub(crate) fn take_pending_toplevel(&mut self, surface: &WlSurface) -> Option<ToplevelSurface> {
-        self.pending_toplevels.remove(&surface.id())
+    pub(crate) fn set_pending_toplevel_fullscreen(
+        &mut self,
+        surface: &ToplevelSurface,
+        fullscreen: bool,
+    ) {
+        if let Some(pending) = self.pending_toplevels.get_mut(&surface.wl_surface().id()) {
+            pending.requested_fullscreen = Some(fullscreen);
+        }
+    }
+
+    pub(crate) fn take_pending_toplevel(
+        &mut self,
+        surface: &WlSurface,
+    ) -> Option<(ToplevelSurface, Option<bool>)> {
+        self.pending_toplevels
+            .remove(&surface.id())
+            .map(|pending| (pending.surface, pending.requested_fullscreen))
     }
 
     pub(crate) fn is_pending_toplevel(&self, surface: &ToplevelSurface) -> bool {
@@ -259,6 +303,14 @@ impl TychoCompositorState {
     /// commits its instant-snap size and decoration state, and places the
     /// [`Window`] into [`Space`] with zero animation timers.
     pub fn map_toplevel(&mut self, surface: ToplevelSurface) -> TileId {
+        self.map_toplevel_with_fullscreen(surface, None)
+    }
+
+    pub(crate) fn map_toplevel_with_fullscreen(
+        &mut self,
+        surface: ToplevelSurface,
+        requested_fullscreen: Option<bool>,
+    ) -> TileId {
         let tile_id = self.allocate_tile_id();
         let (app_id, title) = with_states(surface.wl_surface(), |states| {
             let guard = states
@@ -271,13 +323,19 @@ impl TychoCompositorState {
             }
         });
 
-        let commits = self
+        let mut commits = self
             .workspaces
             .map_window(tile_id, &app_id, title.as_deref());
-        let initial_rect = commits
+        if let Some(want_fullscreen) = requested_fullscreen {
+            if let Ok(fs_commits) = self.workspaces.set_fullscreen(tile_id, want_fullscreen) {
+                commits.extend(fs_commits);
+            }
+        }
+        let deduped_commits = deduplicate_commits(commits);
+        let initial_rect = deduped_commits
             .iter()
-            .find(|(id, _, _)| *id == tile_id)
-            .map(|(_, _, rect)| *rect)
+            .find(|(id, _)| *id == tile_id)
+            .map(|(_, rect)| *rect)
             .unwrap_or_else(|| self.workspaces.usable_area());
 
         let is_fullscreen = matches!(
@@ -314,7 +372,7 @@ impl TychoCompositorState {
         self.tile_to_window.insert(tile_id, window);
 
         // Apply any secondary tile moves emitted by `WorkspaceSet::map_window` immediately.
-        for (moved_id, _, rect) in commits {
+        for (moved_id, rect) in deduped_commits {
             if moved_id != tile_id {
                 self.apply_window_rect(moved_id, rect);
             }
@@ -465,11 +523,10 @@ impl TychoCompositorState {
         commits
     }
 
-    /// Arranges `zwlr_layer_shell_v1` surfaces on `output`, reads its
-    /// `non_exclusive_zone()`, updates [`WorkspaceSet`] usable area, commits
-    /// instant-snap tile geometry, and refreshes keyboard focus for exclusive
-    /// `Overlay` / `Top` layer surfaces.
-    pub fn arrange_layers_and_resnap(&mut self, output: &Output) -> Vec<(TileId, u32, PixelRect)> {
+    fn arrange_layers_and_collect_commits(
+        &mut self,
+        output: &Output,
+    ) -> Vec<(TileId, u32, PixelRect)> {
         let zone = {
             let mut map = layer_map_for_output(output);
             map.arrange();
@@ -478,7 +535,19 @@ impl TychoCompositorState {
         let (fallback_w, fallback_h) = self.workspaces.output_dimensions();
         let usable_w = u32::try_from(zone.size.w).unwrap_or(fallback_w).max(1);
         let usable_h = u32::try_from(zone.size.h).unwrap_or(fallback_h).max(1);
-        let commits = self.sync_usable_area(zone.loc.x, zone.loc.y, usable_w, usable_h);
+        self.workspaces
+            .set_usable_area(zone.loc.x, zone.loc.y, usable_w, usable_h)
+    }
+
+    /// Arranges `zwlr_layer_shell_v1` surfaces on `output`, reads its
+    /// `non_exclusive_zone()`, updates [`WorkspaceSet`] usable area, commits
+    /// instant-snap tile geometry, and refreshes keyboard focus for exclusive
+    /// `Overlay` / `Top` layer surfaces.
+    pub fn arrange_layers_and_resnap(&mut self, output: &Output) -> Vec<(TileId, u32, PixelRect)> {
+        let commits = self.arrange_layers_and_collect_commits(output);
+        for &(tile_id, _, rect) in &commits {
+            self.apply_window_rect(tile_id, rect);
+        }
         self.refresh_keyboard_focus();
         commits
     }
@@ -682,19 +751,21 @@ impl TychoCompositorState {
         }
     }
 
-    fn layer_surface_under(
+    fn layer_surface_under_in_layers(
         &self,
         pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        layers: &[Layer],
+    ) -> Option<(WlSurface, Point<f64, Logical>, KeyboardInteractivity)> {
         let map = layer_map_for_output(&self.output);
-        for layer_kind in [Layer::Overlay, Layer::Top] {
+        for &layer_kind in layers {
             for layer in map.layers_on(layer_kind).rev() {
                 if let Some(geo) = map.layer_geometry(layer) {
                     let rel = pos - geo.loc.to_f64();
                     if let Some((surface, surf_loc)) =
                         layer.surface_under(rel, WindowSurfaceType::ALL)
                     {
-                        return Some((surface, (geo.loc + surf_loc).to_f64()));
+                        let interactivity = layer.cached_state().keyboard_interactivity;
+                        return Some((surface, (geo.loc + surf_loc).to_f64(), interactivity));
                     }
                 }
             }
@@ -702,15 +773,46 @@ impl TychoCompositorState {
         None
     }
 
-    fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
-        if let Some(layer_hit) = self.layer_surface_under(pos) {
-            return Some(layer_hit);
+    fn focus_on_demand_layer_surface(&mut self, surface: WlSurface) {
+        if self.exclusive_layer_surface().is_some() {
+            return;
+        }
+        for window in self.tile_to_window.values() {
+            if let Some(toplevel) = window.toplevel() {
+                let changed = toplevel.with_pending_state(|state| {
+                    let was_activated = state.states.contains(xdg_toplevel::State::Activated);
+                    state.states.unset(xdg_toplevel::State::Activated);
+                    was_activated
+                });
+                if changed {
+                    toplevel.send_configure();
+                }
+            }
+        }
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    pub(crate) fn surface_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if let Some((surface, loc, _)) =
+            self.layer_surface_under_in_layers(pos, &[Layer::Overlay, Layer::Top])
+        {
+            return Some((surface, loc));
         }
         if let Some((window, window_loc)) = self.space.element_under(pos) {
             let rel = pos - window_loc.to_f64();
             if let Some((surface, surf_loc)) = window.surface_under(rel, WindowSurfaceType::ALL) {
                 return Some((surface, (window_loc + surf_loc).to_f64()));
             }
+        }
+        if let Some((surface, loc, _)) =
+            self.layer_surface_under_in_layers(pos, &[Layer::Bottom, Layer::Background])
+        {
+            return Some((surface, loc));
         }
         None
     }
@@ -783,44 +885,54 @@ impl TychoCompositorState {
             if self.floating_drag.is_none() {
                 let pos_tuple = self.input_router.pointer_position();
                 let pos = Point::<f64, Logical>::from(pos_tuple);
-                if self.layer_surface_under(pos).is_none() {
-                    let clicked_window = self
-                        .space
-                        .element_under(pos)
-                        .map(|(window, _)| window.clone());
-                    if let Some(window) = clicked_window {
-                        if let Some(tile_id) = window
-                            .toplevel()
-                            .and_then(|toplevel| self.tile_id_for_surface(toplevel))
-                        {
-                            let focus_changed = self.workspaces.focus_window(tile_id);
-                            if matches!(
-                                self.workspaces.window_mode(tile_id),
-                                Some(WindowMode::Floating(_))
-                            ) {
-                                self.floating_z_order.retain(|&id| id != tile_id);
-                                self.floating_z_order.push(tile_id);
-                            }
-                            self.space.raise_element(&window, true);
-                            self.reapply_active_workspace_z_order();
-                            self.request_redraw();
-                            if focus_changed {
-                                self.refresh_keyboard_focus();
-                                self.broadcast_focus_changed();
-                            }
-                            if button_code == BTN_LEFT && self.input_router.modifiers().logo {
-                                if let Some(WindowMode::Floating(rect)) =
-                                    self.workspaces.window_mode(tile_id)
-                                {
-                                    self.floating_drag = Some(FloatingDragState {
-                                        tile_id,
-                                        start_pointer: pos_tuple,
-                                        start_rect: rect,
-                                    });
-                                    suppress_client_button = true;
-                                }
+                if let Some((layer_surface, _, interactivity)) =
+                    self.layer_surface_under_in_layers(pos, &[Layer::Overlay, Layer::Top])
+                {
+                    if interactivity == KeyboardInteractivity::OnDemand {
+                        self.focus_on_demand_layer_surface(layer_surface);
+                    }
+                } else if let Some(window) = self
+                    .space
+                    .element_under(pos)
+                    .map(|(window, _)| window.clone())
+                {
+                    if let Some(tile_id) = window
+                        .toplevel()
+                        .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+                    {
+                        let focus_changed = self.workspaces.focus_window(tile_id);
+                        if matches!(
+                            self.workspaces.window_mode(tile_id),
+                            Some(WindowMode::Floating(_))
+                        ) {
+                            self.floating_z_order.retain(|&id| id != tile_id);
+                            self.floating_z_order.push(tile_id);
+                        }
+                        self.space.raise_element(&window, true);
+                        self.reapply_active_workspace_z_order();
+                        self.request_redraw();
+                        self.refresh_keyboard_focus();
+                        if focus_changed {
+                            self.broadcast_focus_changed();
+                        }
+                        if button_code == BTN_LEFT && self.input_router.modifiers().logo {
+                            if let Some(WindowMode::Floating(rect)) =
+                                self.workspaces.window_mode(tile_id)
+                            {
+                                self.floating_drag = Some(FloatingDragState {
+                                    tile_id,
+                                    start_pointer: pos_tuple,
+                                    start_rect: rect,
+                                });
+                                suppress_client_button = true;
                             }
                         }
+                    }
+                } else if let Some((layer_surface, _, interactivity)) =
+                    self.layer_surface_under_in_layers(pos, &[Layer::Bottom, Layer::Background])
+                {
+                    if interactivity == KeyboardInteractivity::OnDemand {
+                        self.focus_on_demand_layer_surface(layer_surface);
                     }
                 }
             }
@@ -903,32 +1015,38 @@ impl TychoCompositorState {
     }
 
     /// Updates the primary [`Output`] mode/scale, refreshes the damage tracker,
-    /// updates [`WorkspaceSet`] output dimensions, re-arranges layer-shell
-    /// exclusive zones, and immediately re-commits usable-area geometry.
+    /// updates [`WorkspaceSet`] logical output dimensions, re-arranges
+    /// layer-shell exclusive zones, and commits deduplicated usable-area
+    /// geometry so each affected window receives at most one configure.
     pub fn resize_output(&mut self, width: u32, height: u32, scale_factor: f64) {
         let clamped_w = width.max(1);
         let clamped_h = height.max(1);
+        let effective_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
         let mode = OutputMode {
             size: (clamped_w as i32, clamped_h as i32).into(),
             refresh: DEFAULT_REFRESH_MHZ,
         };
-        let scale = if scale_factor > 0.0 {
-            Scale::Fractional(scale_factor)
-        } else {
-            Scale::Integer(1)
-        };
+        let scale = Scale::Fractional(effective_scale);
         self.output
             .change_current_state(Some(mode), None, Some(scale), None);
         self.output.set_preferred(mode);
         self.damage_tracker = OutputDamageTracker::from_output(&self.output);
 
-        let dim_commits = self.workspaces.set_output_dimensions(clamped_w, clamped_h);
-        for (tile_id, _, rect) in dim_commits {
+        let logical_w = ((clamped_w as f64) / effective_scale).round().max(1.0) as u32;
+        let logical_h = ((clamped_h as f64) / effective_scale).round().max(1.0) as u32;
+
+        let dim_commits = self.workspaces.set_output_dimensions(logical_w, logical_h);
+        let output = self.output.clone();
+        let layer_commits = self.arrange_layers_and_collect_commits(&output);
+
+        for (tile_id, rect) in deduplicate_commits(dim_commits.into_iter().chain(layer_commits)) {
             self.apply_window_rect(tile_id, rect);
         }
-
-        let output = self.output.clone();
-        let _ = self.arrange_layers_and_resnap(&output);
+        self.refresh_keyboard_focus();
         self.request_redraw();
         self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
     }

@@ -182,6 +182,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     let initial_size = backend.window_size();
     let initial_w = u32::try_from(initial_size.w).unwrap_or(args.width).max(1);
     let initial_h = u32::try_from(initial_size.h).unwrap_or(args.height).max(1);
+    let initial_scale = backend.scale_factor();
     let backend = Rc::new(RefCell::new(backend));
     let backend_for_winit = Rc::clone(&backend);
 
@@ -194,6 +195,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     let ipc_server = IpcServer::bind(&args.socket).map_err(|err| err.to_string())?;
     let mut state =
         TychoCompositorState::new(display_handle, initial_w, initial_h, Some(ipc_server));
+    state.resize_output(initial_w, initial_h, initial_scale);
 
     let listening_socket = ListeningSocketSource::new_auto()
         .map_err(|err| format!("failed to bind Wayland socket: {err}"))?;
@@ -237,6 +239,11 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                 let age = backend.buffer_age().unwrap_or(0);
                 let render_damage = match backend.bind() {
                     Ok((renderer, mut framebuffer)) => {
+                        // `smithay::desktop::space::render_output` (with `wayland_frontend`
+                        // enabled) already partitions and renders `layer_map_for_output(&state.output)`
+                        // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
+                        // so `custom_elements` must stay `&[]` to avoid duplicate or inverted layer
+                        // rendering.
                         let res = render_output::<
                             GlowRenderer,
                             WaylandSurfaceRenderElement<GlowRenderer>,
