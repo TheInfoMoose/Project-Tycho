@@ -51,7 +51,7 @@ created_at = "2026-12-06T02:57:15Z"
 [[items.tasks]]
 id = "TASK-0030"
 title = "Reconcile 11 session/plumbing manifests, rewire .rocket/project.toml connections, and remove 5 retired components"
-status = "open"
+status = "pending"
 severity = "medium"
 created_at = "2026-12-06T02:57:15Z"
 
