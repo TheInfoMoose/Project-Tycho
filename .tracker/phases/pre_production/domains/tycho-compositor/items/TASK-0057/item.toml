@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0057"
+type = "task"
+title = "Cache drm-kms crate bytemuck_derive v1.12.1 in offline CARGO_HOME for POST_GATE --all-features"
+status = "pending"
+severity = "high"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-06T19:32:45Z"
+updated_at = "2026-12-06T19:32:48Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

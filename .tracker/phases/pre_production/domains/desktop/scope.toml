@@ -152,7 +152,7 @@ created_at = "2026-12-06T15:06:30Z"
 [[items.tasks]]
 id = "TASK-0052"
 title = "Honor pre-commit xdg_toplevel.set_fullscreen/unset_fullscreen, convert resize_output to logical HiDPI coords with deduplicated configures + initial winit scale sync, and verify zwlr_layer_shell_v1 render order & Bottom/Background hit-testing (BUG-0021, BUG-0022, BUG-0025)"
-status = "open"
+status = "pending"
 severity = "medium"
 created_at = "2026-12-06T19:08:12Z"
 
