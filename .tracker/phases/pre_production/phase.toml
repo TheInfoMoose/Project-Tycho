@@ -150,5 +150,5 @@ type = "rust_crate"
 path = "domains/tycho-compositor"
 
 [summary]
-total_items = 101
-completed_items = 45
+total_items = 102
+completed_items = 46

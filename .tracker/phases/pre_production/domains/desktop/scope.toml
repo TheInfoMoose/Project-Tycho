@@ -173,6 +173,6 @@ created_at = "2026-12-06T19:08:12Z"
 [[items.tasks]]
 id = "TASK-0055"
 title = "Wire commit-time fractional scale, zwp_linux_dmabuf_v1 format advertisement, zwlr_screencopy_manager_v1 GPU/software fulfillment, and physical touch input across shell, winit/headless, and drm-kms (FEAT-0024)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T19:08:12Z"
