@@ -16,6 +16,9 @@ serde_json = "1"
 thiserror = "2"
 smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop"] }
 wayland-server = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["server"] }
+wayland-protocols-misc = { version = "0.3", features = ["server"] }
 calloop = "0.14"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -25,3 +28,4 @@ smithay = { version = "0.7", default-features = false, features = ["renderer_tes
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }

@@ -9,6 +9,7 @@ pub mod layout_bridge;
 pub mod output_config;
 pub mod shell;
 pub mod state;
+pub mod virtual_input;
 
 pub use drm_backend::{
     run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
@@ -31,6 +32,7 @@ pub use state::{
     check_init_headless, init_headless_compositor, ClientState, CompositorInitError,
     HeadlessBootstrap, TychoCompositorState, DEFAULT_REFRESH_MHZ,
 };
+pub use virtual_input::VirtualInputState;
 
 #[cfg(test)]
 mod tests {

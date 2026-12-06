@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
-use smithay::backend::input::{ButtonState, KeyState};
+use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{ButtonEvent, MotionEvent};
+use smithay::input::touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -35,6 +36,7 @@ use tycho_tiler::{Edge, PixelRect, TileId};
 use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{IpcError, IpcEvent, IpcServer};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
+use crate::virtual_input::VirtualInputState;
 
 /// Default virtual output refresh rate in millihertz (`120 Hz`).
 pub const DEFAULT_REFRESH_MHZ: i32 = 120_000;
@@ -113,6 +115,7 @@ pub struct TychoCompositorState {
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
+    pub virtual_input_state: VirtualInputState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
     pub workspaces: WorkspaceSet,
@@ -147,11 +150,13 @@ impl TychoCompositorState {
         let mut seat = seat_state.new_wl_seat(&display_handle, "tycho-seat-0");
         let _ = seat.add_keyboard(Default::default(), 200, 25);
         seat.add_pointer();
+        seat.add_touch();
 
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        let virtual_input_state = VirtualInputState::new(&display_handle);
 
         let output = Output::new(
             "tycho-0".to_string(),
@@ -195,6 +200,7 @@ impl TychoCompositorState {
             xdg_shell_state,
             xdg_decoration_state,
             layer_shell_state,
+            virtual_input_state,
             damage_tracker,
             output,
             workspaces,
@@ -957,6 +963,116 @@ impl TychoCompositorState {
                 );
                 pointer.frame(self);
             }
+        }
+    }
+
+    /// Processes a touch-down contact at logical `pos`: hit-tests active-workspace
+    /// surfaces (`Overlay`/`Top` layer surfaces first, then [`Space`]), focuses and
+    /// raises any hit [`Space`] window when not intercepted by an `Overlay`/`Top`
+    /// layer surface, marks redraw, and forwards [`DownEvent`] through the seat touch
+    /// handle.
+    pub fn handle_touch_down(&mut self, slot: TouchSlot, pos: (f64, f64), time_msec: u32) {
+        let location = Point::<f64, Logical>::from(pos);
+        if let Some((layer_surface, _, interactivity)) =
+            self.layer_surface_under_in_layers(location, &[Layer::Overlay, Layer::Top])
+        {
+            if interactivity == KeyboardInteractivity::OnDemand {
+                self.focus_on_demand_layer_surface(layer_surface);
+            }
+        } else if let Some(window) = self
+            .space
+            .element_under(location)
+            .map(|(window, _)| window.clone())
+        {
+            if let Some(tile_id) = window
+                .toplevel()
+                .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+            {
+                let focus_changed = self.workspaces.focus_window(tile_id);
+                if matches!(
+                    self.workspaces.window_mode(tile_id),
+                    Some(WindowMode::Floating(_))
+                ) {
+                    self.floating_z_order.retain(|&id| id != tile_id);
+                    self.floating_z_order.push(tile_id);
+                }
+                self.space.raise_element(&window, true);
+                self.reapply_active_workspace_z_order();
+                self.refresh_keyboard_focus();
+                if focus_changed {
+                    self.broadcast_focus_changed();
+                }
+            }
+        } else if let Some((layer_surface, _, interactivity)) =
+            self.layer_surface_under_in_layers(location, &[Layer::Bottom, Layer::Background])
+        {
+            if interactivity == KeyboardInteractivity::OnDemand {
+                self.focus_on_demand_layer_surface(layer_surface);
+            }
+        }
+
+        self.request_redraw();
+
+        let under = self.surface_under(location);
+        if let Some(touch) = self.seat.get_touch() {
+            let serial = SERIAL_COUNTER.next_serial();
+            touch.down(
+                self,
+                under,
+                &DownEvent {
+                    slot,
+                    location,
+                    serial,
+                    time: time_msec,
+                },
+            );
+        }
+    }
+
+    /// Processes a touch-motion update for `slot` at logical `pos` through the
+    /// unified seat touch handle.
+    pub fn handle_touch_motion(&mut self, slot: TouchSlot, pos: (f64, f64), time_msec: u32) {
+        let location = Point::<f64, Logical>::from(pos);
+        let under = self.surface_under(location);
+        if let Some(touch) = self.seat.get_touch() {
+            touch.motion(
+                self,
+                under,
+                &TouchMotionEvent {
+                    slot,
+                    location,
+                    time: time_msec,
+                },
+            );
+        }
+    }
+
+    /// Processes a touch-up release for `slot` through the unified seat touch handle.
+    pub fn handle_touch_up(&mut self, slot: TouchSlot, time_msec: u32) {
+        if let Some(touch) = self.seat.get_touch() {
+            let serial = SERIAL_COUNTER.next_serial();
+            touch.up(
+                self,
+                &UpEvent {
+                    slot,
+                    serial,
+                    time: time_msec,
+                },
+            );
+        }
+    }
+
+    /// Commits a touch event frame on the unified seat touch handle.
+    pub fn handle_touch_frame(&mut self) {
+        if let Some(touch) = self.seat.get_touch() {
+            touch.frame(self);
+        }
+    }
+
+    /// Cancels all active touch contacts on the unified seat touch handle.
+    pub fn handle_touch_cancel(&mut self) {
+        if let Some(touch) = self.seat.get_touch() {
+            touch.cancel(self);
         }
     }
 
