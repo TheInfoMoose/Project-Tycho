@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0059"
 type = "task"
 title = "Fix --no-default-features dead_code in capture.rs, gate screencopy linux_dmabuf + validate DMA-BUF fourcc/imports + honor TextureMapping::flipped(), and fix software subsurface back-to-front order, view.offset location & xdg_popup compositing (BUG-0028, BUG-0032, BUG-0035)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-06T23:46:26Z"
-updated_at = "2026-12-06T23:46:26Z"
+updated_at = "2026-12-06T23:55:03Z"
 source_ref = "STEP 2F"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0059@2026-12-06T23:48:24Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "90d4ae0"
+summary = "STEP 2F: Harden Screencopy Engine, DMA-BUF Validation & Software Subsurface/Popup Compositing (`BUG-0028`, `BUG-0032`, `BUG-0035`) (phased check PASS)"
