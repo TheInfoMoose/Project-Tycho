@@ -15,21 +15,21 @@ features = []
 [[items.bugs]]
 id = "BUG-0001"
 title = "Baseline --out appends captures under Section 4 instead of Section 3"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T03:50:15Z"
 
 [[items.bugs]]
 id = "BUG-0002"
 title = "measure-baseline.sh Top Compositor/Shell RSS column records arbitrary top-RSS process"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T03:50:27Z"
 
 [[items.bugs]]
 id = "BUG-0003"
 title = "Root nebulous.component.toml drifted from .rocket/components/desktop.toml"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T03:50:34Z"
 

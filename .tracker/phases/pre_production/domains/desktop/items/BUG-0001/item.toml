@@ -2,11 +2,11 @@
 id = "BUG-0001"
 type = "bug"
 title = "Baseline --out appends captures under Section 4 instead of Section 3"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T03:50:15Z"
-updated_at = "2026-12-06T03:51:21Z"
+updated_at = "2026-12-06T04:52:34Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "f3b8037"
+summary = "Reordered docs/baselines/phase0-ram-vram.md so Section 3 is Takeaways & Budget Thresholds and Section 4 is Raw Captures at EOF, with updated Step 5 cross-references (STEP 0I)."

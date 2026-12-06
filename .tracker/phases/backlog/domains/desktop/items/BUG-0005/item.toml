@@ -2,11 +2,11 @@
 id = "BUG-0005"
 type = "bug"
 title = "measure-baseline.sh collect_top_processes sort | head triggers SIGPIPE 141 under pipefail"
-status = "pending"
+status = "closed"
 severity = "low"
 scope_ref = "desktop"
 created_at = "2026-12-06T03:51:01Z"
-updated_at = "2026-12-06T03:52:53Z"
+updated_at = "2026-12-06T04:52:34Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "f3b8037"
+summary = "Replaced head -n 10 with awk 'NR <= 10' in format_top_processes in scripts/measure-baseline.sh, draining sort cleanly under set -euo pipefail (verified on 10k-line input in STEP 0I review)."
