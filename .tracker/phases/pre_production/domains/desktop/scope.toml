@@ -117,7 +117,7 @@ created_at = "2026-12-06T04:40:16Z"
 [[items.tasks]]
 id = "TASK-0040"
 title = "Retire CLAUDE.md into AGENTS.md, bootstrap tycho-compositor linking tycho-tiler, and implement WorkspaceSet layout bridge + Unix-socket IpcServer (FEAT-0023)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T05:29:00Z"
 
