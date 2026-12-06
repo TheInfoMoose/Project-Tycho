@@ -113,3 +113,31 @@ title = "Fix baseline report append section order and Top Compositor/Shell RSS s
 status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:40:16Z"
+
+[[items.tasks]]
+id = "TASK-0040"
+title = "Retire CLAUDE.md into AGENTS.md, bootstrap tycho-compositor linking tycho-tiler, and implement WorkspaceSet layout bridge + Unix-socket IpcServer (FEAT-0023)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T05:29:00Z"
+
+[[items.tasks]]
+id = "TASK-0041"
+title = "Bootstrap tycho-compositor smithay core (xdg-shell, core Wayland globals, damage tracking, headless & nested winit backends) *(Carbon escalation candidate)* (FEAT-0023)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T05:29:00Z"
+
+[[items.tasks]]
+id = "TASK-0042"
+title = "Add multi-output/HiDPI config, zero-animation FramePacer, unified Meta+WASD+Arrow input routing, and feature-gated drm-kms backend *(Carbon escalation candidate)* (FEAT-0023)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T05:29:00Z"
+
+[[items.tasks]]
+id = "TASK-0043"
+title = "Add zwlr_layer_shell_v1 exclusive zones and wire live tycho-tiler instant-snap keybinds, Sticky pointer snap, and TYCHO_COMPOSITOR_SOCK loop *(Carbon escalation candidate)* (FEAT-0023)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T05:29:00Z"

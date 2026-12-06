@@ -4,7 +4,7 @@ Project-Tycho is the umbrella repository for a lean, modular, keyboard- and mous
 
 ## Hard Invariants
 
-1. **Zero root `Cargo.toml` workspace:** Every Rust component lives as a standalone package under `components/<id>/` with its own `Cargo.toml` and `Cargo.lock`. Never create a root `Cargo.toml` and never add cross-component Cargo workspace or path dependencies.
+1. **Zero root `Cargo.toml` workspace:** Every Rust component lives as a standalone package under `components/<id>/` with its own `Cargo.toml` and `Cargo.lock`. Never create a root `Cargo.toml`. `tycho-compositor` is explicitly permitted to depend directly on pure-Rust `tycho-tiler` (`path = "../tycho-tiler"`); all other separate desktop components interact strictly over Wayland protocols, D-Bus, versioned IPC, or `tycho-control` slot contracts.
 2. **`tycho-tiler` isolation:** `components/tycho-tiler/Cargo.toml` MUST have zero Wayland, Smithay, or Cosmic dependencies.
 3. **Per-component Rust CI gates:** Whenever a step touches a Rust component `components/<id>/`, run from inside `components/<id>/`:
    - `cargo fmt --all -- --check`

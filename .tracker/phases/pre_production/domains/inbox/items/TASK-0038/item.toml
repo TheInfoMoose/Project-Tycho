@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0038"
+type = "task"
+title = "Implement tycho-tiler adaptive lattices (32:9 5120×1440 primary + 21:9/16:9 fallbacks), pixel seam rounding, place, resize, move_tile, edge_jump, and T1–T12 (FEAT-0027, TASK-0009)"
+status = "open"
+severity = "medium"
+scope_ref = "inbox"
+created_at = "2026-12-06T05:29:00Z"
+updated_at = "2026-12-06T05:29:00Z"
+source_ref = "STEP 1A"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

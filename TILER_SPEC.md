@@ -29,8 +29,8 @@ Friction points addressed:
     - Resize grid: `6×3` cells, so one cell is **2×2 units** (`853×480`, 16:9).
     - On `5120×1440`, one unit is about `426.67 × 240 px`. Pixel rounding is the adapter's job.
     - **Optional Virtual-Zone Presets** (all divide `12` columns evenly): Cockpit `[3 | 6 | 3]` (`25% | 50% | 25%`), Triple Equal `[4 | 4 | 4]` (`33% | 33% | 33%`), and Dual 16:9 `[6 | 6]` (`50% | 50%`).
-  - **Wide (`21:9`, `1.9 <= aspect < 2.6`, e.g., `3440×1440`):** Scaled integer lattice profile (e.g., `12×6` or `8×6` with profile-configured default/min cell spans; exact defaults finalized in component staging).
-  - **Standard (`16:9` / `16:10`, `aspect < 1.9`, e.g., 1080p / 4K / Retina HiDPI):** Scaled integer lattice profile (e.g., `6×6` or `8×4` so default tiles span 50% width without creating narrow slivers; exact defaults finalized in component staging).
+  - **Wide (`21:9`, `1.9 <= aspect < 2.6`, e.g., `3440×1440`):** **12 columns × 6 rows** integer lattice, default cell **4×3 units** (`3×2` default grid; also supports `[6 | 6]` and `[4 | 4 | 4]`), resize/minimum cell **2×2 units** (`6×3` resize grid).
+  - **Standard (`16:9` / `16:10`, `aspect < 1.9`, e.g., 1080p / 4K / Retina HiDPI):** **6 columns × 6 rows** integer lattice, default cell **3×3 units** (`2×2` default grid = 50% width × 50% height without narrow slivers), resize/minimum cell **2×2 units** (`3×3` resize grid).
 
 ## 3. Data model
 
@@ -157,7 +157,7 @@ Friction points addressed:
 2. **Slide fallback (Resolved):** When both sides are free and the active tile does not decide it, slide toward the nearest screen side.
 3. **Sticky modifier (Resolved):** Holding the modifier enables snapping (default floating drag is free).
 4. **Wide displaced tile on move (Resolved for v1):** Keep `Blocked` when a displaced tile wider than the active tile's step would overlap the active tile.
-5. **Profile matching:** Map order as the tiebreak for same-`app_id` windows is unverified on Wayland.
-6. **Unit rounding:** 5120 / 12 is not an integer. Adapter must round consistently so tiles share edges.
-7. **Compositor integration (Resolved):** Pivoted from `river-adapter` / `cosmic-adapter` (Spike S1 retired) to the custom `smithay` compositor (`tycho-compositor`) per `docs/DE_ARCHITECTURE.md`. `tycho-tiler` stays pure Rust with zero Wayland/Smithay dependencies and instant-snap layout commits.
-8. **Non-32:9 lattice defaults (Open):** Finalize exact integer lattice dimensions and default/min cell spans for `21:9` and `16:9`/`16:10` HiDPI profiles prior to Phase 1 `tycho-tiler` implementation.
+5. **Profile matching (Resolved):** Same-`app_id` windows are matched deterministically using a 0-based map-order counter (`nth_window_of_that_app`) tracked by `tycho-compositor`.
+6. **Unit rounding (Resolved):** Monotonic boundary rounding (`px(u) = usable_origin + ((u * usable_px + span / 2) / span)` with exact endpoints `0` and `usable_px`, flipping bottom-left lattice Y-up to top-left compositor Y-down) ensures adjacent tiles share identical pixel edges on non-divisible widths such as `5120 / 12`.
+7. **Compositor integration (Resolved):** Pivoted from `river-adapter` / `cosmic-adapter` (Spike S1 retired) to the custom `smithay` compositor (`tycho-compositor`) per `docs/DE_ARCHITECTURE.md`. `tycho-compositor` links `tycho-tiler` directly as a pure-Rust layout library crate (`path = "../tycho-tiler"`, zero root Cargo workspace), while `tycho-tiler` stays strictly free of Wayland/Smithay/Cosmic dependencies and commits instant-snap layouts.
+8. **Non-32:9 lattice defaults (Resolved):** Primary target is `32:9` (`5120×1440`, `12×6`, default `3×3`, min `2×2`), with built-in fallbacks for `21:9` (`12×6`, default `4×3`, min `2×2`) and `16:9`/`16:10` (`6×6`, default `3×3`, min `2×2`), sharing a unified 2-unit resize quantum across all profiles.
