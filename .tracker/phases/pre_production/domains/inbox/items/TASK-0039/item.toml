@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0039"
 type = "task"
 title = "Implement tycho-tiler Sticky Tiles (snap, EdgeBond coupled seam resize), StartupRule resolver, and proptest invariants (FEAT-0028, TASK-0009)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-06T05:29:00Z"
-updated_at = "2026-12-06T05:29:00Z"
+updated_at = "2026-12-06T05:40:06Z"
 source_ref = "STEP 1B"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0039@2026-12-06T05:36:11Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "b4256f3"
+summary = "STEP 1B: Implement `tycho-tiler` Sticky Tiles, Startup Profile Resolver & Property Tests (`FEAT-0028`, `TASK-0009`) (phased check PASS)"
