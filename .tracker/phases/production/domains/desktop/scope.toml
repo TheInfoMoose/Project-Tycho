@@ -39,3 +39,10 @@ title = "Research: Per-tile scaling & font sizing approach without foot IPC resi
 status = "open"
 severity = "low"
 created_at = "2026-11-24T03:08:44Z"
+
+[[items.tasks]]
+id = "TASK-0060"
+title = "Decouple immediate copy() from request_redraw(), pass actual render_damage in winit, and gate drm-kms screencopy on active VT session + committed flip damage to eliminate VBlank/VT-pause spin-loops (BUG-0029)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-06T23:46:26Z"

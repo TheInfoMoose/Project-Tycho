@@ -3,6 +3,7 @@
 ## Step Execution Roadmap
 
 **Workflow:** phased
+**Nebulous stage:** `production`
 **Base gate:** `rktb --path . audit --strict`
 **Per-component Rust CI gates (required in `[POST_GATE]` for every step that modifies Rust code under `components/<id>/`):** `(cd components/<id> && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)`
 **Forbidden paths:** `docs/DE_ARCHITECTURE.md:TILER_SPEC.md:TUI_DESKTOP_SUMMARY.md:STEPPED_IMPLEMENTATION_PLAN.md:.orrery/*:.phased/*`
@@ -21,18 +22,17 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 2):** Compositor Hardening, Unified Virtual Input & Frame/DMA-BUF Capture Hooks — close all 6 active-phase (`pre_production`) Phase 1.1 review bugs in `tycho-compositor` (`BUG-0020` orphan hotkey/chord release suppression, `BUG-0021` pre-commit `xdg_toplevel.set_fullscreen` retention, `BUG-0022` HiDPI logical `resize_output` + configure deduplication + initial `winit` scale sync, `BUG-0023` deterministic tiled/floating/fullscreen z-order + redraw on raise, `BUG-0024` `BTN_LEFT`-gated `Meta`-drag + client pointer suppression + workspace-switch drag cancel, `BUG-0025` `zwlr_layer_shell_v1` `render_output` stack verification & `Bottom`/`Background` hit-testing) and deliver the first half of `FEAT-0024` end-to-end across `headless`, `winit`, and `drm-kms`: unified virtual input/seat protocols (`zwp_virtual_keyboard_v1`, `zwlr_virtual_pointer_manager_v1`, and `wl_touch` seat pipeline) plus scaling, DMA-BUF, and frame capture protocols (`wp_viewporter`, `wp_fractional_scale_v1`, `zwp_linux_dmabuf_v1`, and `zwlr_screencopy_manager_v1` v3 SHM/DMA-BUF capture).
+**Phase goal (Phase 2.1):** Phase 2 Review Remediation — close all 10 active-stage (`production`) Phase 2 review findings in `tycho-compositor` before starting Phase 2B: `--no-default-features` clippy `dead_code` fix (`BUG-0028`), screencopy `linux_dmabuf` gating + DMA-BUF fourcc/import validation + `TextureMapping::flipped()` (`BUG-0032`), software screencopy back-to-front subsurface stacking + `SubsurfaceCachedState::location` + `xdg_popup` compositing (`BUG-0035`), `copy_with_damage` DRM VBlank/VT-pause spin-loop and immediate-copy redraw decoupling across `capture`/`main`/`drm_backend` (`BUG-0029`), `KeyboardInteractivity::OnDemand` layer focus persistence across commits (`BUG-0030`), already-mapped z-order re-apply + IPC floating raise (`BUG-0033`), per-button `floating_drag` pointer suppression (`BUG-0034`), `zwp_virtual_keyboard_v1` XKB keymap fd parsing + depressed/latched/locked/group modifier propagation (`BUG-0031`), `zwlr_virtual_pointer_v1` `AxisSource`-first timestamp preservation (`BUG-0036`), and Phase 2 test blind-spot closure (`TASK-0058`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 2A** | `/goal` | Suppress orphan `KeyState::Released` leaks on intercepted hotkeys/`Meta`-first chord releases, enforce deterministic `Tiled -> Floating -> Fullscreen` z-order + redraw on raise, and gate/isolate `Meta + BTN_LEFT` floating drags (`BUG-0020`, `BUG-0023`, `BUG-0024`) | `components/tycho-compositor/src/{input,state}.rs` | — |
-| 2 | **STEP 2B** | `/boost` | Honor pre-commit `xdg_toplevel.set_fullscreen`/`unset_fullscreen`, convert `resize_output` to logical HiDPI coords with deduplicated configures + initial `winit` scale sync, and verify `zwlr_layer_shell_v1` render order & `Bottom`/`Background` hit-testing (`BUG-0021`, `BUG-0022`, `BUG-0025`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{shell,state,main}.rs` | — |
-| 3 | **STEP 2C** | `/boost` | Implement `zwp_virtual_keyboard_v1` (routed through `process_seat_key_input`), `zwlr_virtual_pointer_manager_v1`, and unified `wl_touch` seat pipeline (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,virtual_input,state}.rs` | STEP 2A |
-| 4 | **STEP 2D** | `/boost` | Implement `wp_viewporter`, `wp_fractional_scale_v1`, `zwp_linux_dmabuf_v1`, and `zwlr_screencopy_manager_v1` v3 SHM/DMA-BUF capture engine (`FEAT-0024`) | `components/tycho-compositor/src/{lib,capture,state}.rs` | STEP 2C |
-| 5 | **STEP 2E** | `/goal` | Wire commit-time fractional scale, `zwp_linux_dmabuf_v1` format advertisement, `zwlr_screencopy_manager_v1` GPU/software fulfillment, and physical touch input across `shell`, `winit`/`headless`, and `drm-kms` (`FEAT-0024`) | `components/tycho-compositor/src/{shell,main,drm_backend}.rs` | STEP 2B, STEP 2D |
-| 6 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) after Phase 2 hardening & capture hooks (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2E |
+| 1 | **STEP 2F** | `/boost` | Fix `--no-default-features` `dead_code` in `capture.rs`, gate screencopy `linux_dmabuf` + validate DMA-BUF fourcc/imports + honor `TextureMapping::flipped()`, and fix software subsurface back-to-front order, `view.offset` location & `xdg_popup` compositing (`BUG-0028`, `BUG-0032`, `BUG-0035`) | `components/tycho-compositor/src/{capture,state}.rs` | — |
+| 2 | **STEP 2G** | `/goal` | Decouple immediate `copy()` from `request_redraw()`, pass actual `render_damage` in `winit`, and gate `drm-kms` screencopy on active VT session + committed flip damage to eliminate VBlank/VT-pause spin-loops (`BUG-0029`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` | STEP 2F |
+| 3 | **STEP 2H** | `/goal` | Persist `KeyboardInteractivity::OnDemand` layer focus across commits, re-apply z-order in `sync_active_workspace_space` + IPC floating raise, and track `suppressed_pointer_buttons` per button across chords and cancelled drags (`BUG-0030`, `BUG-0033`, `BUG-0034`) | `components/tycho-compositor/src/{state,shell}.rs` | STEP 2F |
+| 4 | **STEP 2I** | `/boost` | Parse and install `zwp_virtual_keyboard_v1` XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + `InputRouter`, preserve `zwlr_virtual_pointer_v1` axis timestamp after `AxisSource`, and close remaining Phase 2 test blind spots (`BUG-0031`, `BUG-0036`, `TASK-0058`) | `components/tycho-compositor/src/{virtual_input,state}.rs` | STEP 2H |
+| 5 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) after Phase 2.1 remediation (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2I |
 
 ### Completed
 
@@ -59,6 +59,11 @@
 | 19 | **STEP 1K** | `COMPLETED (2026-12-06)` | Defer `xdg_toplevel` mapping until initial `wl_surface.commit`, sync `resize_output` dimensions, isolate active-workspace `Space`, sync `Fullscreen`/`Activated` states, and add Wayland protocol round-trip tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{state,shell}.rs` |
 | 20 | **STEP 1L** | `COMPLETED (2026-12-06)` | Intercept `Meta + W/A/S/D` chord prefixes, add unified seat keyboard/pointer focus & Sticky drag helpers, and fix `run_winit` idle spin, layer-shell frame callbacks, and `--width`/`--height` flags (`BUG-0012`, `BUG-0013`, `TASK-0044`) | `components/tycho-compositor/src/{input,state,main}.rs` |
 | 21 | **[USER] 1M** | `COMPLETED (2026-12-06)` | Standalone `Carbon /boost`: fix `--features drm-kms` compilation & IPC polling, and wire DRM/KMS connector/CRTC `GbmBufferedSurface` rendering, `libinput`/`udev` routing, and VBlank page-flips (`BUG-0007`, `BUG-0008`, `FEAT-0023`) | `components/tycho-compositor/src/drm_backend.rs` |
+| 22 | **STEP 2A** | `COMPLETED (2026-12-06)` | Suppress orphan `KeyState::Released` leaks on intercepted hotkeys/`Meta`-first chord releases, enforce deterministic `Tiled -> Floating -> Fullscreen` z-order + redraw on raise, and gate/isolate `Meta + BTN_LEFT` floating drags (`BUG-0020`, `BUG-0023`, `BUG-0024`) | `components/tycho-compositor/src/{input,state}.rs` |
+| 23 | **STEP 2B** | `COMPLETED (2026-12-06)` | Honor pre-commit `xdg_toplevel.set_fullscreen`/`unset_fullscreen`, convert `resize_output` to logical HiDPI coords with deduplicated configures + initial `winit` scale sync, and verify `zwlr_layer_shell_v1` render order & `Bottom`/`Background` hit-testing (`BUG-0021`, `BUG-0022`, `BUG-0025`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{shell,state,main}.rs` |
+| 24 | **STEP 2C** | `COMPLETED (2026-12-06)` | Implement `zwp_virtual_keyboard_v1` (routed through `process_seat_key_input`), `zwlr_virtual_pointer_manager_v1`, and unified `wl_touch` seat pipeline (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,virtual_input,state}.rs` |
+| 25 | **STEP 2D** | `COMPLETED (2026-12-06)` | Implement `wp_viewporter`, `wp_fractional_scale_v1`, `zwp_linux_dmabuf_v1`, and `zwlr_screencopy_manager_v1` v3 SHM/DMA-BUF capture engine (`FEAT-0024`) | `components/tycho-compositor/src/{lib,capture,state}.rs` |
+| 26 | **STEP 2E** | `COMPLETED (2026-12-06)` | Wire commit-time fractional scale, `zwp_linux_dmabuf_v1` format advertisement, `zwlr_screencopy_manager_v1` GPU/software fulfillment, and physical touch input across `shell`, `winit`/`headless`, and `drm-kms` (`FEAT-0024`) | `components/tycho-compositor/src/{shell,main,drm_backend}.rs` |
 
 ### Future phases
 
@@ -1624,6 +1629,264 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'sync_surface_fractional_scale' components/tycho-compositor/src/shell.rs && grep -qE 'fulfill_pending_screencopies_glow' components/tycho-compositor/src/main.rs && grep -qE 'fulfill_pending_screencopies_glow' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn commit_delivers_initial_preferred_fractional_scale' components/tycho-compositor/src/shell.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+### STEP 2F: Harden Screencopy Engine, DMA-BUF Validation & Software Subsurface/Popup Compositing (`BUG-0028`, `BUG-0032`, `BUG-0035`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 2F: Fix `--no-default-features` `dead_code` in `capture.rs` (`BUG-0028`), gate screencopy `linux_dmabuf` advertisement + validate DMA-BUF fourcc/imports + honor `TextureMapping::flipped()` (`BUG-0032`), and fix software screencopy back-to-front subsurface stacking, `SubsurfaceCachedState::location`, and `xdg_popup` compositing (`BUG-0035`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/capture.rs
+  - components/tycho-compositor/src/state.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/capture.rs:30-175 (CLEAR_COLOR_F32, CaptureTarget, DmabufHandler)
+  - components/tycho-compositor/src/capture.rs:241-365 (start_capture_frame, validate_capture_buffer)
+  - components/tycho-compositor/src/capture.rs:465-775 (collect_software_surfaces, composite_surface_tree_software, write_bgra_pixels_to_shm, fulfill_pending_screencopies_software_impl)
+  - components/tycho-compositor/src/capture.rs:776-967 (fulfill_pending_screencopies_glow_impl)
+  - components/tycho-compositor/src/state.rs:125-150 (TychoCompositorState dmabuf fields)
+  - components/tycho-compositor/src/state.rs:1254-1291 (init_dmabuf_global, screencopy methods)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not add `#[allow(dead_code)]` to silence `--no-default-features` warnings. Do not modify `Cargo.toml`, `Cargo.lock`, `src/main.rs`, `src/drm_backend.rs`, `src/shell.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Make `components/tycho-compositor` pass `cargo clippy --workspace --all-targets --no-default-features -- -D warnings`, prevent headless/unsupported DMA-BUF screencopy or import acceptance, produce upright Glow SHM readbacks even when `TextureMapping::flipped()` is `true`, and composite subsurfaces (with positions) and `xdg_popup`s accurately in back-to-front order during software screencopy.
+
+Contract & Behavior:
+  1. **Zero `--no-default-features` warnings (`BUG-0028`, `capture.rs`):**
+     - Feature-gate `CLEAR_COLOR_F32` and the `CaptureTarget::Dmabuf` `dmabuf` field (or Glow-only capture target data) with `#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]` so `--no-default-features`, default (`winit-backend`), and `--all-features` (`drm-kms`) all compile with zero clippy warnings under `-D warnings` without using `#[allow(dead_code)]`.
+  2. **DMA-BUF format tracking, screencopy `linux_dmabuf` gating, validation & Y-flip (`BUG-0032`, `state.rs`, `capture.rs`):**
+     - On `TychoCompositorState` (`state.rs`): store the advertised `HashSet<DrmFormat>` populated by `init_dmabuf_global(&mut self, formats: Vec<DrmFormat>)` and expose `pub fn supports_dmabuf_format(&self, format: DrmFormat) -> bool` and `pub fn supports_dmabuf_fourcc(&self, code: Fourcc) -> bool` (both returning `false` when `self.dmabuf_global.is_none()`).
+     - In `start_capture_frame` (`capture.rs`): on v3 frames, emit `frame.linux_dmabuf(Fourcc::Argb8888 as u32, geom.phys_w, geom.phys_h)` **only** when `state.dmabuf_global.is_some() && state.supports_dmabuf_fourcc(Fourcc::Argb8888)`. Always emit `frame.buffer_done()` on v3.
+     - In `DmabufHandler::dmabuf_imported` (`capture.rs`): require `size.w > 0 && size.h > 0 && self.supports_dmabuf_format(dmabuf.format())` to call `notifier.successful::<Self>()`; otherwise call `notifier.failed()`.
+     - In `validate_capture_buffer` (`capture.rs`): accept `&TychoCompositorState` (or equivalent DMA-BUF support flag) and for `CaptureTarget::Dmabuf` require `state.dmabuf_global.is_some() && state.supports_dmabuf_fourcc(Fourcc::Argb8888) && dmabuf.format().code == Fourcc::Argb8888 && size.w == expected_w && size.h == expected_h`; reject any other DMA-BUF buffer so `handle_copy_request` posts `zwlr_screencopy_frame_v1::Error::InvalidBuffer`.
+     - In `write_bgra_pixels_to_shm` and `fulfill_pending_screencopies_glow_impl` (`capture.rs`): import `smithay::backend::renderer::TextureMapping`, inspect `let flip_y = mapping.flipped();` on both the direct `target_fourcc` and fallback `Fourcc::Abgr8888` readback paths, and pass `flip_y` to `write_bgra_pixels_to_shm(..., flip_y)` so when `flip_y == true` source rows are copied in reverse (`src_row = phys_h - 1 - row`), yielding upright BGRA SHM pixels with `ScreencopyFlags::empty()`.
+  3. **Software screencopy back-to-front subsurfaces, positions & `xdg_popup`s (`BUG-0035`, `capture.rs`):**
+     - In `composite_surface_tree_software`: traverse with `smithay::wayland::compositor::with_surface_tree_upward` (back-to-front painter's order: below-parent subsurfaces -> parent -> above-parent subsurfaces) instead of `with_surface_tree_downward`, and apply `view.offset` (which Smithay populates from `SubsurfaceCachedState::location` for subsurfaces) in **both** the filter closure (propagating to children) **and** the processor closure (positioning the current surface) so positioned subsurfaces render at `parent_loc + view.offset` rather than `(0, 0)`.
+     - In `collect_software_surfaces`: for each mapped `Space` window (at `loc`, surface origin `loc - window.geometry().loc`) and each mapped layer surface (at `geo.loc`) in existing back-to-front order, also collect every popup returned by `smithay::desktop::PopupManager::popups_for_surface(root_surface)` immediately after its parent at logical location `parent_origin + popup_offset - popup.geometry().loc` (where `parent_origin` is `loc` for `Space` windows and `geo.loc` for layer surfaces).
+
+Must still work:
+  - Existing `wp_viewporter`, `wp_fractional_scale_v1`, `zwp_linux_dmabuf_v1`, and `zwlr_screencopy_manager_v1` v3 round-trips and Glow GPU capture paths continue working without regression.
+  - `init_dmabuf_global` signature (`pub fn init_dmabuf_global(&mut self, formats: Vec<DrmFormat>) -> DmabufGlobal`) stays unchanged for `main.rs` and `drm_backend.rs`.
+
+Drops:
+  - `zwlr_screencopy_frame_v1`: drop unconditional `linux_dmabuf` advertisement in headless/software mode when `state.dmabuf_global.is_none()` (preventing clients from picking an unsupported DMA-BUF target that always fails).
+
+Tests:
+  - `screencopy_viewporter_fractional_scale_and_dmabuf_roundtrip` in `components/tycho-compositor/src/capture.rs` (strengthened for `TASK-0058`):
+    1. Issue a v3 `capture_output` BEFORE `state.init_dmabuf_global(...)` and verify `buffer` + `buffer_done` arrive with `linux_dmabufs.is_empty()`; then call `state.init_dmabuf_global([Argb8888/Linear])` and verify subsequent v3 captures advertise `linux_dmabuf`.
+    2. Paint a 4-quadrant non-uniform BGRA pattern onto the mapped `xdg_toplevel` SHM buffer, request full capture and a sub-region capture strictly inside the bottom-right quadrant, and assert distinct quadrant colors in full capture and the exact bottom-right quadrant color at `(0, 0)` of the region capture.
+    3. Verify `AlreadyUsed` (second `copy` on an already-used frame) and `InvalidBuffer` (mismatched buffer dimensions) protocol errors, and verify `write_bgra_pixels_to_shm` flips rows when `flip_y == true`.
+  - `software_screencopy_composites_positioned_subsurfaces_and_popups_back_to_front` in `components/tycho-compositor/src/capture.rs`:
+    - Map a parent `wl_shm` `xdg_toplevel`, attach a child `wl_subsurface` placed above parent at `set_position(20, 15)` with a distinct solid color, attach a mapped `xdg_popup` at a distinct position with a third solid color, run `fulfill_pending_screencopies_software(true)`, and assert the captured SHM pixels show the parent color outside overlays, the subsurface color at `(20, 15)` (not `(0, 0)` and not overwritten by parent), and the popup color at the popup's positioned rect.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub fn supports_dmabuf_format' components/tycho-compositor/src/state.rs && grep -qE 'with_surface_tree_upward' components/tycho-compositor/src/capture.rs && grep -qE 'PopupManager::popups_for_surface' components/tycho-compositor/src/capture.rs && grep -qE 'fn software_screencopy_composites_positioned_subsurfaces_and_popups_back_to_front' components/tycho-compositor/src/capture.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2G: Decouple Screencopy Damage Across `capture`, `headless`/`winit` & `drm-kms` (`BUG-0029`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2G: Decouple immediate `zwlr_screencopy_frame_v1::copy` from `request_redraw()`, propagate real `render_damage` in `run_winit`, and gate `drm-kms` screencopy on active VT session and committed flip damage so `copy_with_damage` never busy-loops during VBlank/VT pause or fires prematurely (`BUG-0029`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/capture.rs
+  - components/tycho-compositor/src/main.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/capture.rs:390-450 (handle_copy_request)
+  - components/tycho-compositor/src/main.rs:135-152 (run_headless loop)
+  - components/tycho-compositor/src/main.rs:249-315,373-389 (run_winit WinitEvent::Redraw and outer loop)
+  - components/tycho-compositor/src/drm_backend.rs:470-564 (DrmScanoutTracker)
+  - components/tycho-compositor/src/drm_backend.rs:1075-1185,1379-1410 (render_and_queue_flip, DRM main loop)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/state.rs`, `src/shell.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn supports_dmabuf_format' components/tycho-compositor/src/state.rs && grep -qE 'with_surface_tree_upward' components/tycho-compositor/src/capture.rs
+
+[MUTATION_SPEC]
+Goal: Eliminate the DRM VBlank/VT-pause `copy_with_damage` spin-loop and stop immediate `copy()` or zero-damage `winit` redraws from prematurely triggering `copy_with_damage` captures or spurious KMS page-flips.
+
+Contract & Behavior:
+  1. **Decouple immediate `copy()` from scene damage (`capture.rs`):**
+     - In `handle_copy_request`, do **not** call `state.request_redraw()` when `!wait_for_damage`; immediate screencopy wakeups are tracked exclusively via `state.has_immediate_screencopy()` so immediate `copy()` neither triggers spurious KMS flips nor falsely fulfills pending `copy_with_damage` frames.
+  2. **Real `winit` damage propagation (`main.rs`):**
+     - In `run_winit`'s `WinitEvent::Redraw`, compute `let damaged = render_damage.as_ref().is_some_and(|rects| !rects.is_empty());` and invoke `state.fulfill_pending_screencopies_glow(backend.renderer(), damaged);` instead of hardcoding `true`.
+     - Retain `if state.take_needs_redraw() || state.has_immediate_screencopy() { backend.borrow().window().request_redraw(); }` in `run_winit`'s outer loop and `let damaged = bootstrap.state.take_needs_redraw(); bootstrap.state.fulfill_pending_screencopies_software(damaged);` in `run_headless`.
+  3. **Active-VT and committed-flip screencopy gating (`drm_backend.rs`):**
+     - On `DrmScanoutTracker` (compiled under `#[cfg(any(feature = "drm-kms", test))]`), add `fn screencopy_dispatch(&self, flip_damaged: bool, has_immediate: bool) -> Option<bool>`:
+       - Returns `None` whenever `!self.session_active` (VT paused — never invoke `GlowRenderer` screencopy on an inactive VT).
+       - Returns `Some(true)` when `self.session_active && flip_damaged` (a KMS flip actually rendered and consumed scene damage).
+       - Returns `Some(false)` when `self.session_active && !flip_damaged && has_immediate` (allows immediate `copy()` during VBlank wait without falsely fulfilling `copy_with_damage`).
+       - Returns `None` when `self.session_active && !flip_damaged && !has_immediate` (prevents `copy_with_damage` busy-looping while `pending_vblank == true`).
+     - Update `DrmRuntime::render_and_queue_flip(&mut self) -> bool` to return `true` only when `queue_buffer` succeeds and `render_damage.as_ref().is_some_and(|rects| !rects.is_empty())` (consuming `take_needs_redraw()`), and `false` otherwise.
+     - In `run_drm_compositor`'s main loop: compute `let flip_damaged = if runtime.tracker.can_commit(runtime.bootstrap.state.needs_redraw()) { runtime.render_and_queue_flip() } else { false };`, and invoke `runtime.bootstrap.state.fulfill_pending_screencopies_glow(&mut runtime.renderer, sc_damaged)` **only** when `runtime.tracker.screencopy_dispatch(flip_damaged, runtime.bootstrap.state.has_immediate_screencopy())` returns `Some(sc_damaged)`.
+
+Must still work:
+  - Immediate `copy()` captures still fulfill promptly across `headless`, `winit`, and active-VT `drm-kms`, and existing DRM VBlank `FramePacer` / VT-switch / hotplug unit tests continue passing.
+
+Drops: none
+
+Tests:
+  - `screencopy_copy_with_damage_waits_for_scene_damage_and_ignores_immediate_copy` in `components/tycho-compositor/src/capture.rs`:
+    - Map an SHM `xdg_toplevel`, clear `state.take_needs_redraw()`, submit both a `copy_with_damage` frame (A) and an immediate `copy` frame (B); assert `!state.needs_redraw()` after both requests; run `fulfill_pending_screencopies_software(state.take_needs_redraw())` -> assert frame B emits `ready` while frame A remains pending (neither `ready` nor `failed`); then commit new surface damage (`needs_redraw() == true`) and run `fulfill_pending_screencopies_software(state.take_needs_redraw())` -> assert frame A emits `damage` and `ready`.
+  - `drm_scanout_tracker_gates_screencopy_on_vt_pause_and_vblank` in `components/tycho-compositor/src/drm_backend.rs`:
+    - Verify `DrmScanoutTracker::screencopy_dispatch`: while active during an in-flight VBlank (`on_flip_queued()`), `(false, false) -> None`, `(false, true) -> Some(false)`, `(true, false) -> Some(true)`; after `on_pause_session()`, `(true, true) -> None` and `(false, true) -> None`; after `on_activate_session()`, `(true, false) -> Some(true)` and `(false, true) -> Some(false)`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'fn screencopy_dispatch' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn screencopy_copy_with_damage_waits_for_scene_damage_and_ignores_immediate_copy' components/tycho-compositor/src/capture.rs && grep -qE 'fn drm_scanout_tracker_gates_screencopy_on_vt_pause_and_vblank' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2H: Persist `OnDemand` Layer Focus, Enforce Already-Mapped Z-Order & Track Per-Button Drag Suppression (`BUG-0030`, `BUG-0033`, `BUG-0034`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2H: Persist `KeyboardInteractivity::OnDemand` layer focus across commits (`BUG-0030`), re-apply z-order in `sync_active_workspace_space` and raise floating windows on `poll_ipc` focus (`BUG-0033`), and track `suppressed_pointer_buttons` per button during `floating_drag` (`BUG-0034`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:135-150 (TychoCompositorState focus/drag/z-order fields)
+  - components/tycho-compositor/src/state.rs:320-441 (exclusive_layer_surface, map_toplevel_with_fullscreen, unmap_toplevel)
+  - components/tycho-compositor/src/state.rs:442-696 (z-order helpers, sync_active_workspace_space, arrange_layers_and_resnap, refresh_keyboard_focus, apply_action)
+  - components/tycho-compositor/src/state.rs:785-1050 (focus_on_demand_layer_surface, handle_pointer_button, handle_touch_down)
+  - components/tycho-compositor/src/state.rs:1295-1348 (poll_ipc)
+  - components/tycho-compositor/src/shell.rs:93-115,314-331 (CompositorHandler::commit layer hook, WlrLayerShellHandler::layer_destroyed)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/capture.rs`, `src/virtual_input.rs`, `src/main.rs`, `src/drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn supports_dmabuf_format' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Keep `OnDemand` layer surfaces focused across subsequent `wl_surface.commit`s until explicitly cleared or overridden, keep `Tiled -> Floating -> Fullscreen` stacking deterministic when new windows map or IPC focuses floating windows, and eliminate stuck client buttons and orphan pointer releases across multi-button chords and cancelled drags.
+
+Contract & Behavior:
+  1. **`KeyboardInteractivity::OnDemand` layer focus persistence (`BUG-0030`, `state.rs`, `shell.rs`):**
+     - Add `on_demand_layer_focus: Option<WlSurface>` to `TychoCompositorState` (initialized to `None`).
+     - In `focus_on_demand_layer_surface(&mut self, surface: WlSurface)`: if `self.exclusive_layer_surface().is_some()`, return without modifying `on_demand_layer_focus`; otherwise set `self.on_demand_layer_focus = Some(surface)` and delegate to `self.refresh_keyboard_focus()`.
+     - In `refresh_keyboard_focus(&mut self)`:
+       - Validate `self.on_demand_layer_focus` against `layer_map_for_output(&self.output)`; clear it to `None` if the surface is no longer mapped on `self.output` or its cached `keyboard_interactivity != KeyboardInteractivity::OnDemand`.
+       - Select keyboard focus in priority order: (1) `exclusive_layer_surface()` (`Overlay`/`Top` with `Exclusive`), (2) live `self.on_demand_layer_focus` (with all `xdg_toplevel`s deactivated), (3) active workspace's focused `xdg_toplevel` (with only that toplevel `Activated`).
+     - Clear `self.on_demand_layer_focus = None` whenever desktop focus transitions away from the `OnDemand` layer: clicking or touching a `Space` window (`handle_pointer_button`, `handle_touch_down`), mapping a new `xdg_toplevel` on the active workspace (`map_toplevel_with_fullscreen`), changing active workspace or focused window in `apply_action`, or changing active workspace or focused window in `poll_ipc`. Layer unmap (`layer_destroyed` in `shell.rs`) and changing `keyboard_interactivity` away from `OnDemand` on commit clear it automatically via `arrange_layers_and_resnap` -> `refresh_keyboard_focus()`.
+  2. **Deterministic already-mapped z-order & IPC floating raise (`BUG-0033`, `state.rs`):**
+     - Call `self.reapply_active_workspace_z_order()` at the end of `sync_active_workspace_space(&mut self)` so newly mapped `Tiled` windows never render above already-mapped `Floating` or `Fullscreen` windows on the active workspace.
+     - In `poll_ipc(&mut self)`: when `focus_changed`, if `self.workspaces.focused_window()` is `Some(tile_id)` with `WindowMode::Floating(_)`, promote `tile_id` to the back (top) of `self.floating_z_order`, and call `self.reapply_active_workspace_z_order()` even when `!workspace_changed && !geometry_changed`.
+  3. **Per-button `floating_drag` suppression tracking (`BUG-0034`, `state.rs`):**
+     - Add `suppressed_pointer_buttons: HashSet<u32>` to `TychoCompositorState` (initialized empty).
+     - In `handle_pointer_button`:
+       - On `ButtonState::Pressed`: if `self.floating_drag.is_some()`, suppress delivery to clients and insert `button_code` into `self.suppressed_pointer_buttons`; else if `Meta + BTN_LEFT` starts `self.floating_drag = Some(...)`, suppress delivery to clients and insert `button_code` into `self.suppressed_pointer_buttons`; otherwise forward normally without inserting into `self.suppressed_pointer_buttons`.
+       - On `ButtonState::Released`: if `self.floating_drag.is_some() && (button_code == BTN_LEFT || !self.input_router.is_pointer_dragging())`, clear `self.floating_drag = None`; then suppress the release to clients **if and only if** `self.suppressed_pointer_buttons.remove(&button_code)` returns `true`.
+
+Must still work:
+  - `Exclusive` layer surfaces (`Overlay`/`Top`) continue taking immediate priority over both `OnDemand` layers and `Space` windows.
+  - Existing `seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags`, `workspace_sync_preserves_tiled_floating_fullscreen_z_order`, and `layer_shell_render_order_and_bottom_background_hit_testing` tests continue passing.
+
+Drops: none
+
+Tests:
+  - `on_demand_layer_focus_persists_across_layer_commits_until_cleared` in `components/tycho-compositor/src/shell.rs`:
+    - Map a `Space` `xdg_toplevel` and an `OnDemand` `Top` layer surface, click the `OnDemand` layer surface -> verify seat keyboard focus is the layer surface and the toplevel is deactivated; send another `wl_surface.commit()` on the layer surface -> verify keyboard focus remains on the layer surface; click the `Space` toplevel -> verify focus returns to the toplevel (`Activated`); click the `OnDemand` layer again and either destroy it or change interactivity to `None` + commit -> verify focus returns to the toplevel (`Activated`).
+  - `already_mapped_z_order_and_ipc_float_raise_remain_deterministic` in `components/tycho-compositor/src/state.rs`:
+    - Map a `Fullscreen` window and a `Floating` window on workspace 1, then map a new `Tiled` window onto workspace 1 without switching workspaces -> assert `space.elements()` back-to-front order is `[Tiled, Floating, Fullscreen]`; then map two overlapping `Floating` windows and issue an `IpcServer` `FocusWindow` command to focus the lower floating window -> assert `poll_ipc()` promotes it to the top of `space.elements()`.
+  - `floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel` in `components/tycho-compositor/src/state.rs`:
+    - (a) Press `BTN_RIGHT` (forwarded to client), start `Meta + BTN_LEFT` floating drag (`BTN_LEFT` press suppressed), release `BTN_RIGHT` while still holding `BTN_LEFT` -> verify client receives `BTN_RIGHT` release (not stuck) while drag stays active, then release `BTN_LEFT` -> verify `BTN_LEFT` release is suppressed.
+    - (b) Start a `Meta + BTN_LEFT` floating drag, cancel it via `CompositorAction::SwitchWorkspace(2)` (and switch back), then release `BTN_LEFT` -> verify zero orphan `BTN_LEFT` release is delivered to the client.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'on_demand_layer_focus' components/tycho-compositor/src/state.rs && grep -qE 'suppressed_pointer_buttons' components/tycho-compositor/src/state.rs && grep -qE 'fn on_demand_layer_focus_persists_across_layer_commits_until_cleared' components/tycho-compositor/src/shell.rs && grep -qE 'fn already_mapped_z_order_and_ipc_float_raise_remain_deterministic' components/tycho-compositor/src/state.rs && grep -qE 'fn floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2I: Virtual Keyboard XKB Keymap/Modifier Propagation & Virtual Pointer Axis Timestamp (`BUG-0031`, `BUG-0036`, `TASK-0058`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 2I: Parse and install `zwp_virtual_keyboard_v1` XKB keymap fd and propagate depressed/latched/locked/group modifiers into seat XKB + focused client + `InputRouter` (`BUG-0031`), preserve `zwlr_virtual_pointer_v1` axis timestamps when `AxisSource` arrives first (`BUG-0036`), and close remaining Phase 2 virtual-input test blind spots (`TASK-0058`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/virtual_input.rs
+  - components/tycho-compositor/src/state.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/virtual_input.rs:1-370 (VirtualKeyboardData, VirtualPointerData, ZwpVirtualKeyboardV1 & ZwlrVirtualPointerV1 Dispatch impls)
+  - components/tycho-compositor/src/virtual_input.rs:767-1068 (virtual_keyboard_pointer_and_touch_route_through_unified_seat)
+  - components/tycho-compositor/src/state.rs:716-784 (process_seat_key_input)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not add new Cargo dependencies (`smithay::input::keyboard::xkb` is already re-exported). Do not modify `Cargo.toml`, `Cargo.lock`, `src/capture.rs`, `src/shell.rs`, `src/main.rs`, `src/drm_backend.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'on_demand_layer_focus' components/tycho-compositor/src/state.rs && grep -qE 'suppressed_pointer_buttons' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Make `zwp_virtual_keyboard_v1` honor real client-uploaded XKB keymaps and depressed/latched/locked/group modifiers end-to-end (including across subsequent `process_seat_key_input` calls) and ensure `zwlr_virtual_pointer_v1` scroll events preserve real timestamps regardless of `axis_source` ordering.
+
+Contract & Behavior:
+  1. **Parse and install `zwp_virtual_keyboard_v1` keymap fd (`BUG-0031`, `virtual_input.rs`):**
+     - In `zwp_virtual_keyboard_v1::Request::Keymap { format, fd, size }`: reject `format != wl_keyboard::KeymapFormat::XkbV1 as u32`, `size == 0`, or oversized payloads (`> 4 * 1024 * 1024` bytes) without marking the virtual keyboard initialized.
+     - Rewind `File::from(fd)` to offset 0 (best-effort `seek(SeekFrom::Start(0))`), read up to `size` bytes, strip trailing NUL (`\0`) bytes, decode UTF-8, and install onto the seat's `KeyboardHandle` via `keyboard.set_keymap_from_string(state, keymap_text)` (which compiles via `xkbcommon`, updates the seat XKB state, and sends the updated `wl_keyboard.keymap` to focused clients).
+     - Mark `VirtualKeyboardData` initialized **only** when `set_keymap_from_string` returns `Ok(())`; malformed keymaps leave `keymap_initialized == false` so subsequent `Key`/`Modifiers` requests post `zwp_virtual_keyboard_v1::Error::NoKeymap`.
+  2. **Propagate depressed, latched, locked & group modifiers (`BUG-0031`, `state.rs`, `virtual_input.rs`):**
+     - Add `pub fn apply_virtual_keyboard_modifiers(&mut self, mods_depressed: u32, mods_latched: u32, mods_locked: u32, group: u32)` on `TychoCompositorState` (`state.rs`) and call it from `zwp_virtual_keyboard_v1::Request::Modifiers` (after verifying `keymap_initialized`, posting `Error::NoKeymap` if uninitialized):
+       - Inside `keyboard.with_xkb_state(self, |ctx| ...)`, clamp/validate `group` against `num_layouts()` and call `xkb.state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, effective_group)` to compute a fresh `ModifiersState` via `ModifiersState::update_with(&xkb.state)`.
+       - Call `keyboard.set_modifier_state(new_mods)` and then re-apply `xkb.state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, effective_group)` inside `with_xkb_state` so `mods_latched` and `effective_group` remain intact in the live `xkb.state` across subsequent `process_seat_key_input` calls (and `caps_lock`/`num_lock`/`logo`/`shift`/`ctrl`/`alt` are not overwritten by stale seat state).
+       - Broadcast `wl_keyboard.modifiers` to `keyboard.current_focus()` via `smithay::input::keyboard::KeyboardTarget::modifiers(&focus, &seat, self, new_mods, SERIAL_COUNTER.next_serial())`.
+       - Sync `self.input_router.update_modifiers(...)` from `new_mods` and broadcast any resulting `IpcEvent::ModifierLockChanged`.
+  3. **Preserve `zwlr_virtual_pointer_v1` axis timestamp after `AxisSource` (`BUG-0036`, `virtual_input.rs`):**
+     - In `VirtualPointerData`, track whether a real timestamp has been recorded for the pending axis frame (e.g., `has_timestamp: bool`) so `Request::AxisSource` initializes a frame without permanently freezing `frame.time = 0`; when a subsequent `Request::Axis`, `Request::AxisDiscrete`, or `Request::AxisStop` arrives before `Request::Frame`, update `frame.time = time` and mark `has_timestamp = true`.
+  4. **Existing test compatibility (`virtual_input.rs`):**
+     - Update `virtual_keyboard_pointer_and_touch_route_through_unified_seat` to write a real valid XKB keymap string (compiled via `smithay::input::keyboard::xkb::Keymap::new_from_names` and rewound to byte 0) into the keymap fd instead of the dummy `b"xkb_keymap { };\0"`.
+
+Must still work:
+  - Physical keyboard input via `process_seat_key_input`, `Meta + WASD` chord interception, `zwlr_virtual_pointer_v1` motion/button/frame routing, and `wl_touch` seat routing continue working without regression.
+
+Drops:
+  - `zwp_virtual_keyboard_v1`: drop placeholder acceptance of syntactically invalid dummy keymap strings (e.g. `xkb_keymap { };`); valid XKB v1 keymaps are now required per protocol.
+
+Tests:
+  - `virtual_keyboard_keymap_modifiers_no_keymap_and_pointer_axis_timestamp` in `components/tycho-compositor/src/virtual_input.rs`:
+    1. Sending `vk.key(...)` or `vk.modifiers(...)` before a valid keymap (including after uploading a malformed keymap fd) triggers `zwp_virtual_keyboard_v1::Error::NoKeymap`.
+    2. Uploading a valid XKB v1 keymap fd succeeds and delivers `wl_keyboard.keymap` to the focused client.
+    3. Sending `vk.modifiers(logo_mask, 0, caps_lock_mask, 0)` delivers matching `wl_keyboard.modifiers` (`mods_depressed`, `mods_locked`) to the focused client, updates `state.input_router.modifiers()` (`logo == true, caps_lock == true`), and a subsequent `vk.key(time, EVDEV_RIGHT, 1)` triggers `CompositorAction::MoveTile(Right)` while preserving `caps_lock == true`.
+    4. Sending `vp.axis_source(Wheel)` followed by `vp.axis(4242, VerticalScroll, 15.0)` and `vp.frame()` delivers `wl_pointer.axis` to the focused client with `time == 4242` (not `0`).
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub fn apply_virtual_keyboard_modifiers' components/tycho-compositor/src/state.rs && grep -qE 'set_keymap_from_string' components/tycho-compositor/src/virtual_input.rs && grep -qE 'fn virtual_keyboard_keymap_modifiers_no_keymap_and_pointer_axis_timestamp' components/tycho-compositor/src/virtual_input.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
