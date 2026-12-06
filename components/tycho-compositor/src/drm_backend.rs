@@ -34,6 +34,8 @@ pub enum DrmBackendError {
     UdevInit(String),
     #[error("no primary DRM GPU device found on active seat")]
     NoPrimaryGpu,
+    #[error("no connected DRM connector with a compatible CRTC and mode found")]
+    NoConnectedOutput,
     #[error("failed to initialize DRM device: {0}")]
     DrmDevice(String),
     #[error("failed to initialize GBM device: {0}")]
@@ -48,6 +50,34 @@ pub enum DrmBackendError {
     CompositorInit(#[from] CompositorInitError),
     #[error("DRM event loop failed: {0}")]
     EventLoop(String),
+}
+
+/// Resolves the Unix-domain IPC socket path for the DRM/KMS backend:
+/// returns `explicit` when `Some`, otherwise `$XDG_RUNTIME_DIR/tycho-compositor.sock`
+/// when `XDG_RUNTIME_DIR` is non-empty, falling back to a process-scoped path inside
+/// [`std::env::temp_dir`].
+pub fn resolve_drm_ipc_socket_path(explicit: Option<PathBuf>) -> PathBuf {
+    resolve_drm_ipc_socket_path_with_env(
+        explicit,
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        std::process::id(),
+    )
+}
+
+fn resolve_drm_ipc_socket_path_with_env(
+    explicit: Option<PathBuf>,
+    xdg_runtime_dir: Option<&std::ffi::OsStr>,
+    pid: u32,
+) -> PathBuf {
+    if let Some(path) = explicit {
+        return path;
+    }
+    if let Some(runtime_dir) = xdg_runtime_dir {
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir).join("tycho-compositor.sock");
+        }
+    }
+    std::env::temp_dir().join(format!("tycho-compositor-{pid}.sock"))
 }
 
 /// Selects the best hardware display mode from `modes` given optional target dimensions
@@ -121,6 +151,18 @@ pub fn select_best_drm_mode(
     }
 }
 
+/// Selects the winning [`DrmModeCandidate`] via [`select_best_drm_mode`] and returns
+/// its exact index in `modes` so callers can map back to the corresponding hardware
+/// `drm::control::Mode` deterministically.
+pub fn select_drm_mode_index(
+    modes: &[DrmModeCandidate],
+    target_px: Option<(u32, u32)>,
+    target_mhz: Option<u32>,
+) -> Option<usize> {
+    let selected = select_best_drm_mode(modes, target_px, target_mhz)?;
+    modes.iter().position(|candidate| *candidate == selected)
+}
+
 fn fallback_preferred_mode(modes: &[DrmModeCandidate]) -> Option<DrmModeCandidate> {
     modes
         .iter()
@@ -132,38 +174,482 @@ const fn pixel_area(size_px: (u32, u32)) -> u64 {
     (size_px.0 as u64) * (size_px.1 as u64)
 }
 
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotplugDecision {
+    ReconfigureNow,
+    DeferUntilActivate,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActivateDecision {
+    ResetExistingBuffers,
+    ReconfigureScanout,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconfigureReason {
+    ActiveHotplug,
+    FailedCommitRecovery,
+    SessionActivate,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnchangedScanoutAction {
+    /// Active-session hotplug with identical connector/CRTC/mode: preserve swapchain
+    /// buffers and any in-flight `pending_fb` / `pending_vblank`.
+    PreserveInFlightFlip,
+    /// Recovery after a failed modeset `commit()` where connector/CRTC/mode still match:
+    /// re-read kernel CRTC state (`DrmSurface::reset_state()`) without churning allocations,
+    /// falling back to a full rebuild only if `reset_state()` errors.
+    RefreshSurfaceState,
+    /// Post-VT-switch activation with identical connector/CRTC/mode: reset `DrmSurface`
+    /// CRTC state, clear any pre-pause `pending_fb`, and reset swapchain buffers.
+    ResetAfterVtSwitch,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+const fn unchanged_scanout_action(reason: ReconfigureReason) -> UnchangedScanoutAction {
+    match reason {
+        ReconfigureReason::ActiveHotplug => UnchangedScanoutAction::PreserveInFlightFlip,
+        ReconfigureReason::FailedCommitRecovery => UnchangedScanoutAction::RefreshSurfaceState,
+        ReconfigureReason::SessionActivate => UnchangedScanoutAction::ResetAfterVtSwitch,
+    }
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextBufferFailureKind {
+    /// `next_buffer()` failed before storing a new `self.next_fb` slot (preserving whatever
+    /// `next_fb` state was already present).
+    BeforeSlotCached,
+    /// `next_buffer()` failed during `slot.export()` after `GbmBufferedSurface` already stored
+    /// `self.next_fb = Some(slot)` (`GbmBufferedSurfaceError::AsDmabufError`).
+    AfterSlotCached,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QueueBufferOutcome {
+    /// `queue_buffer()` succeeded; `next_fb` was consumed.
+    Queued,
+    /// `queue_buffer()` returned `DrmError::DeviceInactive` before `self.next_fb.take()`,
+    /// leaving `next_fb` cached in `GbmBufferedSurface`.
+    RejectedBeforeTake,
+    /// `queue_buffer()` took `next_fb` and failed during `submit()` (`commit` or `page_flip`).
+    SubmitFailedAfterTake,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlipSubmitFailureAction {
+    /// Device was inactive before `next_fb` was consumed; keep cached buffer and back off.
+    BackoffOnly,
+    /// `page_flip()` failed while `commit_pending()` was `false`; refresh CRTC state via
+    /// `DrmSurface::reset_state()` (falling back to `reconfigure_scanout` if `reset_state()` fails).
+    ResetSurfaceStateOrReconfigure,
+    /// Full modeset `commit()` itself failed (`commit_pending()` was `true`); re-probe
+    /// connectors/modes via `reconfigure_scanout`.
+    ReconfigureScanout,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+const fn flip_submit_failure_action(
+    outcome: QueueBufferOutcome,
+    was_modeset_commit: bool,
+) -> FlipSubmitFailureAction {
+    match outcome {
+        QueueBufferOutcome::Queued | QueueBufferOutcome::RejectedBeforeTake => {
+            FlipSubmitFailureAction::BackoffOnly
+        }
+        QueueBufferOutcome::SubmitFailedAfterTake => {
+            if was_modeset_commit {
+                FlipSubmitFailureAction::ReconfigureScanout
+            } else {
+                FlipSubmitFailureAction::ResetSurfaceStateOrReconfigure
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UdevEventKind {
+    Added,
+    Changed,
+    Removed,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UdevEventAction {
+    Ignore,
+    Hotplug,
+    PrimaryDeviceRemoved,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+fn classify_udev_device_event<D: Eq>(
+    kind: UdevEventKind,
+    event_device_id: D,
+    active_drm_device_id: D,
+    has_scanout: bool,
+) -> UdevEventAction {
+    let is_primary = event_device_id == active_drm_device_id;
+    match kind {
+        UdevEventKind::Added => {
+            if is_primary || !has_scanout {
+                UdevEventAction::Hotplug
+            } else {
+                UdevEventAction::Ignore
+            }
+        }
+        UdevEventKind::Changed => {
+            if is_primary {
+                UdevEventAction::Hotplug
+            } else {
+                UdevEventAction::Ignore
+            }
+        }
+        UdevEventKind::Removed => {
+            if is_primary {
+                UdevEventAction::PrimaryDeviceRemoved
+            } else {
+                UdevEventAction::Ignore
+            }
+        }
+    }
+}
+
+/// Abstracts the three `GbmBufferedSurface` / `DrmSurface` operations required to safely
+/// resume an existing scanout surface after `SessionEvent::ActivateSession`.
+#[cfg(any(feature = "drm-kms", test))]
+trait VtSwitchSurfaceReset {
+    type StateError: std::fmt::Display;
+    type FrameError: std::fmt::Display;
+
+    fn has_cached_next_buffer(&self) -> bool;
+    fn reset_drm_surface_state(&self) -> Result<(), Self::StateError>;
+    fn clear_pending_frame(&mut self) -> Result<(), Self::FrameError>;
+    fn reset_swapchain_buffers(&mut self);
+}
+
+/// Resets an existing scanout surface in place after a VT switch:
+/// 1. Bails out to full rebuild if `next_buffer()` left an unqueued `next_fb` cached
+///    (since `reset_buffers()` would clear the swapchain out from under `next_fb`).
+/// 2. Calls `surface().reset_state()` so `DrmSurface` re-evaluates CRTC state modified
+///    by another VT after `drm.activate(false)`, falling back to full rebuild on error.
+/// 3. Calls `frame_submitted()` to clear any interrupted pre-pause `pending_fb` whose
+///    VBlank never arrived while paused (falling back to full rebuild on error), then
+///    `reset_buffers()` to zero buffer ages.
+#[cfg(any(feature = "drm-kms", test))]
+fn try_reset_scanout_after_vt_switch<S: VtSwitchSurfaceReset>(scanout: &mut Option<S>) -> bool {
+    let keep_existing = match scanout.as_mut() {
+        None => false,
+        Some(active) if active.has_cached_next_buffer() => false,
+        Some(active) => match active.reset_drm_surface_state() {
+            Ok(()) => match active.clear_pending_frame() {
+                Ok(()) => {
+                    active.reset_swapchain_buffers();
+                    true
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "failed to clear pending GBM frame after session activation; rebuilding scanout"
+                    );
+                    false
+                }
+            },
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "failed to reset DRM surface state after session activation; rebuilding scanout"
+                );
+                false
+            }
+        },
+    };
+    if !keep_existing {
+        *scanout = None;
+    }
+    keep_existing
+}
+
+/// Tracks whether `GbmBufferedSurface::next_buffer()` has cached an unqueued `next_fb` slot.
+///
+/// In Smithay 0.7, `next_buffer()` caches `next_fb` (even if `slot.export()` fails with
+/// `AsDmabufError`) until `queue_buffer()` reaches `self.next_fb.take()`, while `reset_buffers()`
+/// clears the `Swapchain` without clearing `next_fb`. Tracking exact cached-slot transitions
+/// prevents calling `reset_buffers()` over a cached `next_fb` and forces damage `age = 0` when
+/// retrying a cached buffer after a mid-frame failure.
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ScanoutBufferState {
+    cached_next_buffer: bool,
+    failed_on_cached_buffer: bool,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+impl ScanoutBufferState {
+    const fn new() -> Self {
+        Self {
+            cached_next_buffer: false,
+            failed_on_cached_buffer: false,
+        }
+    }
+
+    const fn has_cached_next_buffer(&self) -> bool {
+        self.cached_next_buffer
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    fn on_next_buffer_acquired(&mut self, reported_age: u8) -> usize {
+        self.cached_next_buffer = true;
+        if self.failed_on_cached_buffer {
+            0
+        } else {
+            usize::from(reported_age)
+        }
+    }
+
+    fn on_next_buffer_failed(&mut self, kind: NextBufferFailureKind) {
+        match kind {
+            NextBufferFailureKind::BeforeSlotCached => {
+                if self.cached_next_buffer {
+                    self.failed_on_cached_buffer = true;
+                }
+            }
+            NextBufferFailureKind::AfterSlotCached => {
+                self.cached_next_buffer = true;
+                self.failed_on_cached_buffer = true;
+            }
+        }
+    }
+
+    fn on_render_failed_before_queue(&mut self) {
+        self.failed_on_cached_buffer = self.cached_next_buffer;
+    }
+
+    fn on_queue_buffer_result(&mut self, outcome: QueueBufferOutcome) {
+        match outcome {
+            QueueBufferOutcome::Queued | QueueBufferOutcome::SubmitFailedAfterTake => {
+                self.cached_next_buffer = false;
+                self.failed_on_cached_buffer = false;
+            }
+            QueueBufferOutcome::RejectedBeforeTake => {
+                self.failed_on_cached_buffer = self.cached_next_buffer;
+            }
+        }
+    }
+}
+
+/// Pure state coordinator for KMS scanout gating across VBlank page-flips,
+/// `libseat` VT switches (`PauseSession` / `ActivateSession`), `udev` hotplug
+/// events, and transient render/flip failures.
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DrmScanoutTracker {
+    pacer: crate::output_config::FramePacer,
+    session_active: bool,
+    has_scanout: bool,
+    pending_hotplug: bool,
+    last_render_failed: bool,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+impl DrmScanoutTracker {
+    const fn new(refresh_mhz: u32, has_scanout: bool) -> Self {
+        Self {
+            pacer: crate::output_config::FramePacer::new(refresh_mhz),
+            session_active: true,
+            has_scanout,
+            pending_hotplug: false,
+            last_render_failed: false,
+        }
+    }
+
+    fn can_commit(&self, needs_redraw: bool) -> bool {
+        self.session_active
+            && self.has_scanout
+            && needs_redraw
+            && self.pacer.decide_commit() == crate::output_config::CommitDecision::CommitNow
+    }
+
+    fn next_dispatch_timeout(
+        &self,
+        needs_redraw: bool,
+        idle_poll: std::time::Duration,
+    ) -> std::time::Duration {
+        if self.can_commit(needs_redraw) && !self.last_render_failed {
+            std::time::Duration::ZERO
+        } else {
+            idle_poll
+        }
+    }
+
+    fn on_flip_queued(&mut self) -> u64 {
+        self.last_render_failed = false;
+        self.pacer.mark_commit_scheduled()
+    }
+
+    fn on_flip_failed(&mut self) {
+        self.last_render_failed = true;
+    }
+
+    fn on_vblank(&mut self) {
+        self.last_render_failed = false;
+        self.pacer.on_vblank();
+    }
+
+    fn on_pause_session(&mut self) {
+        self.session_active = false;
+        self.last_render_failed = false;
+        self.pacer.on_vblank();
+    }
+
+    fn on_udev_hotplug(&mut self) -> HotplugDecision {
+        if self.session_active {
+            self.pending_hotplug = false;
+            HotplugDecision::ReconfigureNow
+        } else {
+            self.pending_hotplug = true;
+            HotplugDecision::DeferUntilActivate
+        }
+    }
+
+    fn on_activate_session(&mut self) -> ActivateDecision {
+        self.session_active = true;
+        self.last_render_failed = false;
+        self.pacer.on_vblank();
+        if self.pending_hotplug || !self.has_scanout {
+            self.pending_hotplug = false;
+            ActivateDecision::ReconfigureScanout
+        } else {
+            ActivateDecision::ResetExistingBuffers
+        }
+    }
+
+    /// Preserves any in-flight `pending_vblank` state when an active-session udev event
+    /// resolves to the exact same connector, CRTC, and hardware mode.
+    fn on_active_scanout_unchanged(&mut self) {
+        self.has_scanout = true;
+        self.last_render_failed = false;
+    }
+
+    fn on_scanout_reconfigured(&mut self, refresh_mhz: Option<u32>) {
+        self.last_render_failed = false;
+        match refresh_mhz {
+            Some(mhz) => {
+                self.has_scanout = true;
+                self.pacer = crate::output_config::FramePacer::new(mhz);
+            }
+            None => {
+                self.has_scanout = false;
+                self.pacer.on_vblank();
+            }
+        }
+    }
+
+    const fn vblank_period(&self) -> std::time::Duration {
+        self.pacer.vblank_period()
+    }
+}
+
+/// Selects a compatible CRTC for a connector, preferring its current CRTC when uncontested,
+/// then any compatible CRTC not currently bound to another connector's active encoder, and
+/// finally falling back to any compatible CRTC.
+#[cfg(any(feature = "drm-kms", test))]
+fn choose_crtc_avoiding_busy<C: Copy + Eq>(
+    current_crtc: Option<C>,
+    current_crtc_allowed: bool,
+    encoder_possible_crtcs: &[Vec<C>],
+    busy_crtcs: &[C],
+) -> Option<C> {
+    if let Some(crtc) = current_crtc {
+        if current_crtc_allowed && !busy_crtcs.contains(&crtc) {
+            return Some(crtc);
+        }
+    }
+
+    for possible in encoder_possible_crtcs {
+        if let Some(&free_crtc) = possible.iter().find(|crtc| !busy_crtcs.contains(crtc)) {
+            return Some(free_crtc);
+        }
+    }
+
+    if let Some(crtc) = current_crtc {
+        if current_crtc_allowed {
+            return Some(crtc);
+        }
+    }
+
+    encoder_possible_crtcs
+        .iter()
+        .flat_map(|possible| possible.iter().copied())
+        .next()
+}
+
 /// Runs the native TTY `DRM/KMS + GBM/EGL + libseat + libinput + udev` compositor backend.
 #[cfg(feature = "drm-kms")]
 pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendError> {
+    use std::os::fd::AsFd;
     use std::time::Duration;
 
-    use calloop::EventLoop;
-    use smithay::backend::allocator::gbm::GbmDevice;
-    use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent};
+    use calloop::generic::Generic;
+    use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
+    use smithay::backend::allocator::dmabuf::Dmabuf;
+    use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
+    use smithay::backend::allocator::Fourcc;
+    use smithay::backend::drm::{
+        DrmDevice, DrmDeviceFd, DrmError, DrmEvent, GbmBufferedSurface, GbmBufferedSurfaceError,
+    };
     use smithay::backend::egl::{EGLContext, EGLDisplay};
+    use smithay::backend::input::{
+        AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
+        PointerButtonEvent, PointerMotionEvent,
+    };
     use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
+    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
+    use smithay::backend::renderer::Bind;
     use smithay::backend::session::libseat::LibSeatSession;
     use smithay::backend::session::{Event as SessionEvent, Session};
-    use smithay::backend::udev::{primary_gpu, UdevBackend};
+    use smithay::backend::udev::{primary_gpu, UdevBackend, UdevEvent};
+    use smithay::desktop::layer_map_for_output;
+    use smithay::desktop::space::render_output;
+    use smithay::output::{Mode as SmithayOutputMode, Output};
+    use smithay::reexports::drm::control::{
+        connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
+    };
     use smithay::reexports::input::Libinput;
     use smithay::reexports::rustix::fs::OFlags;
-    use smithay::utils::DeviceFd;
+    use smithay::utils::{DeviceFd, Logical, Size};
 
-    use crate::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
-    use crate::output_config::{arrange_outputs, CommitDecision, FramePacer};
-    use crate::state::{init_headless_compositor, DEFAULT_REFRESH_MHZ};
+    use crate::output_config::arrange_outputs;
+    use crate::state::{init_headless_compositor, HeadlessBootstrap};
 
-    let arranged = arrange_outputs(&config.output_profiles)
+    const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
+
+    // Validate any configured output profiles up front so invalid scale/connector specs fail fast.
+    let _ = arrange_outputs(&config.output_profiles)
         .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
-    let (width, height, refresh_mhz) = arranged
-        .first()
-        .map(|o| (o.logical_rect.width, o.logical_rect.height, o.refresh_mhz))
-        .unwrap_or((
-            DEFAULT_OUTPUT_WIDTH,
-            DEFAULT_OUTPUT_HEIGHT,
-            DEFAULT_REFRESH_MHZ as u32,
-        ));
+
+    let (target_px, target_mhz, scale, preferred_connector) = match config.output_profiles.first() {
+        Some(profile) => (
+            Some(profile.physical_px),
+            Some(profile.refresh_mhz),
+            profile.scale,
+            Some(profile.connector.clone()),
+        ),
+        None => (None, None, 1.0, None),
+    };
 
     let (mut session, session_notifier) =
         LibSeatSession::new().map_err(|err| DrmBackendError::SessionInit(err.to_string()))?;
@@ -185,20 +671,258 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         })?;
     let drm_fd = DrmDeviceFd::new(DeviceFd::from(gpu_fd));
 
-    let (drm_device, drm_notifier) = DrmDevice::new(drm_fd.clone(), true)
+    let (mut drm_device, drm_notifier) = DrmDevice::new(drm_fd.clone(), true)
         .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
     let gbm_device =
         GbmDevice::new(drm_fd).map_err(|err| DrmBackendError::GbmInit(err.to_string()))?;
 
     // SAFETY: `gbm_device` is a valid, live GBM device opened through `libseat` and kept alive
     // for the lifetime of the EGL display and Glow renderer.
-    let egl_display = unsafe { EGLDisplay::new(gbm_device) }
+    let egl_display = unsafe { EGLDisplay::new(gbm_device.clone()) }
         .map_err(|err| DrmBackendError::EglInit(err.to_string()))?;
     let egl_context =
         EGLContext::new(&egl_display).map_err(|err| DrmBackendError::EglInit(err.to_string()))?;
     // SAFETY: `egl_context` is freshly created from `egl_display` and exclusively owned here.
-    let _renderer = unsafe { GlowRenderer::new(egl_context) }
+    let renderer = unsafe { GlowRenderer::new(egl_context) }
         .map_err(|err| DrmBackendError::RendererInit(err.to_string()))?;
+
+    struct SelectedDrmOutput {
+        connector: connector::Handle,
+        crtc: crtc::Handle,
+        drm_mode: DrmControlMode,
+        candidate: DrmModeCandidate,
+    }
+
+    fn sync_output_refresh(output: &Output, width: u32, height: u32, refresh_mhz: u32) {
+        let mode = SmithayOutputMode {
+            size: (width.max(1) as i32, height.max(1) as i32).into(),
+            refresh: i32::try_from(refresh_mhz).unwrap_or(i32::MAX),
+        };
+        output.change_current_state(Some(mode), None, None, None);
+        output.set_preferred(mode);
+    }
+
+    /// Drains any unread kernel DRM events from the non-blocking device fd after
+    /// scanout teardown or VT-switch reset so stale pre-reset `Event::PageFlip`
+    /// notifications cannot prematurely unlatch the next surface's `pending_fb`.
+    fn drain_stale_drm_events(drm: &DrmDevice) {
+        for _ in 0..64 {
+            match drm.receive_events() {
+                Ok(mut events) => {
+                    if events.next().is_none() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn resolve_connector_crtc(
+        drm: &DrmDevice,
+        res_handles: &smithay::reexports::drm::control::ResourceHandles,
+        conn_info: &connector::Info,
+        busy_crtcs: &[crtc::Handle],
+    ) -> Option<crtc::Handle> {
+        let (current_crtc, current_crtc_allowed) = match conn_info
+            .current_encoder()
+            .and_then(|enc| drm.get_encoder(enc).ok())
+        {
+            Some(enc_info) => match enc_info.crtc() {
+                Some(crtc) => {
+                    let allowed = res_handles
+                        .filter_crtcs(enc_info.possible_crtcs())
+                        .contains(&crtc);
+                    (Some(crtc), allowed)
+                }
+                None => (None, false),
+            },
+            None => (None, false),
+        };
+
+        let encoder_possible_crtcs: Vec<Vec<crtc::Handle>> = conn_info
+            .encoders()
+            .iter()
+            .filter_map(|&enc_handle| drm.get_encoder(enc_handle).ok())
+            .map(|enc_info| res_handles.filter_crtcs(enc_info.possible_crtcs()))
+            .collect();
+
+        choose_crtc_avoiding_busy(
+            current_crtc,
+            current_crtc_allowed,
+            &encoder_possible_crtcs,
+            busy_crtcs,
+        )
+    }
+
+    fn select_connected_drm_output(
+        drm: &DrmDevice,
+        target_px: Option<(u32, u32)>,
+        target_mhz: Option<u32>,
+        preferred_connector_name: Option<&str>,
+    ) -> Result<SelectedDrmOutput, DrmBackendError> {
+        let res_handles = drm
+            .resource_handles()
+            .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
+
+        let connector_infos: Vec<(connector::Handle, connector::Info)> = res_handles
+            .connectors()
+            .iter()
+            .filter_map(|&handle| {
+                drm.get_connector(handle, true)
+                    .ok()
+                    .map(|info| (handle, info))
+            })
+            .collect();
+
+        let mut fallback: Option<SelectedDrmOutput> = None;
+
+        for (connector_handle, conn_info) in &connector_infos {
+            if conn_info.state() != connector::State::Connected || conn_info.modes().is_empty() {
+                continue;
+            }
+
+            let busy_crtcs: Vec<crtc::Handle> = connector_infos
+                .iter()
+                .filter(|(other_handle, other_info)| {
+                    *other_handle != *connector_handle
+                        && other_info.state() == connector::State::Connected
+                })
+                .filter_map(|(_, other_info)| {
+                    let enc_handle = other_info.current_encoder()?;
+                    let enc_info = drm.get_encoder(enc_handle).ok()?;
+                    enc_info.crtc()
+                })
+                .collect();
+
+            let Some(crtc) = resolve_connector_crtc(drm, &res_handles, conn_info, &busy_crtcs)
+            else {
+                continue;
+            };
+
+            let hw_modes = conn_info.modes();
+            let candidates: Vec<DrmModeCandidate> = hw_modes
+                .iter()
+                .map(|mode| {
+                    let (w, h) = mode.size();
+                    let refresh_mhz = SmithayOutputMode::from(*mode).refresh.max(0) as u32;
+                    let preferred = mode.mode_type().contains(ModeTypeFlags::PREFERRED);
+                    DrmModeCandidate {
+                        size_px: (u32::from(w), u32::from(h)),
+                        refresh_mhz,
+                        preferred,
+                    }
+                })
+                .collect();
+
+            let Some(mode_idx) = select_drm_mode_index(&candidates, target_px, target_mhz) else {
+                continue;
+            };
+
+            let selected = SelectedDrmOutput {
+                connector: *connector_handle,
+                crtc,
+                drm_mode: hw_modes[mode_idx],
+                candidate: candidates[mode_idx],
+            };
+
+            let conn_name = format!(
+                "{}-{}",
+                conn_info.interface().as_str(),
+                conn_info.interface_id()
+            );
+            if preferred_connector_name.is_some_and(|wanted| wanted == conn_name) {
+                return Ok(selected);
+            }
+            if fallback.is_none() {
+                fallback = Some(selected);
+            }
+        }
+
+        fallback.ok_or(DrmBackendError::NoConnectedOutput)
+    }
+
+    type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
+
+    struct ActiveScanout {
+        gbm_surface: ScanoutSurface,
+        buffer_state: ScanoutBufferState,
+        connector: connector::Handle,
+        crtc: crtc::Handle,
+        drm_mode: DrmControlMode,
+    }
+
+    impl VtSwitchSurfaceReset for ActiveScanout {
+        type StateError = DrmError;
+        type FrameError = String;
+
+        fn has_cached_next_buffer(&self) -> bool {
+            self.buffer_state.has_cached_next_buffer()
+        }
+
+        fn reset_drm_surface_state(&self) -> Result<(), Self::StateError> {
+            self.gbm_surface.surface().reset_state()
+        }
+
+        fn clear_pending_frame(&mut self) -> Result<(), Self::FrameError> {
+            self.gbm_surface
+                .frame_submitted()
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        }
+
+        fn reset_swapchain_buffers(&mut self) {
+            self.gbm_surface.reset_buffers();
+            self.buffer_state.reset();
+        }
+    }
+
+    fn build_gbm_scanout_surface(
+        drm: &mut DrmDevice,
+        gbm_device: &GbmDevice<DrmDeviceFd>,
+        renderer: &GlowRenderer,
+        selected: &SelectedDrmOutput,
+    ) -> Result<ActiveScanout, DrmBackendError> {
+        let drm_surface = drm
+            .create_surface(selected.crtc, selected.drm_mode, &[selected.connector])
+            .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
+        let allocator = GbmAllocator::new(
+            gbm_device.clone(),
+            GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+        );
+        let renderer_formats = Bind::<Dmabuf>::supported_formats(renderer).unwrap_or_default();
+        let gbm_surface = GbmBufferedSurface::new(
+            drm_surface,
+            allocator,
+            &[
+                Fourcc::Abgr8888,
+                Fourcc::Xbgr8888,
+                Fourcc::Argb8888,
+                Fourcc::Xrgb8888,
+            ],
+            renderer_formats,
+        )
+        .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
+
+        Ok(ActiveScanout {
+            gbm_surface,
+            buffer_state: ScanoutBufferState::new(),
+            connector: selected.connector,
+            crtc: selected.crtc,
+            drm_mode: selected.drm_mode,
+        })
+    }
+
+    let initial_selected = select_connected_drm_output(
+        &drm_device,
+        target_px,
+        target_mhz,
+        preferred_connector.as_deref(),
+    )?;
+    let (chosen_w, chosen_h) = initial_selected.candidate.size_px;
+    let chosen_refresh_mhz = initial_selected.candidate.refresh_mhz;
+    let initial_scanout =
+        build_gbm_scanout_surface(&mut drm_device, &gbm_device, &renderer, &initial_selected)?;
 
     let mut libinput_context =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.into());
@@ -207,14 +931,293 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         .map_err(|()| DrmBackendError::InputInit(format!("failed to assign seat `{seat_name}`")))?;
     let libinput_backend = LibinputInputBackend::new(libinput_context.clone());
 
-    let mut bootstrap = init_headless_compositor(width, height, config.ipc_socket_path)?;
-    let mut drm_loop: EventLoop<DrmRuntime> =
+    let ipc_socket_path = resolve_drm_ipc_socket_path(config.ipc_socket_path);
+    let mut bootstrap = init_headless_compositor(chosen_w, chosen_h, ipc_socket_path)?;
+    bootstrap.state.resize_output(chosen_w, chosen_h, scale);
+    sync_output_refresh(
+        &bootstrap.state.output,
+        chosen_w,
+        chosen_h,
+        chosen_refresh_mhz,
+    );
+
+    let wayland_loop_fd = bootstrap
+        .event_loop
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
+
+    struct DrmRuntime {
+        // Fields are ordered top-to-bottom in reverse initialization order so Rust's
+        // top-to-bottom field drop tears down GBM/DRM surfaces and Wayland state before
+        // `GlowRenderer` -> `EGLDisplay` -> `GbmDevice` -> `DrmDevice`.
+        scanout: Option<ActiveScanout>,
+        bootstrap: HeadlessBootstrap,
+        renderer: GlowRenderer,
+        _egl_display: EGLDisplay,
+        gbm_device: GbmDevice<DrmDeviceFd>,
+        drm: DrmDevice,
+        libinput: Libinput,
+        tracker: DrmScanoutTracker,
+        target_px: Option<(u32, u32)>,
+        target_mhz: Option<u32>,
+        scale: f64,
+        preferred_connector: Option<String>,
+    }
+
+    impl DrmRuntime {
+        fn drop_scanout_and_drain_events(&mut self) {
+            if self.scanout.take().is_some() {
+                drain_stale_drm_events(&self.drm);
+            }
+        }
+
+        fn reset_existing_scanout_after_vt_switch(&mut self) -> bool {
+            let kept = try_reset_scanout_after_vt_switch(&mut self.scanout);
+            drain_stale_drm_events(&self.drm);
+            kept
+        }
+
+        fn reconfigure_scanout(&mut self, reason: ReconfigureReason) {
+            match select_connected_drm_output(
+                &self.drm,
+                self.target_px,
+                self.target_mhz,
+                self.preferred_connector.as_deref(),
+            ) {
+                Ok(selected) => {
+                    let unchanged = self.scanout.as_ref().is_some_and(|active| {
+                        active.connector == selected.connector
+                            && active.crtc == selected.crtc
+                            && active.drm_mode == selected.drm_mode
+                    });
+                    if unchanged {
+                        match unchanged_scanout_action(reason) {
+                            UnchangedScanoutAction::PreserveInFlightFlip => {
+                                self.tracker.on_active_scanout_unchanged();
+                                self.bootstrap.state.request_redraw();
+                                return;
+                            }
+                            UnchangedScanoutAction::RefreshSurfaceState => {
+                                let refreshed = match self.scanout.as_ref() {
+                                    Some(active) => {
+                                        match active.gbm_surface.surface().reset_state() {
+                                            Ok(()) => true,
+                                            Err(err) => {
+                                                tracing::warn!(
+                                                    error = %err,
+                                                    "failed to refresh DRM surface state after failed commit; rebuilding scanout"
+                                                );
+                                                false
+                                            }
+                                        }
+                                    }
+                                    None => false,
+                                };
+                                if refreshed {
+                                    self.tracker.on_active_scanout_unchanged();
+                                    self.bootstrap.state.request_redraw();
+                                    return;
+                                }
+                            }
+                            UnchangedScanoutAction::ResetAfterVtSwitch => {
+                                if self.reset_existing_scanout_after_vt_switch() {
+                                    self.tracker.on_scanout_reconfigured(Some(
+                                        selected.candidate.refresh_mhz,
+                                    ));
+                                    self.bootstrap.state.request_redraw();
+                                    return;
+                                }
+                            }
+                        }
+                    }
+
+                    // Release any existing CRTC surface and flush stale flip events before
+                    // allocating the replacement.
+                    self.drop_scanout_and_drain_events();
+                    match build_gbm_scanout_surface(
+                        &mut self.drm,
+                        &self.gbm_device,
+                        &self.renderer,
+                        &selected,
+                    ) {
+                        Ok(new_scanout) => {
+                            let (w, h) = selected.candidate.size_px;
+                            let refresh_mhz = selected.candidate.refresh_mhz;
+                            self.scanout = Some(new_scanout);
+                            self.bootstrap.state.resize_output(w, h, self.scale);
+                            sync_output_refresh(&self.bootstrap.state.output, w, h, refresh_mhz);
+                            self.tracker.on_scanout_reconfigured(Some(refresh_mhz));
+                            self.bootstrap.state.request_redraw();
+                        }
+                        Err(err) => {
+                            tracing::error!(
+                                error = %err,
+                                "failed to rebuild GBM scanout surface after DRM reconfigure"
+                            );
+                            self.tracker.on_scanout_reconfigured(None);
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "no connected DRM output after udev/session event; awaiting hotplug"
+                    );
+                    self.drop_scanout_and_drain_events();
+                    self.tracker.on_scanout_reconfigured(None);
+                }
+            }
+        }
+
+        fn render_and_queue_flip(&mut self) {
+            let Some(scanout) = self.scanout.as_mut() else {
+                self.tracker.on_scanout_reconfigured(None);
+                return;
+            };
+
+            let (mut dmabuf, age) = match scanout.gbm_surface.next_buffer() {
+                Ok(buf) => buf,
+                Err(err) => {
+                    let fail_kind = if matches!(err, GbmBufferedSurfaceError::AsDmabufError(_)) {
+                        NextBufferFailureKind::AfterSlotCached
+                    } else {
+                        NextBufferFailureKind::BeforeSlotCached
+                    };
+                    scanout.buffer_state.on_next_buffer_failed(fail_kind);
+                    tracing::error!(error = %err, "failed to acquire next GBM scanout buffer");
+                    self.tracker.on_flip_failed();
+                    return;
+                }
+            };
+            let render_age = scanout.buffer_state.on_next_buffer_acquired(age);
+
+            let render_damage = {
+                let mut framebuffer = match self.renderer.bind(&mut dmabuf) {
+                    Ok(fb) => fb,
+                    Err(err) => {
+                        tracing::error!(error = %err, "failed to bind GBM dmabuf on GlowRenderer");
+                        scanout.buffer_state.on_render_failed_before_queue();
+                        self.tracker.on_flip_failed();
+                        return;
+                    }
+                };
+
+                match render_output::<GlowRenderer, WaylandSurfaceRenderElement<GlowRenderer>, _, _>(
+                    &self.bootstrap.state.output,
+                    &mut self.renderer,
+                    &mut framebuffer,
+                    1.0,
+                    render_age,
+                    [&self.bootstrap.state.space],
+                    &[],
+                    &mut self.bootstrap.state.damage_tracker,
+                    [0.08, 0.09, 0.11, 1.0],
+                ) {
+                    Ok(res) => res.damage.cloned(),
+                    Err(err) => {
+                        tracing::error!(error = %err, "DRM render_output failed");
+                        scanout.buffer_state.on_render_failed_before_queue();
+                        self.tracker.on_flip_failed();
+                        return;
+                    }
+                }
+            };
+
+            let was_modeset_commit = scanout.gbm_surface.surface().commit_pending();
+            match scanout.gbm_surface.queue_buffer(None, render_damage, ()) {
+                Ok(()) => {
+                    scanout
+                        .buffer_state
+                        .on_queue_buffer_result(QueueBufferOutcome::Queued);
+                    let _ = self.bootstrap.state.take_needs_redraw();
+                    let _ = self.tracker.on_flip_queued();
+
+                    let elapsed = self.bootstrap.state.start_time.elapsed();
+                    let refresh_interval = Some(self.tracker.vblank_period());
+                    let output = self.bootstrap.state.output.clone();
+                    for window in self.bootstrap.state.space.elements() {
+                        window.send_frame(&output, elapsed, refresh_interval, |_, _| {
+                            Some(output.clone())
+                        });
+                    }
+                    let layer_map = layer_map_for_output(&output);
+                    for layer in layer_map.layers() {
+                        layer.send_frame(&output, elapsed, refresh_interval, |_, _| {
+                            Some(output.clone())
+                        });
+                    }
+                }
+                Err(err) => {
+                    let outcome = if matches!(
+                        err,
+                        GbmBufferedSurfaceError::DrmError(DrmError::DeviceInactive)
+                    ) {
+                        QueueBufferOutcome::RejectedBeforeTake
+                    } else {
+                        QueueBufferOutcome::SubmitFailedAfterTake
+                    };
+                    scanout.buffer_state.on_queue_buffer_result(outcome);
+                    tracing::error!(error = %err, "failed to queue GBM buffer for KMS page-flip");
+
+                    match flip_submit_failure_action(outcome, was_modeset_commit) {
+                        FlipSubmitFailureAction::BackoffOnly => {}
+                        FlipSubmitFailureAction::ResetSurfaceStateOrReconfigure => {
+                            let reset_ok = self.scanout.as_ref().is_some_and(|active| {
+                                active.gbm_surface.surface().reset_state().is_ok()
+                            });
+                            if !reset_ok {
+                                self.reconfigure_scanout(ReconfigureReason::FailedCommitRecovery);
+                            }
+                        }
+                        FlipSubmitFailureAction::ReconfigureScanout => {
+                            self.reconfigure_scanout(ReconfigureReason::FailedCommitRecovery);
+                        }
+                    }
+                    self.tracker.on_flip_failed();
+                }
+            }
+        }
+    }
+
+    let mut drm_loop: EventLoop<'static, DrmRuntime> =
         EventLoop::try_new().map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
 
     let handle = drm_loop.handle();
     handle
+        .insert_source(
+            Generic::new(wayland_loop_fd, Interest::READ, CalloopMode::Level),
+            |_, _, _| Ok(PostAction::Continue),
+        )
+        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
+
+    // Register `drm_notifier` before `session_notifier` and `udev_backend` so completed
+    // VBlank events ready in the same `epoll_wait` batch settle before session/hotplug transitions.
+    handle
+        .insert_source(drm_notifier, |event, _meta, runtime| match event {
+            DrmEvent::VBlank(vblank_crtc) => {
+                if let Some(scanout) = runtime.scanout.as_mut() {
+                    if scanout.crtc == vblank_crtc {
+                        if let Err(err) = scanout.gbm_surface.frame_submitted() {
+                            tracing::warn!(
+                                error = %err,
+                                "GBM surface frame_submitted failed on VBlank"
+                            );
+                        }
+                        runtime.tracker.on_vblank();
+                    }
+                }
+            }
+            DrmEvent::Error(err) => {
+                tracing::error!(error = %err, "DRM device event error");
+            }
+        })
+        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
+
+    handle
         .insert_source(session_notifier, |event, _, runtime| match event {
             SessionEvent::PauseSession => {
+                runtime.tracker.on_pause_session();
                 runtime.libinput.suspend();
                 runtime.drm.pause();
             }
@@ -225,60 +1228,145 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 if let Err(err) = runtime.drm.activate(false) {
                     tracing::error!(error = %err, "failed to activate DRM device on session activation");
                 }
+                match runtime.tracker.on_activate_session() {
+                    ActivateDecision::ReconfigureScanout => {
+                        runtime.reconfigure_scanout(ReconfigureReason::SessionActivate);
+                    }
+                    ActivateDecision::ResetExistingBuffers => {
+                        if runtime.reset_existing_scanout_after_vt_switch() {
+                            runtime.bootstrap.state.request_redraw();
+                        } else {
+                            runtime.reconfigure_scanout(ReconfigureReason::SessionActivate);
+                        }
+                    }
+                }
             }
         })
         .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
 
     handle
-        .insert_source(udev_backend, |_event, _, _runtime| {})
-        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-
-    handle
-        .insert_source(libinput_backend, |_event, _, _runtime| {})
-        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-
-    handle
-        .insert_source(drm_notifier, |event, _meta, runtime| match event {
-            DrmEvent::VBlank(_crtc) => {
-                runtime.pacer.on_vblank();
-            }
-            DrmEvent::Error(err) => {
-                tracing::error!(error = %err, "DRM device event error");
+        .insert_source(udev_backend, |event, _, runtime| {
+            let action = match event {
+                UdevEvent::Added { device_id, .. } => classify_udev_device_event(
+                    UdevEventKind::Added,
+                    device_id,
+                    runtime.drm.device_id(),
+                    runtime.scanout.is_some(),
+                ),
+                UdevEvent::Changed { device_id } => classify_udev_device_event(
+                    UdevEventKind::Changed,
+                    device_id,
+                    runtime.drm.device_id(),
+                    runtime.scanout.is_some(),
+                ),
+                UdevEvent::Removed { device_id } => classify_udev_device_event(
+                    UdevEventKind::Removed,
+                    device_id,
+                    runtime.drm.device_id(),
+                    runtime.scanout.is_some(),
+                ),
+            };
+            match action {
+                UdevEventAction::Ignore => {}
+                UdevEventAction::Hotplug => {
+                    if runtime.tracker.on_udev_hotplug() == HotplugDecision::ReconfigureNow {
+                        runtime.reconfigure_scanout(ReconfigureReason::ActiveHotplug);
+                    }
+                }
+                UdevEventAction::PrimaryDeviceRemoved => {
+                    tracing::warn!("active DRM device removed via udev; pausing scanout");
+                    runtime.drm.pause();
+                    runtime.drop_scanout_and_drain_events();
+                    runtime.tracker.on_scanout_reconfigured(None);
+                }
             }
         })
         .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
 
-    struct DrmRuntime {
-        drm: DrmDevice,
-        libinput: Libinput,
-        pacer: FramePacer,
-    }
+    handle
+        .insert_source(libinput_backend, |event, _, runtime| match event {
+            InputEvent::Keyboard { event } => {
+                let _ = runtime.bootstrap.state.process_seat_key_input(
+                    event.key_code(),
+                    event.state(),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::PointerMotion { event } => {
+                runtime.bootstrap.state.handle_pointer_motion_delta(
+                    (event.delta_x(), event.delta_y()),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::PointerMotionAbsolute { event } => {
+                let (w, h) = runtime.bootstrap.state.workspaces.output_dimensions();
+                let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                let pos = event.position_transformed(size);
+                runtime
+                    .bootstrap
+                    .state
+                    .handle_pointer_motion_logical((pos.x, pos.y), event.time_msec());
+            }
+            InputEvent::PointerButton { event } => {
+                runtime.bootstrap.state.handle_pointer_button(
+                    event.button_code(),
+                    event.state(),
+                    event.time_msec(),
+                );
+            }
+            _ => {}
+        })
+        .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
+
+    tracing::info!(
+        WAYLAND_DISPLAY = %bootstrap.wayland_socket_name,
+        TYCHO_COMPOSITOR_SOCK = %bootstrap.ipc_socket_path.display(),
+        width = chosen_w,
+        height = chosen_h,
+        refresh_mhz = chosen_refresh_mhz,
+        "tycho-compositor DRM/KMS backend started"
+    );
 
     let mut runtime = DrmRuntime {
+        scanout: Some(initial_scanout),
+        bootstrap,
+        renderer,
+        _egl_display: egl_display,
+        gbm_device,
         drm: drm_device,
         libinput: libinput_context,
-        pacer: FramePacer::new(refresh_mhz),
+        tracker: DrmScanoutTracker::new(chosen_refresh_mhz, true),
+        target_px,
+        target_mhz,
+        scale,
+        preferred_connector,
     };
 
-    while bootstrap.state.running {
+    while runtime.bootstrap.state.running {
+        let drm_timeout = runtime
+            .tracker
+            .next_dispatch_timeout(runtime.bootstrap.state.needs_redraw(), IDLE_POLL_INTERVAL);
         drm_loop
-            .dispatch(Some(Duration::from_millis(4)), &mut runtime)
+            .dispatch(Some(drm_timeout), &mut runtime)
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-        bootstrap
+        runtime
+            .bootstrap
             .event_loop
-            .dispatch(Some(Duration::from_millis(4)), &mut bootstrap.state)
+            .dispatch(Some(Duration::ZERO), &mut runtime.bootstrap.state)
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-        bootstrap
-            .display
-            .dispatch_clients(&mut bootstrap.state)
-            .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-        bootstrap
-            .display
-            .flush_clients()
-            .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
-        if runtime.pacer.decide_commit() == CommitDecision::CommitNow {
-            runtime.pacer.mark_commit_scheduled();
+        runtime.bootstrap.state.poll_ipc();
+
+        if runtime
+            .tracker
+            .can_commit(runtime.bootstrap.state.needs_redraw())
+        {
+            runtime.render_and_queue_flip();
         }
+
+        runtime.bootstrap.state.space.refresh();
+        layer_map_for_output(&runtime.bootstrap.state.output).cleanup();
+        runtime.bootstrap.state.popups.cleanup();
+        let _ = runtime.bootstrap.state.display_handle.flush_clients();
     }
 
     Ok(())
@@ -293,6 +1381,10 @@ pub fn run_drm_compositor(_config: DrmBackendConfig) -> Result<(), DrmBackendErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
+    use std::time::Duration;
+
+    use crate::output_config::{CommitDecision, FramePacer};
 
     #[test]
     fn drm_mode_selection_prefers_requested_5120x1440_120hz() {
@@ -327,6 +1419,425 @@ mod tests {
         assert_eq!(fallback.refresh_mhz, 60_000);
 
         assert_eq!(select_best_drm_mode(&[], None, None), None);
+    }
+
+    #[test]
+    fn drm_frame_pacer_and_mode_index_contracts() {
+        let modes = vec![
+            DrmModeCandidate {
+                size_px: (5120, 1440),
+                refresh_mhz: 60_000,
+                preferred: true,
+            },
+            DrmModeCandidate {
+                size_px: (5120, 1440),
+                refresh_mhz: 120_000,
+                preferred: false,
+            },
+            DrmModeCandidate {
+                size_px: (3840, 1080),
+                refresh_mhz: 120_000,
+                preferred: false,
+            },
+        ];
+
+        // 1. Mode index resolution: targeted, untargeted preferred, fallbacks, and empty slice.
+        assert_eq!(
+            select_drm_mode_index(&modes, Some((5120, 1440)), Some(120_000)),
+            Some(1)
+        );
+        assert_eq!(select_drm_mode_index(&modes, None, None), Some(0));
+        assert_eq!(
+            select_drm_mode_index(&modes, Some((3840, 1080)), None),
+            Some(2)
+        );
+        assert_eq!(select_drm_mode_index(&modes, None, Some(120_000)), Some(1));
+        assert_eq!(
+            select_drm_mode_index(&modes, Some((1920, 1080)), Some(60_000)),
+            Some(0)
+        );
+        assert_eq!(select_drm_mode_index(&[], None, None), None);
+
+        assert_eq!(
+            DrmBackendError::NoConnectedOutput.to_string(),
+            "no connected DRM connector with a compatible CRTC and mode found"
+        );
+
+        // 2. IPC socket path resolution: explicit override, XDG_RUNTIME_DIR, and temp fallback.
+        let custom = PathBuf::from("/tmp/custom-tycho-drm.sock");
+        assert_eq!(resolve_drm_ipc_socket_path(Some(custom.clone())), custom);
+        assert_eq!(
+            resolve_drm_ipc_socket_path_with_env(None, Some(OsStr::new("/run/user/1000")), 4242),
+            PathBuf::from("/run/user/1000/tycho-compositor.sock")
+        );
+        assert_eq!(
+            resolve_drm_ipc_socket_path_with_env(None, Some(OsStr::new("")), 4242),
+            std::env::temp_dir().join("tycho-compositor-4242.sock")
+        );
+        assert_eq!(
+            resolve_drm_ipc_socket_path_with_env(None, None, 4242),
+            std::env::temp_dir().join("tycho-compositor-4242.sock")
+        );
+
+        let fallback_sock =
+            std::env::temp_dir().join(format!("tycho-compositor-{}.sock", std::process::id()));
+        let mut verified_live_env = false;
+        for _ in 0..16 {
+            let before_xdg = std::env::var_os("XDG_RUNTIME_DIR");
+            let resolved_none = resolve_drm_ipc_socket_path(None);
+            let after_xdg = std::env::var_os("XDG_RUNTIME_DIR");
+            if before_xdg == after_xdg {
+                let expected = match before_xdg.filter(|v| !v.is_empty()) {
+                    Some(dir) => PathBuf::from(dir).join("tycho-compositor.sock"),
+                    None => fallback_sock.clone(),
+                };
+                assert_eq!(resolved_none, expected);
+                verified_live_env = true;
+                break;
+            }
+            let candidates = [before_xdg, after_xdg];
+            assert!(
+                candidates.into_iter().any(|cand| {
+                    let expected = match cand.filter(|v| !v.is_empty()) {
+                        Some(dir) => PathBuf::from(dir).join("tycho-compositor.sock"),
+                        None => fallback_sock.clone(),
+                    };
+                    resolved_none == expected
+                }),
+                "resolved_drm_ipc_socket_path(None) returned unexpected path: {}",
+                resolved_none.display()
+            );
+            verified_live_env = true;
+        }
+        assert!(verified_live_env);
+
+        // 3. FramePacer demand-driven VBlank latching contract.
+        let mut pacer = FramePacer::new(120_000);
+        for _idle_tick in 0..5 {
+            assert_eq!(pacer.decide_commit(), CommitDecision::CommitNow);
+            assert!(!pacer.pending_vblank());
+            assert_eq!(pacer.frame_count(), 0);
+        }
+
+        // Only a queued KMS page-flip latches the pacer to WaitForVBlank.
+        assert_eq!(pacer.mark_commit_scheduled(), 1);
+        assert!(pacer.pending_vblank());
+        assert_eq!(pacer.decide_commit(), CommitDecision::WaitForVBlank);
+
+        // VBlank completion unlatches back to CommitNow.
+        pacer.on_vblank();
+        assert!(!pacer.pending_vblank());
+        assert_eq!(pacer.decide_commit(), CommitDecision::CommitNow);
+    }
+
+    #[test]
+    fn drm_scanout_tracker_vt_switch_hotplug_and_crtc_selection_contracts() {
+        let idle = Duration::from_millis(16);
+        let mut tracker = DrmScanoutTracker::new(120_000, true);
+        assert_eq!(tracker.vblank_period(), Duration::from_nanos(8_333_333));
+
+        // Ready redraw drains immediately (0ms); idle sleeps for `idle`.
+        assert!(tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), Duration::ZERO);
+        assert!(!tracker.can_commit(false));
+        assert_eq!(tracker.next_dispatch_timeout(false, idle), idle);
+
+        // Queued flip latches VBlank; waiting redraw sleeps until VBlank arrives.
+        assert_eq!(tracker.on_flip_queued(), 1);
+        assert!(!tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        tracker.on_vblank();
+        assert!(tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), Duration::ZERO);
+
+        // Transient flip/render failure backs off dispatch timeout without latching VBlank.
+        tracker.on_flip_failed();
+        assert!(tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        assert_eq!(tracker.on_flip_queued(), 2);
+
+        // VT switch pause suppresses scanout and defers udev hotplug until ActivateSession.
+        tracker.on_pause_session();
+        assert!(!tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        assert_eq!(
+            tracker.on_udev_hotplug(),
+            HotplugDecision::DeferUntilActivate
+        );
+        assert_eq!(
+            tracker.on_activate_session(),
+            ActivateDecision::ReconfigureScanout
+        );
+
+        // Normal VT switch without hotplug resets existing buffers and resumes scanout.
+        tracker.on_scanout_reconfigured(Some(120_000));
+        tracker.on_pause_session();
+        assert_eq!(
+            tracker.on_activate_session(),
+            ActivateDecision::ResetExistingBuffers
+        );
+        assert!(tracker.can_commit(true));
+
+        // Unplug clears `has_scanout`; VT switch while unplugged triggers ReconfigureScanout on resume.
+        assert_eq!(tracker.on_udev_hotplug(), HotplugDecision::ReconfigureNow);
+        tracker.on_scanout_reconfigured(None);
+        assert!(!tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        tracker.on_pause_session();
+        assert_eq!(
+            tracker.on_activate_session(),
+            ActivateDecision::ReconfigureScanout
+        );
+
+        // Multi-connector CRTC resolver avoids CRTCs bound to other connectors when a free CRTC exists.
+        assert_eq!(
+            choose_crtc_avoiding_busy(None, false, &[vec![10_u32, 20_u32]], &[10_u32]),
+            Some(20_u32)
+        );
+        assert_eq!(
+            choose_crtc_avoiding_busy(Some(10_u32), true, &[vec![10_u32, 20_u32]], &[]),
+            Some(10_u32)
+        );
+        assert_eq!(
+            choose_crtc_avoiding_busy(None, false, &[vec![10_u32]], &[10_u32]),
+            Some(10_u32)
+        );
+        assert_eq!(
+            choose_crtc_avoiding_busy::<u32>(None, false, &[], &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn drm_vt_resume_surface_reset_unchanged_hotplug_and_cached_buffer_contracts() {
+        use std::cell::RefCell;
+
+        struct MockVtScanout<'a> {
+            ops: &'a RefCell<Vec<&'static str>>,
+            cached_next_buffer: bool,
+            fail_reset_state: bool,
+            fail_clear_pending: bool,
+        }
+
+        impl VtSwitchSurfaceReset for MockVtScanout<'_> {
+            type StateError = &'static str;
+            type FrameError = &'static str;
+
+            fn has_cached_next_buffer(&self) -> bool {
+                self.cached_next_buffer
+            }
+
+            fn reset_drm_surface_state(&self) -> Result<(), Self::StateError> {
+                self.ops.borrow_mut().push("reset_state");
+                if self.fail_reset_state {
+                    Err("mock CRTC state reset failure")
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn clear_pending_frame(&mut self) -> Result<(), Self::FrameError> {
+                self.ops.borrow_mut().push("frame_submitted");
+                if self.fail_clear_pending {
+                    Err("mock frame_submitted failure")
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn reset_swapchain_buffers(&mut self) {
+                self.ops.borrow_mut().push("reset_buffers");
+            }
+        }
+
+        // 1. Active-session `unchanged` hotplug preserves in-flight VBlank (`pending_fb`).
+        let idle = Duration::from_millis(16);
+        let mut tracker = DrmScanoutTracker::new(120_000, true);
+        assert_eq!(tracker.on_flip_queued(), 1);
+        assert!(!tracker.can_commit(true));
+        assert_eq!(tracker.on_udev_hotplug(), HotplugDecision::ReconfigureNow);
+        assert_eq!(
+            unchanged_scanout_action(ReconfigureReason::ActiveHotplug),
+            UnchangedScanoutAction::PreserveInFlightFlip
+        );
+        tracker.on_active_scanout_unchanged();
+        assert!(
+            !tracker.can_commit(true),
+            "active-session unchanged hotplug must not clear in-flight pending_vblank"
+        );
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        tracker.on_vblank();
+        assert!(tracker.can_commit(true));
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), Duration::ZERO);
+
+        // When no flip is in flight after a transient failure, unchanged hotplug clears backoff.
+        tracker.on_flip_failed();
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), idle);
+        tracker.on_active_scanout_unchanged();
+        assert_eq!(tracker.next_dispatch_timeout(true, idle), Duration::ZERO);
+
+        // 2. VT-resume & failed-commit unchanged actions, plus 3-step VT reset fallback.
+        assert_eq!(
+            unchanged_scanout_action(ReconfigureReason::FailedCommitRecovery),
+            UnchangedScanoutAction::RefreshSurfaceState
+        );
+        assert_eq!(
+            unchanged_scanout_action(ReconfigureReason::SessionActivate),
+            UnchangedScanoutAction::ResetAfterVtSwitch
+        );
+
+        let ops = RefCell::new(Vec::new());
+        let mut ok_scanout = Some(MockVtScanout {
+            ops: &ops,
+            cached_next_buffer: false,
+            fail_reset_state: false,
+            fail_clear_pending: false,
+        });
+        assert!(try_reset_scanout_after_vt_switch(&mut ok_scanout));
+        assert!(ok_scanout.is_some());
+        assert_eq!(
+            *ops.borrow(),
+            vec!["reset_state", "frame_submitted", "reset_buffers"]
+        );
+
+        ops.borrow_mut().clear();
+        let mut err_state_scanout = Some(MockVtScanout {
+            ops: &ops,
+            cached_next_buffer: false,
+            fail_reset_state: true,
+            fail_clear_pending: false,
+        });
+        assert!(!try_reset_scanout_after_vt_switch(&mut err_state_scanout));
+        assert!(err_state_scanout.is_none());
+        assert_eq!(*ops.borrow(), vec!["reset_state"]);
+
+        ops.borrow_mut().clear();
+        let mut err_frame_scanout = Some(MockVtScanout {
+            ops: &ops,
+            cached_next_buffer: false,
+            fail_reset_state: false,
+            fail_clear_pending: true,
+        });
+        assert!(!try_reset_scanout_after_vt_switch(&mut err_frame_scanout));
+        assert!(err_frame_scanout.is_none());
+        assert_eq!(*ops.borrow(), vec!["reset_state", "frame_submitted"]);
+
+        ops.borrow_mut().clear();
+        let mut cached_buf_scanout = Some(MockVtScanout {
+            ops: &ops,
+            cached_next_buffer: true,
+            fail_reset_state: false,
+            fail_clear_pending: false,
+        });
+        assert!(!try_reset_scanout_after_vt_switch(&mut cached_buf_scanout));
+        assert!(cached_buf_scanout.is_none());
+        assert!(ops.borrow().is_empty());
+
+        let mut none_scanout: Option<MockVtScanout<'_>> = None;
+        assert!(!try_reset_scanout_after_vt_switch(&mut none_scanout));
+        assert!(none_scanout.is_none());
+
+        // 3. Cached `next_fb` mid-frame error recovery avoids swapchain reset, tracks
+        //    `AsDmabufError` / `DeviceInactive` non-consuming paths, and forces age=0 retry.
+        let mut buf_state = ScanoutBufferState::new();
+        assert!(!buf_state.has_cached_next_buffer());
+
+        buf_state.on_next_buffer_failed(NextBufferFailureKind::BeforeSlotCached);
+        assert!(!buf_state.has_cached_next_buffer());
+
+        // `slot.export()` (`AsDmabufError`) caches `self.next_fb` inside Smithay before failing.
+        buf_state.on_next_buffer_failed(NextBufferFailureKind::AfterSlotCached);
+        assert!(buf_state.has_cached_next_buffer());
+        assert_eq!(buf_state.on_next_buffer_acquired(2), 0);
+
+        // `queue_buffer()` returning `DeviceInactive` bails before `self.next_fb.take()`.
+        buf_state.on_queue_buffer_result(QueueBufferOutcome::RejectedBeforeTake);
+        assert!(buf_state.has_cached_next_buffer());
+        buf_state.on_next_buffer_failed(NextBufferFailureKind::BeforeSlotCached);
+        assert!(buf_state.has_cached_next_buffer());
+        assert_eq!(buf_state.on_next_buffer_acquired(2), 0);
+
+        // Consumed `queue_buffer()` (`Queued` or `SubmitFailedAfterTake`) clears cached `next_fb`.
+        buf_state.on_queue_buffer_result(QueueBufferOutcome::Queued);
+        assert!(!buf_state.has_cached_next_buffer());
+        assert_eq!(buf_state.on_next_buffer_acquired(2), 2);
+        assert!(buf_state.has_cached_next_buffer());
+
+        buf_state.on_render_failed_before_queue();
+        assert!(buf_state.has_cached_next_buffer());
+        assert_eq!(
+            buf_state.on_next_buffer_acquired(2),
+            0,
+            "retrying a cached next_fb after a mid-frame failure must force damage age = 0"
+        );
+
+        buf_state.on_queue_buffer_result(QueueBufferOutcome::SubmitFailedAfterTake);
+        assert!(!buf_state.has_cached_next_buffer());
+        assert_eq!(buf_state.on_next_buffer_acquired(3), 3);
+        buf_state.reset();
+        assert!(!buf_state.has_cached_next_buffer());
+
+        // 4. KMS submit failure recovery escalates failed page-flip -> reset_state and failed modeset -> reconfigure.
+        assert_eq!(
+            flip_submit_failure_action(QueueBufferOutcome::Queued, false),
+            FlipSubmitFailureAction::BackoffOnly
+        );
+        assert_eq!(
+            flip_submit_failure_action(QueueBufferOutcome::RejectedBeforeTake, true),
+            FlipSubmitFailureAction::BackoffOnly
+        );
+        assert_eq!(
+            flip_submit_failure_action(QueueBufferOutcome::SubmitFailedAfterTake, false),
+            FlipSubmitFailureAction::ResetSurfaceStateOrReconfigure
+        );
+        assert_eq!(
+            flip_submit_failure_action(QueueBufferOutcome::SubmitFailedAfterTake, true),
+            FlipSubmitFailureAction::ReconfigureScanout
+        );
+
+        // 5. Udev device_id filtering ignores secondary GPU noise while handling primary hotplug & removal.
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Changed, 226_u64, 226_u64, true),
+            UdevEventAction::Hotplug
+        );
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Changed, 227_u64, 226_u64, true),
+            UdevEventAction::Ignore
+        );
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Added, 227_u64, 226_u64, true),
+            UdevEventAction::Ignore
+        );
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Added, 227_u64, 226_u64, false),
+            UdevEventAction::Hotplug
+        );
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Removed, 227_u64, 226_u64, true),
+            UdevEventAction::Ignore
+        );
+        assert_eq!(
+            classify_udev_device_event(UdevEventKind::Removed, 226_u64, 226_u64, true),
+            UdevEventAction::PrimaryDeviceRemoved
+        );
+    }
+
+    #[cfg(feature = "drm-kms")]
+    #[test]
+    fn drm_backend_rejects_invalid_output_profile_before_session_init() {
+        let bad_config = DrmBackendConfig {
+            output_profiles: vec![OutputProfileConfig {
+                connector: "DP-1".to_string(),
+                physical_px: (5120, 1440),
+                refresh_mhz: 120_000,
+                scale: 0.0,
+                position: None,
+            }],
+            ipc_socket_path: None,
+        };
+        let err = run_drm_compositor(bad_config)
+            .expect_err("invalid output profile scale must fail before libseat session init");
+        assert!(matches!(err, DrmBackendError::DrmDevice(_)));
     }
 
     #[cfg(not(feature = "drm-kms"))]
