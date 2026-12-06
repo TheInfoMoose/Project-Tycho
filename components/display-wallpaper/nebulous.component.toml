@@ -2,13 +2,18 @@ id = "display-wallpaper"
 name = "Display & Wallpaper"
 relative_path = "components/display-wallpaper"
 component_type = "custom"
-description = "Multi-aspect HiDPI output configuration (32:9, 21:9, 16:9/16:10), hotplug profiles, and unpinned wallpaper slot managed via tycho-control."
-tech_stack = ["wayland"]
+description = "Multi-aspect HiDPI output profiles (32:9, 21:9, 16:9/16:10), hotplug configuration, and wlr-layer-shell background wallpaper surface over tycho-compositor managed via tycho-control."
+tech_stack = [
+    "wayland",
+]
 tags = [
     "plumbing",
     "wayland",
     "display",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

@@ -1,5 +1,5 @@
 name = "Project-Tycho"
-description = "Lightweight keyboard- and mouse-driven TUI desktop umbrella over a swappable Wayland compositor, adaptive multi-aspect tiler (Slippery & Sticky modes), and tycho-control slot architecture."
+description = "Lightweight keyboard- and mouse-driven Wayland desktop environment built around custom Smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps), decoupled greetd + ReGreet login, GTK 4 first shell chrome, and tycho-control slot architecture targeting NovOS amd64/arm64."
 theme = "crt_amber"
 active_adapters = []
 
@@ -8,28 +8,39 @@ cols = 8
 rows = 6
 
 [[connections]]
-from = "river-adapter"
+from = "tycho-compositor"
 to = "tycho-tiler"
 kind = "depends_on"
 label = "layout-engine"
 
 [[connections]]
-from = "cosmic-adapter"
-to = "tycho-tiler"
-kind = "depends_on"
-label = "layout-engine"
+from = "greeter"
+to = "session-entry"
+kind = "invokes"
+label = "pam-wayland-handoff"
+
+[[connections]]
+from = "greeter"
+to = "keyring-secrets"
+kind = "data_flow"
+label = "pam-unlock"
 
 [[connections]]
 from = "session-entry"
-to = "river-adapter"
+to = "tycho-compositor"
 kind = "depends_on"
-label = "provisional-compositor"
+label = "wayland-compositor"
 
 [[connections]]
 from = "session-entry"
 to = "tycho-control"
 kind = "depends_on"
 label = "slot-config"
+
+[[connections]]
+from = "session-entry"
+to = "audio-media"
+kind = "depends_on"
 
 [[connections]]
 from = "session-entry"
@@ -64,6 +75,12 @@ label = "startup-slots"
 
 [[connections]]
 from = "tycho-control"
+to = "tycho-compositor"
+kind = "data_flow"
+label = "compositor-ipc"
+
+[[connections]]
+from = "tycho-control"
 to = "tui-suite"
 kind = "data_flow"
 label = "slot-contract"
@@ -82,7 +99,13 @@ label = "slot-contract"
 
 [[connections]]
 from = "tycho-control"
-to = "osd-notifications"
+to = "notifications"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "tycho-control"
+to = "osd"
 kind = "data_flow"
 label = "slot-contract"
 
@@ -93,22 +116,22 @@ kind = "data_flow"
 label = "slot-contract"
 
 [[connections]]
+from = "tycho-control"
+to = "input-config"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "input-config"
+to = "tycho-compositor"
+kind = "data_flow"
+label = "input-ipc"
+
+[[connections]]
 from = "bar"
-to = "panel-host"
-kind = "renders"
-label = "phase-3"
-
-[[connections]]
-from = "launcher"
-to = "panel-host"
-kind = "renders"
-label = "phase-3"
-
-[[connections]]
-from = "osd-notifications"
-to = "panel-host"
-kind = "renders"
-label = "phase-3"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "layer-shell-ipc"
 
 [[connections]]
 from = "bar"
@@ -117,18 +140,90 @@ kind = "invokes"
 
 [[connections]]
 from = "launcher"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "layer-shell"
+
+[[connections]]
+from = "launcher"
 to = "tui-suite"
 kind = "invokes"
+
+[[connections]]
+from = "notifications"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "layer-shell"
+
+[[connections]]
+from = "osd"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "layer-shell-ipc"
+
+[[connections]]
+from = "osd"
+to = "audio-media"
+kind = "data_flow"
+label = "volume-status"
 
 [[connections]]
 from = "power-session"
-to = "osd-notifications"
+to = "tycho-compositor"
 kind = "data_flow"
+label = "session-ipc"
+
+[[connections]]
+from = "power-session"
+to = "osd"
+kind = "data_flow"
+label = "osd-trigger"
 
 [[connections]]
 from = "power-session"
 to = "lock-idle"
 kind = "invokes"
+
+[[connections]]
+from = "power-session"
+to = "audio-media"
+kind = "data_flow"
+label = "media-keys"
+
+[[connections]]
+from = "lock-idle"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "session-lock-idle"
+
+[[connections]]
+from = "clipboard"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "data-control"
+
+[[connections]]
+from = "display-wallpaper"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "layer-shell"
+
+[[connections]]
+from = "desktop-compat"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "xwayland-bridge"
+
+[[connections]]
+from = "desktop-compat"
+to = "portals-polkit"
+kind = "depends_on"
+
+[[connections]]
+from = "screenshot-capture"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "screencopy"
 
 [[connections]]
 from = "screenshot-capture"
@@ -137,21 +232,28 @@ kind = "data_flow"
 
 [[connections]]
 from = "screenshot-capture"
+to = "audio-media"
+kind = "depends_on"
+label = "pipewire-stream"
+
+[[connections]]
+from = "screenshot-capture"
 to = "portals-polkit"
 kind = "depends_on"
 
 [[connections]]
-from = "desktop-compat"
-to = "portals-polkit"
+from = "portals-polkit"
+to = "tycho-compositor"
 kind = "depends_on"
+label = "screencast-capture"
+
+[[connections]]
+from = "portals-polkit"
+to = "audio-media"
+kind = "depends_on"
+label = "pipewire-portal"
 
 [[connections]]
 from = "removable-media"
 to = "portals-polkit"
 kind = "depends_on"
-
-[[connections]]
-from = "system-tray"
-to = "bar"
-kind = "custom"
-label = "optional-sni"

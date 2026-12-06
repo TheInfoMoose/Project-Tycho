@@ -2,9 +2,10 @@ id = "screenshot-capture"
 name = "Screenshots & Screen Capture"
 relative_path = "components/screenshot-capture"
 component_type = "custom"
-description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+description = "Wayland region, window, and full-screen screenshot capture and screen recording using zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 and PipeWire over tycho-compositor."
 tech_stack = [
     "wayland",
+    "pipewire",
     "shell",
 ]
 tags = [
@@ -12,7 +13,10 @@ tags = [
     "wayland",
     "screenshot",
     "capture",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

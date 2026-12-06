@@ -2,9 +2,10 @@ id = "portals-polkit"
 name = "XDG Portal & Polkit Agent"
 relative_path = "components/portals-polkit"
 component_type = "custom"
-description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+description = "XDG desktop portal stack (xdg-desktop-portal, xdg-desktop-portal-gtk on GTK 4, and screencast capture backend for tycho-compositor) plus Polkit authentication agent for privilege prompts."
 tech_stack = [
     "dbus",
+    "gtk4",
     "wayland",
 ]
 tags = [
@@ -12,7 +13,10 @@ tags = [
     "wayland",
     "xdg-portal",
     "polkit",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

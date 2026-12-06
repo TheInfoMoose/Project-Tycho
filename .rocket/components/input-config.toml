@@ -1,17 +1,19 @@
 id = "input-config"
 name = "Input & Keymap Configuration"
 kind = "integration"
-description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river (provisional Phase 1) and optional Wayland compositor adapters."
+description = "Declarative keyboard layout (XKB), repeat rate, libinput pointer acceleration/sensitivity, and optional fcitx5 IME configuration compiled by tycho-control and applied via tycho-compositor IPC."
 relative_path = "components/input-config"
 tags = [
     "plumbing",
     "wayland",
     "input",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
     "wayland",
     "xkb",
+    "libinput",
 ]
 files = []
 flags = [
@@ -24,7 +26,7 @@ row = 3
 
 [[features]]
 id = "input_config_f1"
-title = "Shared input profile (keymap, repeat rate, pointer sensitivity, optional IME) across compositors"
+title = "tycho-control to tycho-compositor XKB keymap, repeat rate, libinput pointer accel/sensitivity, and optional fcitx5 IME config"
 pushed = false
 
 [[external_tasks]]

@@ -2,7 +2,7 @@ id = "removable-media"
 name = "Removable Media Automount"
 relative_path = "components/removable-media"
 component_type = "custom"
-description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in the file_manager slot (e.g., Yazi)."
+description = "Headless udisks2 + Polkit automatic mounting and safe ejection of USB and external drives for seamless access in the file_manager slot."
 tech_stack = [
     "dbus",
     "udisks2",
@@ -11,7 +11,10 @@ tags = [
     "plumbing",
     "storage",
     "automount",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

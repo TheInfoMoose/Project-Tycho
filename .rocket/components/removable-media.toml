@@ -1,12 +1,13 @@
 id = "removable-media"
 name = "Removable Media Automount"
 kind = "storage"
-description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in the file_manager slot (e.g., Yazi)."
+description = "Headless udisks2 + Polkit automatic mounting and safe ejection of USB and external drives for seamless access in the file_manager slot."
 relative_path = "components/removable-media"
 tags = [
     "plumbing",
     "storage",
     "automount",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
@@ -24,7 +25,7 @@ row = 2
 
 [[features]]
 id = "removable_media_f1"
-title = "Headless USB/external drive automounting and safe ejection integrated with the file_manager slot (e.g., Yazi)"
+title = "Headless udisks2 + Polkit USB/external drive automount and safe ejection"
 pushed = false
 
 [[external_tasks]]

@@ -2,7 +2,7 @@ id = "keyring-secrets"
 name = "Keyring & Secret Service"
 relative_path = "components/keyring-secrets"
 component_type = "custom"
-description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring-daemon or oo7) and SSH agent unlock at login for browsers, Wi-Fi, git, and GUI apps."
+description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring or oo7) and SSH_AUTH_SOCK agent unlocked via PAM/greetd handoff for browsers, Wi-Fi, git, and GUI apps."
 tech_stack = [
     "dbus",
     "pam",
@@ -12,7 +12,10 @@ tags = [
     "wayland",
     "security",
     "secrets",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

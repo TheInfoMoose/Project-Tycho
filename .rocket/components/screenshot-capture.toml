@@ -1,17 +1,19 @@
 id = "screenshot-capture"
 name = "Screenshots & Screen Capture"
 kind = "cli_tool"
-description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+description = "Wayland region, window, and full-screen screenshot capture and screen recording using zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 and PipeWire over tycho-compositor."
 relative_path = "components/screenshot-capture"
 tags = [
     "plumbing",
     "wayland",
     "screenshot",
     "capture",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
     "wayland",
+    "pipewire",
     "shell",
 ]
 files = []
@@ -25,7 +27,7 @@ row = 4
 
 [[features]]
 id = "screenshot_capture_f1"
-title = "Region/window/full-screen Wayland screenshot capture to clipboard/file and screen recording"
+title = "zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 + PipeWire region/window/full-screen capture over tycho-compositor"
 pushed = false
 
 [[external_tasks]]

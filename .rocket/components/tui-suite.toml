@@ -1,12 +1,12 @@
 id = "tui-suite"
 name = "Integrated TUI Suite"
 kind = "cli_tool"
-description = "Unpinned slot contracts and declarative config/popover adapters (terminal, file_manager, audio, network, bluetooth, monitor, editor, git, media, browser) compiled by tycho-control; concrete tool picks finalized per-slot in Rocket Bench staging."
+description = "Optional keyboard-first TUI companion slots (terminal, files, mixer, net, git, editor) with unpinned defaults compiled by tycho-control."
 relative_path = "components/tui-suite"
 tags = [
     "tui",
     "integration",
-    "phase-2",
+    "phase-4",
 ]
 tech_stack = [
     "toml",
@@ -21,7 +21,7 @@ row = 0
 
 [[features]]
 id = "tui_suite_f1"
-title = "Declarative slot contracts and popover wrappers compiled by tycho-control with unpinned default candidates"
+title = "Optional keyboard-first TUI companion slots with unpinned defaults compiled by tycho-control"
 pushed = false
 
 [[external_tasks]]

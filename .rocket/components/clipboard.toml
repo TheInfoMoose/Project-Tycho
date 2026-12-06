@@ -1,12 +1,13 @@
 id = "clipboard"
 name = "Clipboard Manager"
 kind = "storage"
-description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher and terminal slots."
+description = "Wayland clipboard persistence and history picker using wlr-data-control-v1/ext-data-control-v1 over tycho-compositor, integrated with launcher and terminal slots."
 relative_path = "components/clipboard"
 tags = [
     "plumbing",
     "wayland",
     "clipboard",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
@@ -23,7 +24,7 @@ row = 5
 
 [[features]]
 id = "clipboard_f1"
-title = "Wayland clipboard persistence and history selection"
+title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
 pushed = false
 
 [[external_tasks]]

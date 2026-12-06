@@ -2,7 +2,7 @@ id = "desktop-compat"
 name = "XWayland, Theming & MIME Defaults"
 relative_path = "components/desktop-compat"
 component_type = "custom"
-description = "Graphical and gaming compatibility layer: XWayland DPI/scaling across adaptive multi-aspect HiDPI outputs, cursor/GTK/Qt dark-mode portal theming, monospace/Nerd font stack, and xdg-mime default handlers."
+description = "Graphical and gaming compatibility layer: optional XWayland + GLAMOR bridge in tycho-compositor with multi-aspect HiDPI scaling, cursor/GTK/Qt dark-mode portal theming, font stack, and xdg-mime defaults."
 tech_stack = [
     "wayland",
     "xwayland",
@@ -14,7 +14,10 @@ tags = [
     "xwayland",
     "theming",
     "mime",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

@@ -2,13 +2,19 @@ id = "lock-idle"
 name = "Screen Locker & Idle Daemon"
 relative_path = "components/lock-idle"
 component_type = "custom"
-description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
-tech_stack = ["wayland"]
+description = "Wayland screen locker (ext-session-lock-v1) and idle/DPMS management daemon (ext-idle-notify-v1) running over tycho-compositor and systemd-logind."
+tech_stack = [
+    "wayland",
+    "dbus",
+]
 tags = [
     "plumbing",
     "wayland",
     "security",
+    "phase-3",
     "placeholder",
 ]
-flags = ["placeholder"]
+flags = [
+    "placeholder",
+]
 files = []

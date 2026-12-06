@@ -1,17 +1,19 @@
 id = "portals-polkit"
 name = "XDG Portal & Polkit Agent"
 kind = "integration"
-description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+description = "XDG desktop portal stack (xdg-desktop-portal, xdg-desktop-portal-gtk on GTK 4, and screencast capture backend for tycho-compositor) plus Polkit authentication agent for privilege prompts."
 relative_path = "components/portals-polkit"
 tags = [
     "plumbing",
     "wayland",
     "xdg-portal",
     "polkit",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
     "dbus",
+    "gtk4",
     "wayland",
 ]
 files = []
@@ -25,7 +27,7 @@ row = 5
 
 [[features]]
 id = "portals_polkit_f1"
-title = "Compositor-agnostic XDG desktop portal backend (wlr/gtk/optional adapters) and lightweight polkit auth agent"
+title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast capture backend for tycho-compositor and Polkit auth agent"
 pushed = false
 
 [[external_tasks]]

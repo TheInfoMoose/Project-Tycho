@@ -1,18 +1,18 @@
 id = "session-entry"
 name = "Session Entry & Terminal"
 kind = "service_core"
-description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, unpinned terminal slot daemon, tycho-control config compilation, and startup profile app launcher."
+description = "Wayland session manager and startup orchestrator receiving PAM handoff from greeter (greetd + ReGreet), launching tycho-compositor, audio-media, and plumbing services, propagating systemd --user/D-Bus env, compiling tycho-control config, and running startup profile launchers via tycho-compositor IPC."
 relative_path = "components/session-entry"
 tags = [
     "session",
     "wayland",
     "terminal",
-    "phase-2",
+    "phase-3",
 ]
 tech_stack = [
     "shell",
     "systemd",
-    "terminal",
+    "dbus",
 ]
 files = []
 flags = []
@@ -23,12 +23,12 @@ row = 0
 
 [[features]]
 id = "session_entry_f1"
-title = "Side-by-side .desktop Wayland session entry, terminal slot daemon, and tycho-control startup wiring"
+title = "Greeter (greetd + ReGreet) handoff, tycho-compositor + audio-media + plumbing launch, systemd --user/D-Bus env propagation, and tycho-control startup wiring"
 pushed = false
 
 [[features]]
 id = "session_entry_f2"
-title = "Startup profile command launcher coordinating with compositor adapter"
+title = "Startup profile command launcher coordinating with tycho-compositor IPC"
 pushed = false
 
 [[external_tasks]]

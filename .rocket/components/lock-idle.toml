@@ -1,16 +1,18 @@
 id = "lock-idle"
 name = "Screen Locker & Idle Daemon"
 kind = "service_core"
-description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
+description = "Wayland screen locker (ext-session-lock-v1) and idle/DPMS management daemon (ext-idle-notify-v1) running over tycho-compositor and systemd-logind."
 relative_path = "components/lock-idle"
 tags = [
     "plumbing",
     "wayland",
     "security",
+    "phase-3",
     "placeholder",
 ]
 tech_stack = [
     "wayland",
+    "dbus",
 ]
 files = []
 flags = [
@@ -23,7 +25,7 @@ row = 5
 
 [[features]]
 id = "lock_idle_f1"
-title = "Idle timeout, DPMS sleep, and Wayland session lock integration"
+title = "ext-session-lock-v1 screen locker and ext-idle-notify-v1 idle/DPMS daemon over tycho-compositor"
 pushed = false
 
 [[external_tasks]]
