@@ -1,0 +1,8 @@
+[package]
+name = "tycho-tiler"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust adaptive grid layout engine (Slippery & Sticky Tiles) for Project-Tycho"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
