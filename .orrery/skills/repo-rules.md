@@ -10,6 +10,6 @@ Project-Tycho is the umbrella repository for a lean, modular, keyboard- and mous
    - `cargo fmt --all -- --check`
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `cargo test --workspace`
-4. **Repo-level audit gate:** `rktb --path /srv/devshare/Project-Tycho audit --strict` must exit `0`.
-5. **Tracker ownership:** `.tracker/` is managed exclusively by `neb` (`neb --root /srv/devshare/Project-Tycho`). Never hand-edit `.tracker/*.toml`, scope files, or task files.
+4. **Repo-level audit gate:** `rktb --path . audit --strict` must exit `0`.
+5. **Tracker ownership:** `.tracker/` is managed exclusively by `neb` (`neb --root .`). Never hand-edit `.tracker/*.toml`, scope files, or task files.
 6. **Forbidden paths during Neon step execution:** Never modify `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*` during step implementation. File out-of-scope discoveries as `pending` `neb` items.

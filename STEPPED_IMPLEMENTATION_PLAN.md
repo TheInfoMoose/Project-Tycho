@@ -3,7 +3,7 @@
 ## Step Execution Roadmap
 
 **Workflow:** phased
-**Base gate:** `rktb --path /srv/devshare/Project-Tycho audit --strict`
+**Base gate:** `rktb --path . audit --strict`
 **Per-component Rust CI gates (required in `[POST_GATE]` for every step that modifies Rust code under `components/<id>/`):** `(cd components/<id> && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)`
 **Forbidden paths:** `docs/DE_ARCHITECTURE.md:TILER_SPEC.md:TUI_DESKTOP_SUMMARY.md:STEPPED_IMPLEMENTATION_PLAN.md:.orrery/*:.phased/*`
 **Planning files:** `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`
@@ -113,6 +113,7 @@
 ### STEP 0B: Scaffold 5 New D1–D4 Components (Manifests & READMEs)
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -160,16 +161,16 @@ Contract & Behavior:
   3. Preserve every existing `.rocket/components/*.toml` and `.rocket/project.toml` file untouched; verify all 5 new `[position]` cells do not collide with any existing component position on the 8x6 grid.
 
 Must still work:
-  - `rktb --path /srv/devshare/Project-Tycho audit --strict` must exit `0` with all existing components and connections still intact alongside the 5 new components.
+  - `rktb --path . audit --strict` must exit `0` with all existing components and connections still intact alongside the 5 new components.
 
 Drops: none
 
 Tests:
-  - `rktb_audit_strict`: run `rktb --path /srv/devshare/Project-Tycho audit --strict` -> exits `0` with no audit findings.
+  - `rktb_audit_strict`: run `rktb --path . audit --strict` -> exits `0` with no audit findings.
   - `manifest_and_readme_presence`: verify all 5 `.rocket/components/<id>.toml`, `components/<id>/nebulous.component.toml`, and `components/<id>/README.md` files exist and contain matching `id` and `relative_path` values.
 
 [POST_GATE]
-rktb --path /srv/devshare/Project-Tycho audit --strict && for id in tycho-compositor greeter audio-media notifications osd; do test -f ".rocket/components/${id}.toml" && test -f "components/${id}/nebulous.component.toml" && test -f "components/${id}/README.md" && grep -qE "^id = \"${id}\"$" ".rocket/components/${id}.toml" && grep -qE "^id = \"${id}\"$" "components/${id}/nebulous.component.toml" || exit 1; done
+rktb --path . audit --strict && for id in tycho-compositor greeter audio-media notifications osd; do test -f ".rocket/components/${id}.toml" && test -f "components/${id}/nebulous.component.toml" && test -f "components/${id}/README.md" && grep -qE "^id = \"${id}\"$" ".rocket/components/${id}.toml" && grep -qE "^id = \"${id}\"$" "components/${id}/nebulous.component.toml" || exit 1; done
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
@@ -178,6 +179,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 0C: Reconcile Core & Shell Chrome Manifests to D1–D6
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -232,7 +234,7 @@ Contract & Behavior:
   7. Keep every `[[features]]` entry at `pushed = false` (no `external_id` added) and ensure `description`, `tech_stack`, `tags`, `flags`, and `files` match identically between `.rocket/components/<id>.toml` and `components/<id>/nebulous.component.toml`.
 
 Must still work:
-  - `rktb --path /srv/devshare/Project-Tycho audit --strict` must exit `0`.
+  - `rktb --path . audit --strict` must exit `0`.
   - Existing `[position]` coordinates and committed `TASK-*` `[[external_tasks]]` entries on all 6 components remain intact.
 
 Drops:
@@ -241,11 +243,11 @@ Drops:
   - `power-session`: drop `osd-notifications` combined target in favor of dedicated `osd` component per D4.
 
 Tests:
-  - `rktb_audit_strict`: run `rktb --path /srv/devshare/Project-Tycho audit --strict` -> exits `0` with no audit findings.
+  - `rktb_audit_strict`: run `rktb --path . audit --strict` -> exits `0` with no audit findings.
   - `d1_d6_core_chrome_markers`: verify `bar.toml` references `StatusNotifierItem` and `gtk4`, `launcher.toml` references `sway-apps-menu` and `gtk4`, `power-session.toml` references `sway-power-menu` and `osd`, `tycho-tiler.toml` references `instant snaps`, and `desktop.toml` includes `docs/DE_ARCHITECTURE.md`.
 
 [POST_GATE]
-rktb --path /srv/devshare/Project-Tycho audit --strict && grep -q 'StatusNotifierItem' .rocket/components/bar.toml && grep -q 'sway-apps-menu' .rocket/components/launcher.toml && grep -q 'sway-power-menu' .rocket/components/power-session.toml && grep -q 'docs/DE_ARCHITECTURE.md' .rocket/components/desktop.toml && grep -q 'gtk4' components/bar/nebulous.component.toml && grep -q 'gtk4' components/launcher/nebulous.component.toml && grep -q 'gtk4' components/power-session/nebulous.component.toml
+rktb --path . audit --strict && grep -q 'StatusNotifierItem' .rocket/components/bar.toml && grep -q 'sway-apps-menu' .rocket/components/launcher.toml && grep -q 'sway-power-menu' .rocket/components/power-session.toml && grep -q 'docs/DE_ARCHITECTURE.md' .rocket/components/desktop.toml && grep -q 'gtk4' components/bar/nebulous.component.toml && grep -q 'gtk4' components/launcher/nebulous.component.toml && grep -q 'gtk4' components/power-session/nebulous.component.toml
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
@@ -254,6 +256,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 0D: Reconcile Plumbing Manifests, Rewire `.rocket/project.toml` & Retire 5 Obsolete Components
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -340,18 +343,18 @@ Contract & Behavior:
   3. Delete the 5 retired `.rocket/components/*.toml` manifests and their corresponding `components/<id>/nebulous.component.toml` files (and empty directories): `river-adapter`, `cosmic-adapter`, `panel-host`, `system-tray`, `osd-notifications`.
 
 Must still work:
-  - `rktb --path /srv/devshare/Project-Tycho audit --strict` must exit `0` with exactly 22 `.rocket/components/*.toml` files (`desktop` + 21 functional components) and 21 `components/*/nebulous.component.toml` files.
+  - `rktb --path . audit --strict` must exit `0` with exactly 22 `.rocket/components/*.toml` files (`desktop` + 21 functional components) and 21 `components/*/nebulous.component.toml` files.
 
 Drops:
   - Retire and remove `.rocket/components/` and `components/` manifests for `river-adapter` (D1), `cosmic-adapter` (D1), `panel-host` (D2), standalone `system-tray` (folded into `bar`, D4), and combined `osd-notifications` (split into `notifications` + `osd`, D4).
   - `input-config`: drop `river` / multi-adapter phrasing in favor of `tycho-compositor` IPC per D1.
 
 Tests:
-  - `rktb_audit_strict`: run `rktb --path /srv/devshare/Project-Tycho audit --strict` -> exits `0` with no audit findings.
+  - `rktb_audit_strict`: run `rktb --path . audit --strict` -> exits `0` with no audit findings.
   - `active_component_count_and_retirement`: verify 22 `.rocket/components/*.toml` files exist, 21 `components/*/nebulous.component.toml` files exist, none of the 5 retired manifests or directories remain, and `.rocket/project.toml` connects `tycho-compositor`, `greeter`, `audio-media`, `notifications`, and `osd`.
 
 [POST_GATE]
-rktb --path /srv/devshare/Project-Tycho audit --strict && test "$(ls -1 .rocket/components/*.toml | wc -l)" -eq 22 && test "$(ls -1 components/*/nebulous.component.toml | wc -l)" -eq 21 && for id in river-adapter cosmic-adapter panel-host system-tray osd-notifications; do test ! -e ".rocket/components/${id}.toml" && test ! -e "components/${id}/nebulous.component.toml" || exit 1; done && grep -q 'tycho-compositor' .rocket/project.toml && grep -q 'greeter' .rocket/project.toml && grep -q 'audio-media' .rocket/project.toml && grep -q 'notifications' .rocket/project.toml && grep -q '"osd"' .rocket/project.toml
+rktb --path . audit --strict && test "$(ls -1 .rocket/components/*.toml | wc -l)" -eq 22 && test "$(ls -1 components/*/nebulous.component.toml | wc -l)" -eq 21 && for id in river-adapter cosmic-adapter panel-host system-tray osd-notifications; do test ! -e ".rocket/components/${id}.toml" && test ! -e "components/${id}/nebulous.component.toml" || exit 1; done && grep -q 'tycho-compositor' .rocket/project.toml && grep -q 'greeter' .rocket/project.toml && grep -q 'audio-media' .rocket/project.toml && grep -q 'notifications' .rocket/project.toml && grep -q '"osd"' .rocket/project.toml
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
@@ -404,7 +407,7 @@ Contract & Behavior:
      - Uses reserved placeholder examples only (`test-host`, `amd64`/`arm64`).
 
 Must still work:
-  - `rktb --path /srv/devshare/Project-Tycho audit --strict` continues to exit `0`.
+  - `rktb --path . audit --strict` continues to exit `0`.
   - No permanent Python dependency or root `Cargo.toml` is introduced.
 
 Drops: none
@@ -415,7 +418,7 @@ Tests:
   - `baseline_doc_sections`: `docs/baselines/phase0-ram-vram.md` contains `## 1. Test Matrix`, all 4 profile labels (`cosmic-steam-closed`, `cosmic-steam-open`, `lean-steam-closed`, `lean-steam-open`), and `## 2. Capture Protocol`.
 
 [POST_GATE]
-rktb --path /srv/devshare/Project-Tycho audit --strict && bash -n scripts/measure-baseline.sh && test -x scripts/measure-baseline.sh && scripts/measure-baseline.sh --self-test && grep -qE '^## 1\. Test Matrix$' docs/baselines/phase0-ram-vram.md && grep -q 'cosmic-steam-closed' docs/baselines/phase0-ram-vram.md && grep -q 'lean-steam-open' docs/baselines/phase0-ram-vram.md
+rktb --path . audit --strict && bash -n scripts/measure-baseline.sh && test -x scripts/measure-baseline.sh && scripts/measure-baseline.sh --self-test && grep -qE '^## 1\. Test Matrix$' docs/baselines/phase0-ram-vram.md && grep -q 'cosmic-steam-closed' docs/baselines/phase0-ram-vram.md && grep -q 'lean-steam-open' docs/baselines/phase0-ram-vram.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
