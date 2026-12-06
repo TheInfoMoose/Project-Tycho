@@ -1,0 +1,21 @@
+id = "notifications"
+name = "Notifications"
+relative_path = "components/notifications"
+component_type = "ui_crate"
+description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
+tech_stack = [
+    "rust",
+    "gtk4",
+    "dbus",
+    "wayland",
+]
+tags = [
+    "ui",
+    "notifications",
+    "dbus",
+    "phase-4",
+]
+flags = [
+    "placeholder",
+]
+files = []

@@ -1,0 +1,29 @@
+id = "osd"
+name = "On-Screen Display (OSD)"
+kind = "ui_view"
+description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire, backlight, and tycho-compositor IPC."
+relative_path = "components/osd"
+tags = [
+    "ui",
+    "osd",
+    "layer-shell",
+    "phase-4",
+]
+tech_stack = [
+    "rust",
+    "gtk4",
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 5
+row = 1
+
+[[features]]
+id = "osd_f1"
+title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
+pushed = false

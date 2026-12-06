@@ -1,0 +1,30 @@
+id = "audio-media"
+name = "Audio & Media"
+kind = "service_core"
+description = "User-session audio and media routing powered by PipeWire and WirePlumber with compatibility bridges and volume/sink control contract."
+relative_path = "components/audio-media"
+tags = [
+    "plumbing",
+    "audio",
+    "media",
+    "pipewire",
+    "phase-3",
+]
+tech_stack = [
+    "pipewire",
+    "wireplumber",
+    "dbus",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 3
+row = 3
+
+[[features]]
+id = "audio_media_f1"
+title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
+pushed = false

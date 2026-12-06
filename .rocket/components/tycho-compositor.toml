@@ -1,0 +1,37 @@
+id = "tycho-compositor"
+name = "Tycho Compositor"
+kind = "service_core"
+description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
+relative_path = "components/tycho-compositor"
+tags = [
+    "core",
+    "compositor",
+    "wayland",
+    "smithay",
+    "phase-1",
+    "phase-2",
+]
+tech_stack = [
+    "rust",
+    "smithay",
+    "wayland",
+    "drm",
+]
+files = [
+    "docs/DE_ARCHITECTURE.md",
+]
+flags = []
+
+[position]
+col = 1
+row = 3
+
+[[features]]
+id = "tycho_compositor_f1"
+title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
+pushed = false
+
+[[features]]
+id = "tycho_compositor_f2"
+title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
+pushed = false

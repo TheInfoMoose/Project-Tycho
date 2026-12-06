@@ -1,0 +1,31 @@
+id = "greeter"
+name = "Greeter"
+kind = "integration"
+description = "Decoupled pre-login greeter integrating greetd and ReGreet (GTK 4) with PAM session and keyring handoff to session-entry and keyring-secrets."
+relative_path = "components/greeter"
+tags = [
+    "login",
+    "greeter",
+    "greetd",
+    "regreet",
+    "phase-3",
+]
+tech_stack = [
+    "rust",
+    "gtk4",
+    "pam",
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 0
+row = 2
+
+[[features]]
+id = "greeter_f1"
+title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
+pushed = false

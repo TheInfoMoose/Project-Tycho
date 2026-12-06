@@ -1,0 +1,30 @@
+id = "notifications"
+name = "Notifications"
+kind = "ui_view"
+description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
+relative_path = "components/notifications"
+tags = [
+    "ui",
+    "notifications",
+    "dbus",
+    "phase-4",
+]
+tech_stack = [
+    "rust",
+    "gtk4",
+    "dbus",
+    "wayland",
+]
+files = []
+flags = [
+    "placeholder",
+]
+
+[position]
+col = 3
+row = 1
+
+[[features]]
+id = "notifications_f1"
+title = "D-Bus org.freedesktop.Notifications daemon rendered on wlr-layer-shell, GTK 4 first or slot-swappable"
+pushed = false
