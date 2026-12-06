@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0043"
 type = "task"
 title = "Add zwlr_layer_shell_v1 exclusive zones and wire live tycho-tiler instant-snap keybinds, Sticky pointer snap, and TYCHO_COMPOSITOR_SOCK loop *(Carbon escalation candidate)* (FEAT-0023)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T05:29:00Z"
-updated_at = "2026-12-06T05:29:00Z"
+updated_at = "2026-12-06T06:05:14Z"
 source_ref = "STEP 1F"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 7
 iteration_count = 1
+last_timer_session = "TASK-0043@2026-12-06T05:58:07Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "4262a88"
+summary = "STEP 1F: Add `zwlr_layer_shell_v1` Exclusive Zones & Wire Live `tycho-tiler` Instant-Snap Loop (`FEAT-0023`) (phased check PASS)"
