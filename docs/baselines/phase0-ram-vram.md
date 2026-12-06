@@ -41,14 +41,14 @@ Run captures on a clean boot for each desktop session on the target test host (f
      scripts/measure-baseline.sh --label lean-steam-open --out docs/baselines/phase0-ram-vram.md
      ```
 5. **Update the matrix:**
-   - Copy the measured summary values from `## 3. Raw Captures` into `## 1. Test Matrix` and record any observations in `## 4. Takeaways & Budget Thresholds`.
+   - Copy the measured summary values from `## 4. Raw Captures` into `## 1. Test Matrix` and record any observations in `## 3. Takeaways & Budget Thresholds`.
 
-## 3. Raw Captures
-
-<!-- Operator appends raw capture blocks below via `scripts/measure-baseline.sh --out docs/baselines/phase0-ram-vram.md` -->
-
-## 4. Takeaways & Budget Thresholds
+## 3. Takeaways & Budget Thresholds
 
 - **Measured delta (Stock COSMIC vs. Lean Wayland Tiling):** TBD
 - **Steam open overhead (RAM & VRAM):** TBD
 - **Phase 1–4 regression budget (`tycho-compositor` + GTK 4 shell chrome):** TBD
+
+## 4. Raw Captures
+
+<!-- Operator appends raw capture blocks below via `scripts/measure-baseline.sh --out docs/baselines/phase0-ram-vram.md` -->
