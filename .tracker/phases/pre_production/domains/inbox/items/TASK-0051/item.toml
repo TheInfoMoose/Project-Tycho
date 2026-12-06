@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0051"
+type = "task"
+title = "Suppress orphan KeyState::Released leaks on intercepted hotkeys/Meta-first chord releases, enforce deterministic Tiled -> Floating -> Fullscreen z-order + redraw on raise, and gate/isolate Meta + BTN_LEFT floating drags (BUG-0020, BUG-0023, BUG-0024)"
+status = "open"
+severity = "medium"
+scope_ref = "inbox"
+created_at = "2026-12-06T19:08:12Z"
+updated_at = "2026-12-06T19:08:12Z"
+source_ref = "STEP 2A"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

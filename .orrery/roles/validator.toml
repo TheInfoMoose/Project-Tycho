@@ -3,4 +3,4 @@ display_name = "Validator"
 kind = "Validator"
 rules_file = "validator.md"
 allowed_mcp_tools = []
-skills = ["phased-validator", "repo-rules"]
+skills = ["phased-validator", "repo-rules", "rocket-bench", "nebulous"]
