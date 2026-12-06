@@ -4,8 +4,22 @@ version = "0.1.0"
 edition = "2021"
 description = "Custom Wayland compositor layout bridge and versioned Unix-socket IPC for Project-Tycho"
 
+[features]
+default = ["winit-backend"]
+winit-backend = ["smithay/backend_winit", "smithay/backend_egl", "smithay/renderer_glow"]
+drm-kms = []
+
 [dependencies]
 tycho-tiler = { path = "../tycho-tiler" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+smithay = { version = "0.7", default-features = false, features = ["wayland_frontend", "desktop"] }
+wayland-server = "0.31"
+calloop = "0.14"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }

@@ -1,8 +1,11 @@
-//! Project-Tycho compositor core: `tycho-tiler` workspace/overflow/fullscreen
-//! orchestration (`layout_bridge`) and versioned Unix-socket IPC (`ipc`).
+//! Project-Tycho compositor core: `smithay` Wayland server state (`state`, `shell`),
+//! `tycho-tiler` workspace/overflow/fullscreen orchestration (`layout_bridge`), and
+//! versioned Unix-socket IPC (`ipc`).
 
 pub mod ipc;
 pub mod layout_bridge;
+pub mod shell;
+pub mod state;
 
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
@@ -12,6 +15,10 @@ pub use ipc::{
 pub use layout_bridge::{
     BridgeError, OverflowPolicy, SavedMode, WindowMode, WorkspaceSet, DEFAULT_OUTPUT_HEIGHT,
     DEFAULT_OUTPUT_WIDTH,
+};
+pub use state::{
+    check_init_headless, init_headless_compositor, ClientState, CompositorInitError,
+    HeadlessBootstrap, TychoCompositorState, DEFAULT_REFRESH_MHZ,
 };
 
 #[cfg(test)]
