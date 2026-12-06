@@ -5,13 +5,19 @@
 //! Wayland, Smithay, or Cosmic dependencies.
 
 pub mod grid;
+pub mod profile;
 pub mod slippery;
+pub mod sticky;
 
 pub use grid::{
     lattice_to_pixels, AspectProfile, Direction, Edge, GroupId, KeyModEdge, LayoutError, Move,
     MoveCause, PixelRect, Rect, Tile, TileId, ZonePreset,
 };
+pub use profile::{resolve_startup, StartupPlacement, StartupRule};
 pub use slippery::Layout;
+pub use sticky::{
+    bond_touching, resize_floating_seam, snap, FloatingWindow, SnapMode, SnapTargets,
+};
 
 #[cfg(test)]
 mod tests {
