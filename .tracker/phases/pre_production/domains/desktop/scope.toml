@@ -131,7 +131,7 @@ created_at = "2026-12-06T05:29:00Z"
 [[items.tasks]]
 id = "TASK-0042"
 title = "Add multi-output/HiDPI config, zero-animation FramePacer, unified Meta+WASD+Arrow input routing, and feature-gated drm-kms backend *(Carbon escalation candidate)* (FEAT-0023)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T05:29:00Z"
 
