@@ -37,6 +37,6 @@ created_at = "2026-11-24T02:53:30Z"
 [[items.tasks]]
 id = "TASK-0046"
 title = "Close transitive collinear seam component in tycho-tiler resize_floating_seam so 3+ bonded T-junction windows resize atomically without overlap or gap (BUG-0015, TASK-0009)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T15:06:30Z"
