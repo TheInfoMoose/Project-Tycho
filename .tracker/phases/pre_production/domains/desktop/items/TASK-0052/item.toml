@@ -4,18 +4,22 @@ schema_version = 2
 id = "TASK-0052"
 type = "task"
 title = "Honor pre-commit xdg_toplevel.set_fullscreen/unset_fullscreen, convert resize_output to logical HiDPI coords with deduplicated configures + initial winit scale sync, and verify zwlr_layer_shell_v1 render order & Bottom/Background hit-testing (BUG-0021, BUG-0022, BUG-0025)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T19:08:12Z"
-updated_at = "2026-12-06T21:59:15Z"
+updated_at = "2026-12-06T22:10:09Z"
 source_ref = "STEP 2B"
 
 [effort]
-logged_time_minutes = 151
+logged_time_minutes = 156
 iteration_count = 1
-last_timer_session = "TASK-0052@2026-12-06T19:27:49Z"
+last_timer_session = "TASK-0052@2026-12-06T22:04:34Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "bfe090d"
+summary = "STEP 2B: Honor Pre-Commit Fullscreen, Fix HiDPI Logical `resize_output` & Verify Layer-Shell Stack (`BUG-0021`, `BUG-0022`, `BUG-0025`) (phased check PASS)"
