@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0050"
 type = "task"
 title = "Include components/tycho-compositor/Cargo.lock in STEP 1K ALLOWED_FILES"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T15:24:08Z"
-updated_at = "2026-12-06T15:24:12Z"
+updated_at = "2026-12-06T15:32:48Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "8500b6e"
+summary = "Added components/tycho-compositor/Cargo.lock to STEP 1K ALLOWED_FILES in STEPPED_IMPLEMENTATION_PLAN.md and restaged STEP 1K and STEP 1L."
