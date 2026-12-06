@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0048"
 type = "task"
 title = "Defer xdg_toplevel mapping until initial wl_surface.commit, sync resize_output dimensions, isolate active-workspace Space, sync Fullscreen/Activated states, and add Wayland protocol round-trip tests (BUG-0009, BUG-0010, BUG-0011, BUG-0014, TASK-0044)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T15:06:30Z"
-updated_at = "2026-12-06T15:25:16Z"
+updated_at = "2026-12-06T15:40:56Z"
 source_ref = "STEP 1K"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 25
 iteration_count = 1
+last_timer_session = "TASK-0048@2026-12-06T15:15:48Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "539c518"
+summary = "STEP 1K: Defer `xdg_toplevel` Commit Mapping, Isolate Workspace `Space`, Sync Toplevel States & Add Protocol Tests (`BUG-0009`, `BUG-0010`, `BUG-0011`, `BUG-0014`, `TASK-0044`) (phased check PASS)"
