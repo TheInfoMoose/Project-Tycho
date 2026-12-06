@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
-use smithay::backend::allocator::Format as DrmFormat;
+use smithay::backend::allocator::{Format as DrmFormat, Fourcc};
 use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
@@ -128,6 +128,7 @@ pub struct TychoCompositorState {
     pub fractional_scale_manager_state: FractionalScaleManagerState,
     pub dmabuf_state: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
+    dmabuf_formats: HashSet<DrmFormat>,
     pub screencopy_state: ScreencopyManagerState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
@@ -224,6 +225,7 @@ impl TychoCompositorState {
             fractional_scale_manager_state,
             dmabuf_state,
             dmabuf_global: None,
+            dmabuf_formats: HashSet::new(),
             screencopy_state,
             damage_tracker,
             output,
@@ -1258,11 +1260,22 @@ impl TychoCompositorState {
             self.dmabuf_state
                 .destroy_global::<Self>(&self.display_handle, old);
         }
+        self.dmabuf_formats = formats.iter().copied().collect();
         let global = self
             .dmabuf_state
             .create_global::<Self>(&self.display_handle, formats);
         self.dmabuf_global = Some(global);
         global
+    }
+
+    /// Returns `true` when `zwp_linux_dmabuf_v1` is active and advertises `format`.
+    pub fn supports_dmabuf_format(&self, format: DrmFormat) -> bool {
+        self.dmabuf_global.is_some() && self.dmabuf_formats.contains(&format)
+    }
+
+    /// Returns `true` when `zwp_linux_dmabuf_v1` is active and advertises any modifier for `code`.
+    pub fn supports_dmabuf_fourcc(&self, code: Fourcc) -> bool {
+        self.dmabuf_global.is_some() && self.dmabuf_formats.iter().any(|format| format.code == code)
     }
 
     /// Returns `true` when at least one immediate (non-damage-gated)

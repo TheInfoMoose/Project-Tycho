@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::{Buffer as AllocatorBuffer, Fourcc};
 use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
-use smithay::desktop::layer_map_for_output;
+use smithay::desktop::{layer_map_for_output, PopupManager};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -13,7 +13,7 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
-use smithay::wayland::compositor::{with_surface_tree_downward, TraversalAction};
+use smithay::wayland::compositor::{with_surface_tree_upward, TraversalAction};
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
 };
@@ -33,6 +33,7 @@ use crate::state::TychoCompositorState;
 const SCREENCOPY_MANAGER_VERSION: u32 = 3;
 
 /// Background clear color `[R, G, B, A]` matching the compositor's winit/DRM clear color.
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
 const CLEAR_COLOR_F32: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 
 /// Pre-quantized little-endian BGRA clear pixel for `[0.08, 0.09, 0.11, 1.0]`.
@@ -127,6 +128,7 @@ enum CaptureTarget {
     },
     Dmabuf {
         _buffer: WlBuffer,
+        #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
         dmabuf: Dmabuf,
     },
 }
@@ -159,7 +161,7 @@ impl DmabufHandler for TychoCompositorState {
         notifier: ImportNotifier,
     ) {
         let size = dmabuf.size();
-        if size.w > 0 && size.h > 0 {
+        if size.w > 0 && size.h > 0 && self.supports_dmabuf_format(dmabuf.format()) {
             let _ = notifier.successful::<Self>();
         } else {
             notifier.failed();
@@ -265,7 +267,9 @@ fn start_capture_frame(
     frame.buffer(wl_shm::Format::Argb8888, geom.phys_w, geom.phys_h, stride);
     frame.buffer(wl_shm::Format::Xrgb8888, geom.phys_w, geom.phys_h, stride);
     if frame.version() >= 3 {
-        frame.linux_dmabuf(Fourcc::Argb8888 as u32, geom.phys_w, geom.phys_h);
+        if state.dmabuf_global.is_some() && state.supports_dmabuf_fourcc(Fourcc::Argb8888) {
+            frame.linux_dmabuf(Fourcc::Argb8888 as u32, geom.phys_w, geom.phys_h);
+        }
         frame.buffer_done();
     }
 }
@@ -324,7 +328,12 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
     }
 }
 
-fn validate_capture_buffer(buffer: WlBuffer, phys_w: u32, phys_h: u32) -> Option<CaptureTarget> {
+fn validate_capture_buffer(
+    state: &TychoCompositorState,
+    buffer: WlBuffer,
+    phys_w: u32,
+    phys_h: u32,
+) -> Option<CaptureTarget> {
     let expected_w = i32::try_from(phys_w).ok()?;
     let expected_h = i32::try_from(phys_h).ok()?;
     let min_stride = expected_w.checked_mul(4)?;
@@ -350,8 +359,14 @@ fn validate_capture_buffer(buffer: WlBuffer, phys_w: u32, phys_h: u32) -> Option
         Err(BufferAccessError::NotManaged) => {
             let dmabuf = get_dmabuf(&buffer).ok()?;
             let size = dmabuf.size();
-            if size.w == expected_w && size.h == expected_h {
+            if state.dmabuf_global.is_some()
+                && state.supports_dmabuf_fourcc(Fourcc::Argb8888)
+                && dmabuf.format().code == Fourcc::Argb8888
+                && size.w == expected_w
+                && size.h == expected_h
+            {
                 Some(CaptureTarget::Dmabuf {
+                    #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
                     dmabuf: dmabuf.clone(),
                     _buffer: buffer,
                 })
@@ -418,7 +433,7 @@ fn handle_copy_request(
         return;
     };
 
-    let Some(target) = validate_capture_buffer(buffer, geom.phys_w, geom.phys_h) else {
+    let Some(target) = validate_capture_buffer(state, buffer, geom.phys_w, geom.phys_h) else {
         frame.post_error(
             zwlr_screencopy_frame_v1::Error::InvalidBuffer,
             "buffer format or dimensions do not match screencopy frame",
@@ -468,6 +483,25 @@ struct SoftwareSurfaceLayer {
     location: Point<i32, Logical>,
 }
 
+fn push_surface_with_popups(
+    surfaces: &mut Vec<SoftwareSurfaceLayer>,
+    root_surface: &WlSurface,
+    surface_loc: Point<i32, Logical>,
+    popup_parent_origin: Point<i32, Logical>,
+) {
+    surfaces.push(SoftwareSurfaceLayer {
+        surface: root_surface.clone(),
+        location: surface_loc,
+    });
+    for (popup, popup_offset) in PopupManager::popups_for_surface(root_surface) {
+        let popup_loc = popup_parent_origin + popup_offset - popup.geometry().loc;
+        surfaces.push(SoftwareSurfaceLayer {
+            surface: popup.wl_surface().clone(),
+            location: popup_loc,
+        });
+    }
+}
+
 fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfaceLayer> {
     let mut surfaces = Vec::new();
 
@@ -476,10 +510,7 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
         for layer_kind in [Layer::Background, Layer::Bottom] {
             for layer in layer_map.layers_on(layer_kind) {
                 if let Some(geo) = layer_map.layer_geometry(layer) {
-                    surfaces.push(SoftwareSurfaceLayer {
-                        surface: layer.wl_surface().clone(),
-                        location: geo.loc,
-                    });
+                    push_surface_with_popups(&mut surfaces, layer.wl_surface(), geo.loc, geo.loc);
                 }
             }
         }
@@ -490,10 +521,7 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
             (state.space.element_location(window), window.toplevel())
         {
             let geom_loc = window.geometry().loc;
-            surfaces.push(SoftwareSurfaceLayer {
-                surface: toplevel.wl_surface().clone(),
-                location: loc - geom_loc,
-            });
+            push_surface_with_popups(&mut surfaces, toplevel.wl_surface(), loc - geom_loc, loc);
         }
     }
 
@@ -502,10 +530,7 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
         for layer_kind in [Layer::Top, Layer::Overlay] {
             for layer in layer_map.layers_on(layer_kind) {
                 if let Some(geo) = layer_map.layer_geometry(layer) {
-                    surfaces.push(SoftwareSurfaceLayer {
-                        surface: layer.wl_surface().clone(),
-                        location: geo.loc,
-                    });
+                    push_surface_with_popups(&mut surfaces, layer.wl_surface(), geo.loc, geo.loc);
                 }
             }
         }
@@ -537,7 +562,7 @@ fn composite_surface_tree_software(
     let phys_y0 = canvas.physical_region.loc.y;
     let dst_pixels = &mut *canvas.pixels;
 
-    with_surface_tree_downward(
+    with_surface_tree_upward(
         root,
         root_loc,
         |_, states, loc| {
@@ -569,8 +594,9 @@ fn composite_surface_tree_software(
                 return;
             }
 
-            let surf_x = loc.x as f64;
-            let surf_y = loc.y as f64;
+            let surface_loc = *loc + view.offset;
+            let surf_x = surface_loc.x as f64;
+            let surf_y = surface_loc.y as f64;
             let surf_w = view.dst.w as f64;
             let surf_h = view.dst.h as f64;
 
@@ -680,9 +706,10 @@ fn write_bgra_pixels_to_shm(
     phys_w: u32,
     phys_h: u32,
     src_pixels: &[u8],
+    flip_y: bool,
 ) -> bool {
     let row_bytes = (phys_w as usize) * 4;
-    if src_pixels.len() < row_bytes * (phys_h as usize) {
+    if phys_h == 0 || src_pixels.len() < row_bytes * (phys_h as usize) {
         return false;
     }
 
@@ -702,7 +729,12 @@ fn write_bgra_pixels_to_shm(
         }
 
         for row in 0..(phys_h as usize) {
-            let src_off = row * row_bytes;
+            let src_row = if flip_y {
+                (phys_h as usize) - 1 - row
+            } else {
+                row
+            };
+            let src_off = src_row * row_bytes;
             let dst_off = (dst_data.offset as usize) + row * (dst_data.stride as usize);
             // SAFETY: `required_end <= dst_len` verified above and `src_pixels` does not alias
             // the client's SHM pool.
@@ -757,7 +789,13 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
                     composite_surface_tree_software(&layer.surface, layer.location, &mut canvas);
                 }
 
-                if write_bgra_pixels_to_shm(&buffer, capture.phys_w, capture.phys_h, &canvas_buf) {
+                if write_bgra_pixels_to_shm(
+                    &buffer,
+                    capture.phys_w,
+                    capture.phys_h,
+                    &canvas_buf,
+                    false,
+                ) {
                     emit_frame_ready(
                         &capture.frame,
                         capture.phys_w,
@@ -784,7 +822,9 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
     use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::gles::GlesRenderbuffer;
     use smithay::backend::renderer::glow::GlowRenderer;
-    use smithay::backend::renderer::{Bind, Blit, ExportMem, Offscreen, TextureFilter};
+    use smithay::backend::renderer::{
+        Bind, Blit, ExportMem, Offscreen, TextureFilter, TextureMapping,
+    };
     use smithay::desktop::space::render_output;
     use smithay::utils::Buffer as BufferCoord;
 
@@ -914,12 +954,14 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                         copy_region,
                         target_fourcc,
                     ) {
+                        let flip_y = mapping.flipped();
                         let pixels = ExportMem::map_texture(renderer, &mapping).ok()?;
                         return Some(write_bgra_pixels_to_shm(
                             &buffer,
                             capture.phys_w,
                             capture.phys_h,
                             pixels,
+                            flip_y,
                         ));
                     }
 
@@ -931,6 +973,7 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                         Fourcc::Abgr8888,
                     )
                     .ok()?;
+                    let flip_y = mapping.flipped();
                     let rgba_pixels = ExportMem::map_texture(renderer, &mapping).ok()?;
                     let mut bgra = Vec::with_capacity(rgba_pixels.len());
                     for px in rgba_pixels.as_chunks::<4>().0 {
@@ -946,6 +989,7 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                         capture.phys_w,
                         capture.phys_h,
                         &bgra,
+                        flip_y,
                     ))
                 })
                 .unwrap_or(false)
@@ -976,9 +1020,12 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use smithay::backend::allocator::{Format, Fourcc, Modifier};
+    use smithay::backend::renderer::utils::RendererSurfaceStateUserData;
     use smithay::reexports::wayland_server::Display;
+    use smithay::wayland::compositor::with_states;
     use wayland_client::protocol::{
-        wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_subcompositor,
+        wl_subsurface, wl_surface,
     };
     use wayland_client::{Connection, Dispatch, QueueHandle};
     use wayland_protocols::wp::fractional_scale::v1::client::{
@@ -986,7 +1033,9 @@ mod tests {
     };
     use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1;
     use wayland_protocols::wp::viewporter::client::wp_viewporter;
-    use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+    use wayland_protocols::xdg::shell::client::{
+        xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+    };
     use wayland_protocols_wlr::screencopy::v1::client::{
         zwlr_screencopy_frame_v1 as client_frame, zwlr_screencopy_manager_v1 as client_manager,
     };
@@ -1006,6 +1055,7 @@ mod tests {
     #[derive(Default)]
     struct CaptureClientState {
         compositor: Option<wl_compositor::WlCompositor>,
+        subcompositor: Option<wl_subcompositor::WlSubcompositor>,
         shm: Option<wl_shm::WlShm>,
         output: Option<wl_output::WlOutput>,
         wm_base: Option<xdg_wm_base::XdgWmBase>,
@@ -1039,6 +1089,9 @@ mod tests {
                 match interface.as_str() {
                     "wl_compositor" => {
                         state.compositor = Some(registry.bind(name, version.min(5), qh, ()));
+                    }
+                    "wl_subcompositor" => {
+                        state.subcompositor = Some(registry.bind(name, version.min(1), qh, ()));
                     }
                     "wl_shm" => {
                         state.shm = Some(registry.bind(name, version.min(1), qh, ()));
@@ -1075,6 +1128,30 @@ mod tests {
             _: &mut Self,
             _: &wl_compositor::WlCompositor,
             _: wl_compositor::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wl_subcompositor::WlSubcompositor, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &wl_subcompositor::WlSubcompositor,
+            _: wl_subcompositor::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wl_subsurface::WlSubsurface, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &wl_subsurface::WlSubsurface,
+            _: wl_subsurface::Event,
             _: &(),
             _: &Connection,
             _: &QueueHandle<Self>,
@@ -1187,6 +1264,30 @@ mod tests {
                     state.configured_size = Some((width, height));
                 }
             }
+        }
+    }
+
+    impl Dispatch<xdg_positioner::XdgPositioner, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &xdg_positioner::XdgPositioner,
+            _: xdg_positioner::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<xdg_popup::XdgPopup, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &xdg_popup::XdgPopup,
+            _: xdg_popup::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
         }
     }
 
@@ -1341,12 +1442,19 @@ mod tests {
         (path, file)
     }
 
-    #[test]
-    fn screencopy_viewporter_fractional_scale_and_dmabuf_roundtrip() {
-        let mut display: Display<TychoCompositorState> =
-            Display::new().expect("failed to create Wayland display");
-        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+    fn pixel_at(buf: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        let off = (y * width + x) * 4;
+        [buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]
+    }
 
+    fn connect_test_client(
+        display: &mut Display<TychoCompositorState>,
+        state: &mut TychoCompositorState,
+    ) -> (
+        Connection,
+        wayland_client::EventQueue<CaptureClientState>,
+        CaptureClientState,
+    ) {
         let (server_sock, client_sock) = UnixStream::pair().expect("socketpair failed");
         display
             .handle()
@@ -1359,13 +1467,18 @@ mod tests {
         let mut client_state = CaptureClientState::default();
 
         let _registry = conn.display().get_registry(&qh, ());
-        pump_wayland(
-            &mut display,
-            &mut state,
-            &conn,
-            &mut queue,
-            &mut client_state,
-        );
+        pump_wayland(display, state, &conn, &mut queue, &mut client_state);
+        (conn, queue, client_state)
+    }
+
+    #[test]
+    fn screencopy_viewporter_fractional_scale_and_dmabuf_roundtrip() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+
+        let (conn, mut queue, mut client_state) = connect_test_client(&mut display, &mut state);
+        let qh = queue.handle();
 
         // 1. Verify core globals advertised before dmabuf global is initialized.
         assert!(
@@ -1388,11 +1501,49 @@ mod tests {
             client_state.dmabuf.is_none(),
             "zwp_linux_dmabuf_v1 should not be advertised before init_dmabuf_global"
         );
+        assert!(!state.supports_dmabuf_fourcc(Fourcc::Argb8888));
+
+        let output = client_state.output.clone().expect("wl_output missing");
+        let screencopy_mgr = client_state
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1 missing");
+
+        // Issue a v3 capture_output BEFORE init_dmabuf_global: must omit linux_dmabuf.
+        client_state.frames.push(FrameRecord::default());
+        let pre_dmabuf_frame = screencopy_mgr.capture_output(0, &output, &qh, 0);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            !client_state.frames[0].buffers.is_empty(),
+            "pre-dmabuf capture must still advertise SHM buffers"
+        );
+        assert!(
+            client_state.frames[0].linux_dmabufs.is_empty(),
+            "pre-dmabuf v3 capture must NOT advertise linux_dmabuf"
+        );
+        assert!(
+            client_state.frames[0].buffer_done,
+            "pre-dmabuf v3 capture must emit buffer_done"
+        );
+        pre_dmabuf_frame.destroy();
 
         let _dmabuf_global = state.init_dmabuf_global(vec![Format {
             code: Fourcc::Argb8888,
             modifier: Modifier::Linear,
         }]);
+        assert!(state.supports_dmabuf_format(Format {
+            code: Fourcc::Argb8888,
+            modifier: Modifier::Linear,
+        }));
+        assert!(state.supports_dmabuf_fourcc(Fourcc::Argb8888));
+        assert!(!state.supports_dmabuf_fourcc(Fourcc::Xrgb8888));
+
         pump_wayland(
             &mut display,
             &mut state,
@@ -1449,14 +1600,9 @@ mod tests {
             &mut client_state,
         );
 
-        // 3. Map a solid-color wl_shm xdg_toplevel window.
+        // 3. Map a 4-quadrant non-uniform wl_shm xdg_toplevel window.
         let wm_base = client_state.wm_base.clone().expect("xdg_wm_base missing");
         let shm = client_state.shm.clone().expect("wl_shm missing");
-        let output = client_state.output.clone().expect("wl_output missing");
-        let screencopy_mgr = client_state
-            .screencopy_manager
-            .clone()
-            .expect("zwlr_screencopy_manager_v1 missing");
 
         let win_surface = compositor.create_surface(&qh, ());
         let xdg_surface = wm_base.get_xdg_surface(&win_surface, &qh, ());
@@ -1471,14 +1617,25 @@ mod tests {
         );
 
         let (win_w, win_h) = client_state.configured_size.unwrap_or((320, 200));
-        // Solid BGRA color: B=0x44, G=0x88, R=0xCC, A=0xFF.
-        let solid_bgra: [u8; 4] = [0x44, 0x88, 0xCC, 0xFF];
-        let win_bytes: Vec<u8> = solid_bgra
-            .iter()
-            .copied()
-            .cycle()
-            .take((win_w as usize) * (win_h as usize) * 4)
-            .collect();
+        let q_tl: [u8; 4] = [0x11, 0x22, 0xCC, 0xFF];
+        let q_tr: [u8; 4] = [0x22, 0xCC, 0x33, 0xFF];
+        let q_bl: [u8; 4] = [0xCC, 0x44, 0x22, 0xFF];
+        let q_br: [u8; 4] = [0x44, 0x88, 0xEE, 0xFF];
+        let mid_x = win_w / 2;
+        let mid_y = win_h / 2;
+
+        let mut win_bytes = Vec::with_capacity((win_w as usize) * (win_h as usize) * 4);
+        for y in 0..win_h {
+            for x in 0..win_w {
+                let color = match (x < mid_x, y < mid_y) {
+                    (true, true) => q_tl,
+                    (false, true) => q_tr,
+                    (true, false) => q_bl,
+                    (false, false) => q_br,
+                };
+                win_bytes.extend_from_slice(&color);
+            }
+        }
         let (win_shm_path, win_shm_file) = create_shm_file("win", &win_bytes);
         let win_pool = shm.create_pool(win_shm_file.as_fd(), win_bytes.len() as i32, &qh, ());
         let win_buf = win_pool.create_buffer(
@@ -1501,17 +1658,33 @@ mod tests {
             &mut client_state,
         );
 
-        // Request full-output capture_output (frame 0).
-        client_state.frames.push(FrameRecord::default());
-        let full_frame = screencopy_mgr.capture_output(0, &output, &qh, 0);
+        let win_loc = state
+            .space
+            .elements()
+            .next()
+            .and_then(|w| state.space.element_location(w))
+            .expect("mapped window location missing");
+        let reg_x = win_loc.x + mid_x + 4;
+        let reg_y = win_loc.y + mid_y + 4;
+        let reg_w = (win_w - mid_x - 8).max(1);
+        let reg_h = (win_h - mid_y - 8).max(1);
 
-        // Request sub-region capture_output_region (frame 1).
+        // Request full-output capture_output (frame 1).
+        let full_idx = client_state.frames.len();
         client_state.frames.push(FrameRecord::default());
-        let region_frame = screencopy_mgr.capture_output_region(0, &output, 10, 10, 64, 48, &qh, 1);
+        let full_frame = screencopy_mgr.capture_output(0, &output, &qh, full_idx);
 
-        // Request out-of-bounds capture_output_region (frame 2) -> must immediately fail.
+        // Request sub-region capture_output_region strictly inside bottom-right quadrant (frame 2).
+        let reg_idx = client_state.frames.len();
         client_state.frames.push(FrameRecord::default());
-        let _oob_frame = screencopy_mgr.capture_output_region(0, &output, 500, 500, 64, 48, &qh, 2);
+        let region_frame = screencopy_mgr
+            .capture_output_region(0, &output, reg_x, reg_y, reg_w, reg_h, &qh, reg_idx);
+
+        // Request out-of-bounds capture_output_region (frame 3) -> must immediately fail.
+        let oob_idx = client_state.frames.len();
+        client_state.frames.push(FrameRecord::default());
+        let _oob_frame =
+            screencopy_mgr.capture_output_region(0, &output, 500, 500, 64, 48, &qh, oob_idx);
 
         pump_wayland(
             &mut display,
@@ -1522,7 +1695,7 @@ mod tests {
         );
 
         assert!(
-            client_state.frames[0]
+            client_state.frames[full_idx]
                 .buffers
                 .iter()
                 .any(|&(fmt, w, h, s)| fmt == wl_shm::Format::Argb8888
@@ -1532,39 +1705,41 @@ mod tests {
             "full capture must advertise Argb8888 SHM buffer"
         );
         assert!(
-            !client_state.frames[0].linux_dmabufs.is_empty(),
-            "full capture v3 must advertise linux_dmabuf"
+            !client_state.frames[full_idx].linux_dmabufs.is_empty(),
+            "full capture v3 must advertise linux_dmabuf after init_dmabuf_global"
         );
         assert!(
-            client_state.frames[0].buffer_done,
+            client_state.frames[full_idx].buffer_done,
             "full capture v3 must emit buffer_done"
         );
 
+        let reg_w_u32 = reg_w as u32;
+        let reg_h_u32 = reg_h as u32;
         assert!(
-            client_state.frames[1]
+            client_state.frames[reg_idx]
                 .buffers
                 .iter()
                 .any(|&(fmt, w, h, s)| fmt == wl_shm::Format::Argb8888
-                    && w == 64
-                    && h == 48
-                    && s == 64 * 4),
-            "region capture must advertise clipped 64x48 SHM buffer"
+                    && w == reg_w_u32
+                    && h == reg_h_u32
+                    && s == reg_w_u32 * 4),
+            "region capture must advertise clipped {reg_w_u32}x{reg_h_u32} SHM buffer"
         );
         assert!(
-            !client_state.frames[1].linux_dmabufs.is_empty(),
-            "region capture v3 must advertise linux_dmabuf"
+            !client_state.frames[reg_idx].linux_dmabufs.is_empty(),
+            "region capture v3 must advertise linux_dmabuf after init_dmabuf_global"
         );
         assert!(
-            client_state.frames[1].buffer_done,
+            client_state.frames[reg_idx].buffer_done,
             "region capture v3 must emit buffer_done"
         );
 
         assert!(
-            client_state.frames[2].failed,
+            client_state.frames[oob_idx].failed,
             "out-of-bounds capture_output_region must immediately emit failed"
         );
 
-        // Submit wl_shm copy for both frame 0 and frame 1.
+        // Submit wl_shm copy for both full and region frames.
         let full_cap_bytes = vec![0u8; 320 * 200 * 4];
         let (full_cap_path, full_cap_file) = create_shm_file("cap-full", &full_cap_bytes);
         let full_pool =
@@ -1573,10 +1748,18 @@ mod tests {
             full_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
         full_frame.copy(&full_buf);
 
-        let reg_cap_bytes = vec![0u8; 64 * 48 * 4];
+        let reg_cap_bytes = vec![0u8; (reg_w as usize) * (reg_h as usize) * 4];
         let (reg_cap_path, reg_cap_file) = create_shm_file("cap-reg", &reg_cap_bytes);
         let reg_pool = shm.create_pool(reg_cap_file.as_fd(), reg_cap_bytes.len() as i32, &qh, ());
-        let reg_buf = reg_pool.create_buffer(0, 64, 48, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
+        let reg_buf = reg_pool.create_buffer(
+            0,
+            reg_w,
+            reg_h,
+            reg_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
         region_frame.copy(&reg_buf);
 
         pump_wayland(
@@ -1601,36 +1784,444 @@ mod tests {
         );
 
         assert!(
-            client_state.frames[0].ready,
+            client_state.frames[full_idx].ready,
             "full capture must emit ready after software fulfillment"
         );
-        assert_eq!(client_state.frames[0].flags, Some(0));
+        assert_eq!(client_state.frames[full_idx].flags, Some(0));
         assert!(
-            client_state.frames[1].ready,
+            client_state.frames[reg_idx].ready,
             "region capture must emit ready after software fulfillment"
         );
-        assert_eq!(client_state.frames[1].flags, Some(0));
+        assert_eq!(client_state.frames[reg_idx].flags, Some(0));
         assert!(
             !state.has_immediate_screencopy(),
             "no immediate screencopies should remain after fulfillment"
         );
 
         let full_readback = std::fs::read(&full_cap_path).expect("failed to read full capture shm");
+        let wx = win_loc.x as usize;
+        let wy = win_loc.y as usize;
+        let qw = (win_w as usize) / 4;
+        let qh_px = (win_h as usize) / 4;
         assert_eq!(
-            &full_readback[0..4],
-            &solid_bgra,
-            "full capture pixel (0,0) must match mapped window solid color"
+            pixel_at(&full_readback, 320, wx + qw, wy + qh_px),
+            q_tl,
+            "top-left quadrant mismatch"
+        );
+        assert_eq!(
+            pixel_at(&full_readback, 320, wx + qw * 3, wy + qh_px),
+            q_tr,
+            "top-right quadrant mismatch"
+        );
+        assert_eq!(
+            pixel_at(&full_readback, 320, wx + qw, wy + qh_px * 3),
+            q_bl,
+            "bottom-left quadrant mismatch"
+        );
+        assert_eq!(
+            pixel_at(&full_readback, 320, wx + qw * 3, wy + qh_px * 3),
+            q_br,
+            "bottom-right quadrant mismatch"
         );
 
         let reg_readback = std::fs::read(&reg_cap_path).expect("failed to read region capture shm");
         assert_eq!(
-            &reg_readback[0..4],
-            &solid_bgra,
-            "region capture pixel (0,0) must match mapped window solid color"
+            pixel_at(&reg_readback, reg_w as usize, 0, 0),
+            q_br,
+            "region capture pixel (0,0) must match bottom-right quadrant color"
         );
+        assert_eq!(
+            pixel_at(
+                &reg_readback,
+                reg_w as usize,
+                (reg_w as usize) - 1,
+                (reg_h as usize) - 1
+            ),
+            q_br,
+            "region capture bottom-right pixel must match bottom-right quadrant color"
+        );
+
+        // 4. Verify write_bgra_pixels_to_shm flips rows when flip_y == true.
+        let flip_bytes = vec![0u8; 2 * 2 * 4];
+        let (flip_path, flip_file) = create_shm_file("flip-y", &flip_bytes);
+        let flip_pool = shm.create_pool(flip_file.as_fd(), flip_bytes.len() as i32, &qh, ());
+        let flip_buf = flip_pool.create_buffer(0, 2, 2, 8, wl_shm::Format::Argb8888, &qh, ());
+        win_surface.attach(Some(&flip_buf), 0, 0);
+        win_surface.damage(0, 0, 2, 2);
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let server_surface = state
+            .space
+            .elements()
+            .next()
+            .and_then(|w| w.toplevel())
+            .map(|t| t.wl_surface().clone())
+            .expect("mapped toplevel surface missing");
+        let server_buf = with_states(&server_surface, |states| {
+            states
+                .data_map
+                .get::<RendererSurfaceStateUserData>()
+                .and_then(|data| data.lock().ok())
+                .and_then(|guard| guard.buffer().cloned())
+        })
+        .expect("committed wl_buffer missing");
+
+        let row0: [u8; 8] = [1, 2, 3, 255, 4, 5, 6, 255];
+        let row1: [u8; 8] = [10, 20, 30, 255, 40, 50, 60, 255];
+        let mut flip_src = Vec::with_capacity(16);
+        flip_src.extend_from_slice(&row0);
+        flip_src.extend_from_slice(&row1);
+        assert!(
+            super::write_bgra_pixels_to_shm(&server_buf, 2, 2, &flip_src, true),
+            "write_bgra_pixels_to_shm with flip_y=true must succeed"
+        );
+        let flipped_readback = std::fs::read(&flip_path).expect("failed to read flipped shm");
+        assert_eq!(
+            &flipped_readback[0..8],
+            &row1,
+            "row 0 must contain source row 1 when flip_y=true"
+        );
+        assert_eq!(
+            &flipped_readback[8..16],
+            &row0,
+            "row 1 must contain source row 0 when flip_y=true"
+        );
+
+        // 5. Verify AlreadyUsed protocol error on a second copy against an already-used frame.
+        {
+            let (err_conn, mut err_queue, mut err_client) =
+                connect_test_client(&mut display, &mut state);
+            let err_qh = err_queue.handle();
+            let err_output = err_client.output.clone().expect("wl_output missing");
+            let err_mgr = err_client
+                .screencopy_manager
+                .clone()
+                .expect("screencopy_manager missing");
+            let err_shm = err_client.shm.clone().expect("wl_shm missing");
+
+            err_client.frames.push(FrameRecord::default());
+            let dup_frame = err_mgr.capture_output(0, &err_output, &err_qh, 0);
+            pump_wayland(
+                &mut display,
+                &mut state,
+                &err_conn,
+                &mut err_queue,
+                &mut err_client,
+            );
+
+            let dup_bytes = vec![0u8; 320 * 200 * 4];
+            let (dup_path, dup_file) = create_shm_file("dup-copy", &dup_bytes);
+            let dup_pool =
+                err_shm.create_pool(dup_file.as_fd(), dup_bytes.len() as i32, &err_qh, ());
+            let dup_buf =
+                dup_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &err_qh, ());
+            dup_frame.copy(&dup_buf);
+            dup_frame.copy(&dup_buf);
+            pump_wayland(
+                &mut display,
+                &mut state,
+                &err_conn,
+                &mut err_queue,
+                &mut err_client,
+            );
+
+            let proto_err = err_conn
+                .protocol_error()
+                .expect("second copy on used frame must emit protocol error");
+            assert_eq!(
+                proto_err.code,
+                client_frame::Error::AlreadyUsed as u32,
+                "expected AlreadyUsed protocol error, got {proto_err:?}"
+            );
+            let _ = std::fs::remove_file(dup_path);
+        }
+
+        // 6. Verify InvalidBuffer protocol error on mismatched buffer dimensions.
+        {
+            let (err_conn, mut err_queue, mut err_client) =
+                connect_test_client(&mut display, &mut state);
+            let err_qh = err_queue.handle();
+            let err_output = err_client.output.clone().expect("wl_output missing");
+            let err_mgr = err_client
+                .screencopy_manager
+                .clone()
+                .expect("screencopy_manager missing");
+            let err_shm = err_client.shm.clone().expect("wl_shm missing");
+
+            err_client.frames.push(FrameRecord::default());
+            let bad_frame = err_mgr.capture_output(0, &err_output, &err_qh, 0);
+            pump_wayland(
+                &mut display,
+                &mut state,
+                &err_conn,
+                &mut err_queue,
+                &mut err_client,
+            );
+
+            let bad_bytes = vec![0u8; 16 * 16 * 4];
+            let (bad_path, bad_file) = create_shm_file("bad-buf", &bad_bytes);
+            let bad_pool =
+                err_shm.create_pool(bad_file.as_fd(), bad_bytes.len() as i32, &err_qh, ());
+            let bad_buf =
+                bad_pool.create_buffer(0, 16, 16, 16 * 4, wl_shm::Format::Argb8888, &err_qh, ());
+            bad_frame.copy(&bad_buf);
+            pump_wayland(
+                &mut display,
+                &mut state,
+                &err_conn,
+                &mut err_queue,
+                &mut err_client,
+            );
+
+            let proto_err = err_conn
+                .protocol_error()
+                .expect("mismatched buffer dimensions must emit protocol error");
+            assert_eq!(
+                proto_err.code,
+                client_frame::Error::InvalidBuffer as u32,
+                "expected InvalidBuffer protocol error, got {proto_err:?}"
+            );
+            let _ = std::fs::remove_file(bad_path);
+        }
 
         let _ = std::fs::remove_file(win_shm_path);
         let _ = std::fs::remove_file(full_cap_path);
         let _ = std::fs::remove_file(reg_cap_path);
+        let _ = std::fs::remove_file(flip_path);
+    }
+
+    #[test]
+    fn software_screencopy_composites_positioned_subsurfaces_and_popups_back_to_front() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 320, 200, None);
+
+        let (conn, mut queue, mut client_state) = connect_test_client(&mut display, &mut state);
+        let qh = queue.handle();
+
+        let compositor = client_state
+            .compositor
+            .clone()
+            .expect("wl_compositor missing");
+        let subcompositor = client_state
+            .subcompositor
+            .clone()
+            .expect("wl_subcompositor missing");
+        let wm_base = client_state.wm_base.clone().expect("xdg_wm_base missing");
+        let shm = client_state.shm.clone().expect("wl_shm missing");
+        let output = client_state.output.clone().expect("wl_output missing");
+        let screencopy_mgr = client_state
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1 missing");
+
+        // 1. Map parent xdg_toplevel filled with parent_bgra.
+        let parent_surface = compositor.create_surface(&qh, ());
+        let parent_xdg = wm_base.get_xdg_surface(&parent_surface, &qh, ());
+        let _parent_toplevel = parent_xdg.get_toplevel(&qh, ());
+        parent_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let (win_w, win_h) = client_state.configured_size.unwrap_or((320, 200));
+        let parent_bgra: [u8; 4] = [0x30, 0x40, 0x50, 0xFF];
+        let parent_bytes: Vec<u8> = parent_bgra
+            .iter()
+            .copied()
+            .cycle()
+            .take((win_w as usize) * (win_h as usize) * 4)
+            .collect();
+        let (parent_path, parent_file) = create_shm_file("sub-parent", &parent_bytes);
+        let parent_pool = shm.create_pool(parent_file.as_fd(), parent_bytes.len() as i32, &qh, ());
+        let parent_buf = parent_pool.create_buffer(
+            0,
+            win_w,
+            win_h,
+            win_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+        parent_surface.attach(Some(&parent_buf), 0, 0);
+        parent_surface.damage(0, 0, win_w, win_h);
+        parent_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // 2. Attach a positioned child wl_subsurface above parent at (20, 15).
+        let sub_w = 30;
+        let sub_h = 25;
+        let sub_bgra: [u8; 4] = [0x10, 0xE0, 0x20, 0xFF];
+        let sub_bytes: Vec<u8> = sub_bgra
+            .iter()
+            .copied()
+            .cycle()
+            .take((sub_w as usize) * (sub_h as usize) * 4)
+            .collect();
+        let (sub_path, sub_file) = create_shm_file("sub-child", &sub_bytes);
+        let sub_pool = shm.create_pool(sub_file.as_fd(), sub_bytes.len() as i32, &qh, ());
+        let sub_buf = sub_pool.create_buffer(
+            0,
+            sub_w,
+            sub_h,
+            sub_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+        let sub_surface = compositor.create_surface(&qh, ());
+        let subsurface = subcompositor.get_subsurface(&sub_surface, &parent_surface, &qh, ());
+        subsurface.place_above(&parent_surface);
+        subsurface.set_position(20, 15);
+        sub_surface.attach(Some(&sub_buf), 0, 0);
+        sub_surface.damage(0, 0, sub_w, sub_h);
+        sub_surface.commit();
+        parent_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // 3. Attach a mapped xdg_popup positioned at (100, 50) with size 40x30.
+        let popup_w = 40;
+        let popup_h = 30;
+        let popup_bgra: [u8; 4] = [0xF0, 0x20, 0xA0, 0xFF];
+        let popup_bytes: Vec<u8> = popup_bgra
+            .iter()
+            .copied()
+            .cycle()
+            .take((popup_w as usize) * (popup_h as usize) * 4)
+            .collect();
+        let (popup_path, popup_file) = create_shm_file("sub-popup", &popup_bytes);
+        let popup_pool = shm.create_pool(popup_file.as_fd(), popup_bytes.len() as i32, &qh, ());
+        let popup_buf = popup_pool.create_buffer(
+            0,
+            popup_w,
+            popup_h,
+            popup_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+
+        let positioner = wm_base.create_positioner(&qh, ());
+        positioner.set_size(popup_w, popup_h);
+        positioner.set_anchor_rect(100, 50, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+
+        let popup_surface = compositor.create_surface(&qh, ());
+        let popup_xdg = wm_base.get_xdg_surface(&popup_surface, &qh, ());
+        let _popup = popup_xdg.get_popup(Some(&parent_xdg), &positioner, &qh, ());
+        popup_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        popup_surface.attach(Some(&popup_buf), 0, 0);
+        popup_surface.damage(0, 0, popup_w, popup_h);
+        popup_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // 4. Capture full output via software screencopy and verify pixel stacking/positions.
+        client_state.frames.push(FrameRecord::default());
+        let frame = screencopy_mgr.capture_output(0, &output, &qh, 0);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let cap_bytes = vec![0u8; 320 * 200 * 4];
+        let (cap_path, cap_file) = create_shm_file("sub-cap", &cap_bytes);
+        let cap_pool = shm.create_pool(cap_file.as_fd(), cap_bytes.len() as i32, &qh, ());
+        let cap_buf =
+            cap_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+        frame.copy(&cap_buf);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        state.fulfill_pending_screencopies_software(true);
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        assert!(
+            client_state.frames[0].ready,
+            "software screencopy must emit ready"
+        );
+
+        let readback = std::fs::read(&cap_path).expect("failed to read capture shm");
+        assert_eq!(
+            pixel_at(&readback, 320, 0, 0),
+            parent_bgra,
+            "pixel (0,0) outside overlays must show parent color, not subsurface"
+        );
+        assert_eq!(
+            pixel_at(&readback, 320, 20, 15),
+            sub_bgra,
+            "pixel (20,15) must show above-parent subsurface color"
+        );
+        assert_eq!(
+            pixel_at(&readback, 320, 49, 39),
+            sub_bgra,
+            "bottom-right corner of subsurface rect must show subsurface color"
+        );
+        assert_eq!(
+            pixel_at(&readback, 320, 100, 50),
+            popup_bgra,
+            "pixel (100,50) must show mapped xdg_popup color"
+        );
+        assert_eq!(
+            pixel_at(&readback, 320, 139, 79),
+            popup_bgra,
+            "bottom-right corner of popup rect must show popup color"
+        );
+
+        let _ = std::fs::remove_file(parent_path);
+        let _ = std::fs::remove_file(sub_path);
+        let _ = std::fs::remove_file(popup_path);
+        let _ = std::fs::remove_file(cap_path);
     }
 }
