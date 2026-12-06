@@ -6,10 +6,10 @@ This report tracks reproducible idle RAM and GPU VRAM measurements comparing a s
 
 | Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
 |---|---|---|---|---|---|---|---|
-| `cosmic-steam-closed` | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `cosmic-steam-open` | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `lean-steam-closed` | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `lean-steam-open` | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `cosmic-steam-closed` | TBD | TBD | TBD | TBD | TBD | TBD | Deferred (COSMIC laptop unavailable) |
+| `cosmic-steam-open` | TBD | TBD | TBD | TBD | TBD | TBD | Deferred (COSMIC laptop unavailable) |
+| `lean-steam-closed` | `x86_64` | `sway (wayland-1)` | 6305 | 216 | 633 | `sway: 148 MiB` | `kernel 7.2.15-76070215-generic`; active dev session (non-idle: `antigravity`, `language_server`, `github-desktop`, `cosmic-term`, `cosmic-files` open) |
+| `lean-steam-open` | `x86_64` | `sway (wayland-1)` | 6820 | 216 | 885 | `sway: 148 MiB` | `kernel 7.2.15-76070215-generic`; `05:02:28Z` raw capture (logged under `--label cosmic-steam-open` while in `sway`) with `steam` + 4 `steamwebhelper` active |
 
 ## 2. Capture Protocol
 
@@ -45,10 +45,135 @@ Run captures on a clean boot for each desktop session on the target test host (f
 
 ## 3. Takeaways & Budget Thresholds
 
-- **Measured delta (Stock COSMIC vs. Lean Wayland Tiling):** TBD
-- **Steam open overhead (RAM & VRAM):** TBD
-- **Phase 1–4 regression budget (`tycho-compositor` + GTK 4 shell chrome):** TBD
+- **Measured delta (Stock COSMIC vs. Lean Wayland Tiling):** Pending — stock COSMIC captures (`cosmic-steam-closed`, `cosmic-steam-open`) are deferred while the COSMIC laptop is unavailable. All 5 raw captures on `2026-12-06` ran under `sway (wayland-1)` on an active dev workstation (`05:00:48Z` Steam closed, `05:01:07Z` pre-Steam launch, `05:02:28Z` Steam open).
+- **Steam open overhead (RAM & VRAM, `sway` `05:02:28Z` vs. `05:00:48Z`):** **+515 MiB RAM** (`6305 → 6820 MiB`), **+0 MiB swap** (`216 MiB`), **+252 MiB VRAM** (`633 → 885 MiB`), **+0 MiB compositor RSS** (`sway: 148 MiB`). Top Steam processes accounted for `steam` (`442 MiB`) + 4 `steamwebhelper` instances (`452 + 382 + 175 + 171 = 1180 MiB` RSS; note overlapping shared pages make process RSS sum exceed system `MemAvailable` delta).
+- **Phase 1–4 regression budget (`tycho-compositor` + GTK 4 shell chrome):** Use `sway: 148 MiB` RSS (under an active multi-window dev session) as an initial upper ceiling for `tycho-compositor` RSS; target `≤ 150 MiB` compositor RSS under active workloads and re-measure clean-boot idle RAM/VRAM on both `tycho-compositor` and stock COSMIC once the COSMIC laptop is available.
 
 ## 4. Raw Captures
 
 <!-- Operator appends raw capture blocks below via `scripts/measure-baseline.sh --out docs/baselines/phase0-ram-vram.md` -->
+
+### Capture: cosmic-steam-closed (2026-12-06T05:00:48Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** sway (wayland-1)
+- **RAM Used:** 6306 MiB
+- **Swap Used:** 216 MiB
+- **VRAM Used:** 633 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| cosmic-steam-closed | x86_64 | sway (wayland-1) | 6306 | 216 | 633 | sway: 148 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 562 MiB
+- language_server: 493 MiB
+- antigravity: 278 MiB
+- github-desktop: 233 MiB
+- github-desktop: 181 MiB
+- sway: 148 MiB
+- cosmic-term: 143 MiB
+- antigravity: 141 MiB
+- cosmic-files: 131 MiB
+- cosmic-term: 125 MiB
+
+### Capture: lean-steam-closed (2026-12-06T05:00:48Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** sway (wayland-1)
+- **RAM Used:** 6305 MiB
+- **Swap Used:** 216 MiB
+- **VRAM Used:** 633 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| lean-steam-closed | x86_64 | sway (wayland-1) | 6305 | 216 | 633 | sway: 148 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 562 MiB
+- language_server: 493 MiB
+- antigravity: 278 MiB
+- github-desktop: 233 MiB
+- github-desktop: 181 MiB
+- sway: 148 MiB
+- cosmic-term: 143 MiB
+- antigravity: 141 MiB
+- cosmic-files: 131 MiB
+- cosmic-term: 125 MiB
+
+### Capture: cosmic-steam-open (2026-12-06T05:01:07Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** sway (wayland-1)
+- **RAM Used:** 6319 MiB
+- **Swap Used:** 216 MiB
+- **VRAM Used:** 631 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| cosmic-steam-open | x86_64 | sway (wayland-1) | 6319 | 216 | 631 | sway: 148 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 576 MiB
+- language_server: 487 MiB
+- antigravity: 278 MiB
+- github-desktop: 233 MiB
+- github-desktop: 181 MiB
+- sway: 148 MiB
+- cosmic-term: 143 MiB
+- antigravity: 141 MiB
+- cosmic-files: 131 MiB
+- cosmic-term: 125 MiB
+
+### Capture: lean-steam-open (2026-12-06T05:01:07Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** sway (wayland-1)
+- **RAM Used:** 6320 MiB
+- **Swap Used:** 216 MiB
+- **VRAM Used:** 631 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| lean-steam-open | x86_64 | sway (wayland-1) | 6320 | 216 | 631 | sway: 148 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 576 MiB
+- language_server: 487 MiB
+- antigravity: 278 MiB
+- github-desktop: 233 MiB
+- github-desktop: 181 MiB
+- sway: 148 MiB
+- cosmic-term: 143 MiB
+- antigravity: 141 MiB
+- cosmic-files: 131 MiB
+- cosmic-term: 125 MiB
+
+### Capture: cosmic-steam-open (2026-12-06T05:02:28Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** sway (wayland-1)
+- **RAM Used:** 6820 MiB
+- **Swap Used:** 216 MiB
+- **VRAM Used:** 885 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| cosmic-steam-open | x86_64 | sway (wayland-1) | 6820 | 216 | 885 | sway: 148 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 569 MiB
+- language_server: 487 MiB
+- steamwebhelper: 452 MiB
+- steam: 442 MiB
+- steamwebhelper: 382 MiB
+- antigravity: 278 MiB
+- github-desktop: 233 MiB
+- github-desktop: 181 MiB
+- steamwebhelper: 175 MiB
+- steamwebhelper: 171 MiB
