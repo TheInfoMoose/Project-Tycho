@@ -1,7 +1,7 @@
 # Adaptive Grid Tiler (`tycho-tiler`): Behavior Spec (draft 2)
 
-Status: draft, decisions confirmed in conversation (updated for multi-aspect adaptive lattices, distinct Slippery vs. Sticky modes, and compositor protocol spike). Open items are listed at the end.
-Scope: a standalone layout engine (pure Rust crate) plus the adapter duties it leaves to the compositor.
+Status: draft 3, aligned with `docs/DE_ARCHITECTURE.md` (custom `smithay` compositor `tycho-compositor`, instant snaps with zero animations, multi-aspect adaptive lattices, distinct Slippery vs. Sticky modes). Open items are listed at the end.
+Scope: a standalone layout engine (pure Rust crate) plus the integration duties it leaves to `tycho-compositor`.
 
 ## 1. Goals, Modes, and Friction Points Addressed
 
@@ -37,7 +37,7 @@ Friction points addressed:
 - `Tile { id, rect, group: Option<GroupId> }`. `group` is reserved for optional Sticky Tiles coupled edge-bond grouping (`EdgeBond`, §4.5) and unused in Slippery tiled operations.
 - `Layout { tiles }`, one per workspace.
 - Every operation is a pure function: layout and request in, new layout and an ordered `Vec<Move>` out, or `Blocked`.
-- `Move { tile, from, to, cause }` lets the adapter animate the changes in order.
+- `Move { tile, from, to, cause }` records the exact layout delta for deterministic testing, debugging, and compositor state updates (applied as **instant snaps**, never animated).
 - Operations are **atomic**: compute the whole result first, commit only if valid, otherwise change nothing.
 - Postconditions for every committed result: no overlaps, all tiles in bounds.
 
@@ -105,13 +105,13 @@ Friction points addressed:
 - On `NoFit`, the adapter tries existing workspaces in order, then the trailing spare workspace.
 - Config toggle: float the window instead.
 
-## 5. Adapter duties (outside the crate)
+## 5. Compositor Duties (outside the crate)
 
 - Keybinds for resize, move and edge jump, all user-configurable.
-- Animating the `Move` list in sequence.
+- Applying the resulting `Layout` immediately as **instant snaps** (zero animations).
 - Creating or finding workspaces and notifying the user of overflow.
 - Pixel rounding, fullscreen handling, launching startup profile apps.
-- Adapters: `river` layout/WM adapter as the provisional Phase 1 target (pending protocol spike on `river-layout-v3` vs. `river-window-management-v1` and floating Sticky Tiles support), with `cosmic-comp` and other compositors as optional secondary adapters.
+- Consumer: `tycho-compositor` (custom Rust `smithay` compositor per `docs/DE_ARCHITECTURE.md`), keeping `tycho-tiler` strictly decoupled from Wayland/Smithay dependencies.
 
 ## 6. Crate rules
 
@@ -159,5 +159,5 @@ Friction points addressed:
 4. **Wide displaced tile on move (Resolved for v1):** Keep `Blocked` when a displaced tile wider than the active tile's step would overlap the active tile.
 5. **Profile matching:** Map order as the tiebreak for same-`app_id` windows is unverified on Wayland.
 6. **Unit rounding:** 5120 / 12 is not an integer. Adapter must round consistently so tiles share edges.
-7. **Compositor protocol spike (Open):** Verify which compositor protocol (`river 0.3` `river-layout-v3`, `river 0.4` `river-window-management-v1`, or an alternative) cleanly supports both Slippery Tiles (tiled lattice) and Sticky Tiles (floating modifier-snap + optional edge-bonded seam resize) alongside RDP/portals/VRR.
-8. **Non-32:9 lattice defaults (Open):** Finalize exact integer lattice dimensions and default/min cell spans for `21:9` and `16:9`/`16:10` HiDPI profiles during Rocket Bench component staging.
+7. **Compositor integration (Resolved):** Pivoted from `river-adapter` / `cosmic-adapter` (Spike S1 retired) to the custom `smithay` compositor (`tycho-compositor`) per `docs/DE_ARCHITECTURE.md`. `tycho-tiler` stays pure Rust with zero Wayland/Smithay dependencies and instant-snap layout commits.
+8. **Non-32:9 lattice defaults (Open):** Finalize exact integer lattice dimensions and default/min cell spans for `21:9` and `16:9`/`16:10` HiDPI profiles prior to Phase 1 `tycho-tiler` implementation.

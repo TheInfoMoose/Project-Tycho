@@ -1,6 +1,6 @@
-# TUI Desktop: Concept Summary (working title)
+# TUI Desktop: Concept Summary (Historical / Companion Context)
 
-Status: concept, pre-alpha. Supersedes the earlier external proposal, whose resource figures and several technical claims were unverified or wrong.
+Status: **Partially superseded by `docs/DE_ARCHITECTURE.md`** (Project-Tycho pivoted to a custom `smithay` compositor `tycho-compositor`, GTK 4 first shell chrome with later pure-Rust UI evaluation, decoupled `greetd`+`ReGreet`, and `PipeWire`+`WirePlumber`; `river-adapter`, `cosmic-adapter`, and `panel-host` are retired). The keyboard/mouse-first principles, feature budget, `tycho-control` slot registry, and optional `tui-suite` companion tools remain active.
 
 ## 1. What it is
 

@@ -1,21 +1,20 @@
 # Project-Tycho
 
-Project-Tycho is a lightweight, keyboard- and mouse-driven TUI desktop umbrella layered over a swappable Wayland compositor (`TILER_SPEC.md` draft 2, `TUI_DESKTOP_SUMMARY.md`). Graphical applications and games launch normally alongside TUI workflows, and `NovOS` consumes Project-Tycho releases declaratively without embedding desktop crates.
+Project-Tycho is a lean, modular, keyboard- and mouse-driven Wayland desktop environment built around a custom `smithay` Rust compositor (`tycho-compositor`), a pure-Rust adaptive grid tiler (`tycho-tiler`), decoupled login (`greetd` + `ReGreet`), and process-isolated shell/plumbing components (`docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`). Zero animations, instant snaps, and low idle RAM; `NovOS` consumes Project-Tycho releases declaratively on `amd64` and `arm64`.
 
 ## Topology & Component Isolation
 
 - **Zero root `Cargo.toml` workspace:** Components live independently under `components/<id>/` with standalone `Cargo.toml` and `Cargo.lock` files where Rust is used. There are no cross-component Rust workspace or path dependencies.
-- **Versioned contracts only:** Components interact exclusively over IPC, Wayland protocols, D-Bus, or declarative `tycho-control` slot and configuration contracts.
+- **Versioned contracts only:** Components interact exclusively over Wayland protocols, D-Bus, versioned IPC, or declarative `tycho-control` slot and configuration contracts.
 
 ## Core Architecture
 
-- **`tycho-tiler` (`components/tycho-tiler`):** Standalone pure-Rust adaptive grid layout engine implementing **Slippery Tiles** (tiled workspace mode across `32:9` `12x6` with Cockpit/Triple/Dual presets, `21:9`, and `16:9`/`16:10` HiDPI profiles) and **Sticky Tiles** (floating modifier-snap and optional `EdgeBond` coupled seam resize). Strictly zero Wayland, Smithay, or Cosmic dependencies.
-- **Compositor adapters:**
-  - `river-adapter` (`components/river-adapter`): Provisional Phase 1 default compositor adapter, gated on **Spike S1** (`river-layout-v3` vs. `river-window-management-v1` vs. alternatives).
-  - `cosmic-adapter` (`components/cosmic-adapter`): Optional secondary compositor adapter (off the Phase 1–2 critical path).
-- **`tycho-control` (`components/tycho-control`):** Standalone declarative slot registry (`bar`, `launcher`, `notifications`, `terminal`, `wallpaper`, `greeter`, `tui-suite`), zero-dotfile `ratatui` Control Deck settings TUI, and config compiler preserving `user.d/` overrides across Phase 1–2 off-the-shelf slots and Phase 3 Tycho replacements.
-- **`tui-suite` & Phase 1–2 shell slots:** Unpinned slot roles and declarative config/popover contracts; concrete default tools are selected per component during Rocket Bench staging.
-- **`panel-host` (`components/panel-host`):** Phase 3 `wlr-layer-shell` TUI surface host, gated on **Spike S4**, enabling `bar`, `launcher`, and `osd-notifications` to swap cleanly from Phase 1–2 off-the-shelf slots to thin `ratatui` apps via `tycho-control`.
+- **`tycho-compositor` (`components/tycho-compositor`):** Custom Rust `smithay` Wayland compositor (DRM/KMS, `libinput`, unified virtual input/seat, `xdg-shell`, `wlr-layer-shell`, frame/DMA-BUF capture hooks, lock/idle/data-control protocols, optional `XWayland`, lightweight IPC; zero animations or media codecs inside the compositor).
+- **`tycho-tiler` (`components/tycho-tiler`):** Standalone pure-Rust adaptive grid layout engine implementing **Slippery Tiles** (`32:9` `12x6` + Cockpit/Triple/Dual presets, `21:9`, `16:9`/`16:10` HiDPI) and **Sticky Tiles** (floating modifier-snap + optional `EdgeBond` coupled resize) with instant snaps. Strictly zero Wayland, Smithay, or Cosmic dependencies.
+- **Greeter, Session & Plumbing:** Decoupled `greeter` (`greetd` + `ReGreet`), `session-entry`, `power-session`, `audio-media` (`PipeWire` + `WirePlumber`), `portals-polkit` (`xdg-desktop-portal-gtk` + Polkit), `lock-idle`, `keyring-secrets`, `clipboard`, `display-wallpaper`, `input-config`, `desktop-compat`, `screenshot-capture`, and `removable-media`.
+- **Shell Chrome & Control (`GTK 4` First, Pure-Rust UI Evaluated Later):** `bar` (workspaces, clock, D-Bus SNI system tray), `launcher` (`.desktop` launcher), `notifications` (`org.freedesktop.Notifications`), `osd` (volume, brightness, Caps Lock), `tycho-control` (declarative slot registry & `user.d/`-preserving config compiler), and optional `tui-suite` companion slots.
+
+See [`docs/DE_ARCHITECTURE.md`](docs/DE_ARCHITECTURE.md) for the full component catalog, Wayland protocol checklist, and dependency matrix.
 
 ## Planning & Development Workflow
 
