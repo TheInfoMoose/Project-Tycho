@@ -32,6 +32,6 @@ created_at = "2026-12-06T15:06:30Z"
 [[items.tasks]]
 id = "TASK-0051"
 title = "Suppress orphan KeyState::Released leaks on intercepted hotkeys/Meta-first chord releases, enforce deterministic Tiled -> Floating -> Fullscreen z-order + redraw on raise, and gate/isolate Meta + BTN_LEFT floating drags (BUG-0020, BUG-0023, BUG-0024)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T19:08:12Z"

@@ -4,18 +4,22 @@ schema_version = 2
 id = "TASK-0051"
 type = "task"
 title = "Suppress orphan KeyState::Released leaks on intercepted hotkeys/Meta-first chord releases, enforce deterministic Tiled -> Floating -> Fullscreen z-order + redraw on raise, and gate/isolate Meta + BTN_LEFT floating drags (BUG-0020, BUG-0023, BUG-0024)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-06T19:08:12Z"
-updated_at = "2026-12-06T19:27:49Z"
+updated_at = "2026-12-06T22:04:34Z"
 source_ref = "STEP 2A"
 
 [effort]
-logged_time_minutes = 9
+logged_time_minutes = 14
 iteration_count = 1
-last_timer_session = "TASK-0051@2026-12-06T19:18:08Z"
+last_timer_session = "TASK-0051@2026-12-06T21:59:15Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-06"
+commit = "ee55e75"
+summary = "STEP 2A: Suppress Orphan Key Releases, Enforce Deterministic Z-Order & Isolate `Meta+BTN_LEFT` Drag (`BUG-0020`, `BUG-0023`, `BUG-0024`) (phased check PASS)"
