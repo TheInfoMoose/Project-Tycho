@@ -56,6 +56,7 @@ impl CompositorHandler for TychoCompositorState {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.sync_surface_fractional_scale(surface);
 
         if let Some((toplevel, requested_fullscreen)) = self.take_pending_toplevel(surface) {
             let _ = self.map_toplevel_with_fullscreen(toplevel, requested_fullscreen);
@@ -459,8 +460,12 @@ mod tests {
         layer_shell: Option<
             wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1,
         >,
+        fractional_scale_manager: Option<
+            wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        >,
         toplevel_configures: std::collections::HashMap<u32, Vec<ToplevelConfigure>>,
         layer_configures: Vec<(u32, u32)>,
+        preferred_scales: Vec<u32>,
     }
 
     fn parse_toplevel_states(bytes: &[u8]) -> Vec<u32> {
@@ -497,6 +502,10 @@ mod tests {
                     }
                     "xdg_wm_base" => {
                         state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                    }
+                    "wp_fractional_scale_manager_v1" => {
+                        state.fractional_scale_manager =
+                            Some(registry.bind(name, version.min(1), qh, ()));
                     }
                     "zwlr_layer_shell_v1" => {
                         state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
@@ -1444,5 +1453,109 @@ mod tests {
             .surface_under(Point::<f64, Logical>::from((700.0, 500.0)))
             .expect("surface_under must hit Background layer in uncovered region");
         assert_eq!(hit_surface, bg_wl_surface);
+    }
+
+    impl
+        Dispatch<
+            wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+            (),
+        > for ProtocolTestClient
+    {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+            _event: wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        Dispatch<
+            wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+            (),
+        > for ProtocolTestClient
+    {
+        fn event(
+            state: &mut Self,
+            _proxy: &wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
+            event: wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::Event::PreferredScale {
+                scale,
+            } = event
+            {
+                state.preferred_scales.push(scale);
+            }
+        }
+    }
+
+    #[test]
+    fn commit_delivers_initial_preferred_fractional_scale() {
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+        // Set 2.0x HiDPI output scale BEFORE the client creates a surface and commits.
+        state.resize_output(3840, 2160, 2.0);
+
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert in-process client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<ProtocolTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+
+        let mut client = ProtocolTestClient::default();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be advertised");
+        let fractional_scale_manager = client
+            .fractional_scale_manager
+            .clone()
+            .expect("wp_fractional_scale_manager_v1 must be advertised");
+
+        let surface = compositor.create_surface(&qh, ());
+        let _fractional_scale = fractional_scale_manager.get_fractional_scale(&surface, &qh, ());
+        surface.commit();
+
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert!(
+            client.preferred_scales.contains(&240),
+            "expected preferred_scale(240) from initial commit without a second resize_output, got {:?}",
+            client.preferred_scales
+        );
     }
 }

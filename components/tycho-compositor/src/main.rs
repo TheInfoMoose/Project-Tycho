@@ -140,6 +140,10 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
         bootstrap.state.poll_ipc();
         bootstrap.state.space.refresh();
         bootstrap.state.popups.cleanup();
+        let damaged = bootstrap.state.take_needs_redraw();
+        bootstrap
+            .state
+            .fulfill_pending_screencopies_software(damaged);
         let _ = bootstrap.state.display_handle.flush_clients();
     }
 
@@ -156,10 +160,11 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
     use smithay::backend::input::{
         AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
-        PointerButtonEvent,
+        PointerButtonEvent, TouchEvent,
     };
     use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
+    use smithay::backend::renderer::ImportDma;
     use smithay::backend::winit::{self, WinitEvent};
     use smithay::desktop::layer_map_for_output;
     use smithay::desktop::space::render_output;
@@ -196,6 +201,13 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     let mut state =
         TychoCompositorState::new(display_handle, initial_w, initial_h, Some(ipc_server));
     state.resize_output(initial_w, initial_h, initial_scale);
+    let dmabuf_formats = backend
+        .borrow_mut()
+        .renderer()
+        .dmabuf_formats()
+        .into_iter()
+        .collect();
+    let _ = state.init_dmabuf_global(dmabuf_formats);
 
     let listening_socket = ListeningSocketSource::new_auto()
         .map_err(|err| format!("failed to bind Wayland socket: {err}"))?;
@@ -277,6 +289,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                 if let Err(err) = backend.submit(render_damage.as_deref()) {
                     error!(error = %err, "winit backend.submit failed");
                 }
+                state.fulfill_pending_screencopies_glow(backend.renderer(), true);
 
                 let elapsed = state.start_time.elapsed();
                 for window in state.space.elements() {
@@ -322,6 +335,27 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                         event.time_msec(),
                     );
                 }
+                InputEvent::TouchDown { event } => {
+                    let (w, h) = state.workspaces.output_dimensions();
+                    let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                    let pos = event.position_transformed(size);
+                    state.handle_touch_down(event.slot(), (pos.x, pos.y), event.time_msec());
+                }
+                InputEvent::TouchMotion { event } => {
+                    let (w, h) = state.workspaces.output_dimensions();
+                    let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                    let pos = event.position_transformed(size);
+                    state.handle_touch_motion(event.slot(), (pos.x, pos.y), event.time_msec());
+                }
+                InputEvent::TouchUp { event } => {
+                    state.handle_touch_up(event.slot(), event.time_msec());
+                }
+                InputEvent::TouchFrame { .. } => {
+                    state.handle_touch_frame();
+                }
+                InputEvent::TouchCancel { .. } => {
+                    state.handle_touch_cancel();
+                }
                 _ => {}
             },
             WinitEvent::Focus(_) => {}
@@ -348,7 +382,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
         layer_map_for_output(&state.output).cleanup();
         state.popups.cleanup();
         let _ = state.display_handle.flush_clients();
-        if state.take_needs_redraw() {
+        if state.take_needs_redraw() || state.has_immediate_screencopy() {
             backend.borrow().window().request_redraw();
         }
     }

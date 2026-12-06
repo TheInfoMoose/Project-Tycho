@@ -613,12 +613,12 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::input::{
         AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
-        PointerButtonEvent, PointerMotionEvent,
+        PointerButtonEvent, PointerMotionEvent, TouchEvent,
     };
     use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
     use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
-    use smithay::backend::renderer::Bind;
+    use smithay::backend::renderer::{Bind, ImportDma};
     use smithay::backend::session::libseat::LibSeatSession;
     use smithay::backend::session::{Event as SessionEvent, Session};
     use smithay::backend::udev::{primary_gpu, UdevBackend, UdevEvent};
@@ -934,6 +934,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     let ipc_socket_path = resolve_drm_ipc_socket_path(config.ipc_socket_path);
     let mut bootstrap = init_headless_compositor(chosen_w, chosen_h, ipc_socket_path)?;
     bootstrap.state.resize_output(chosen_w, chosen_h, scale);
+    let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect();
+    let _ = bootstrap.state.init_dmabuf_global(dmabuf_formats);
     sync_output_refresh(
         &bootstrap.state.output,
         chosen_w,
@@ -1314,6 +1316,38 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     event.time_msec(),
                 );
             }
+            InputEvent::TouchDown { event } => {
+                let (w, h) = runtime.bootstrap.state.workspaces.output_dimensions();
+                let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                let pos = event.position_transformed(size);
+                runtime.bootstrap.state.handle_touch_down(
+                    event.slot(),
+                    (pos.x, pos.y),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::TouchMotion { event } => {
+                let (w, h) = runtime.bootstrap.state.workspaces.output_dimensions();
+                let size = Size::<i32, Logical>::from((w as i32, h as i32));
+                let pos = event.position_transformed(size);
+                runtime.bootstrap.state.handle_touch_motion(
+                    event.slot(),
+                    (pos.x, pos.y),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::TouchUp { event } => {
+                runtime
+                    .bootstrap
+                    .state
+                    .handle_touch_up(event.slot(), event.time_msec());
+            }
+            InputEvent::TouchFrame { .. } => {
+                runtime.bootstrap.state.handle_touch_frame();
+            }
+            InputEvent::TouchCancel { .. } => {
+                runtime.bootstrap.state.handle_touch_cancel();
+            }
             _ => {}
         })
         .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
@@ -1356,11 +1390,16 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime.bootstrap.state.poll_ipc();
 
-        if runtime
-            .tracker
-            .can_commit(runtime.bootstrap.state.needs_redraw())
-        {
+        let damaged = runtime.bootstrap.state.needs_redraw();
+        if runtime.tracker.can_commit(damaged) {
             runtime.render_and_queue_flip();
+        }
+
+        if damaged || runtime.bootstrap.state.has_immediate_screencopy() {
+            runtime
+                .bootstrap
+                .state
+                .fulfill_pending_screencopies_glow(&mut runtime.renderer, damaged);
         }
 
         runtime.bootstrap.state.space.refresh();
