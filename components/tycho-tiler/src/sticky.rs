@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use serde::{Deserialize, Serialize};
 
 use crate::grid::{Edge, GroupId, LayoutError, PixelRect, TileId};
@@ -301,11 +303,12 @@ fn shares_opposing_seam(target: PixelRect, edge: Edge, other: PixelRect) -> Opti
 
 /// Resizes `id`'s `edge` by `delta_px`.
 ///
-/// If `id` belongs to a [`GroupId`], every window in that same [`GroupId`] sharing that
-/// exact pre-resize seam coordinate with positive orthogonal overlap moves its opposing
-/// touching edge by `delta_px` so zero gap/overlap remains along the seam. Aborts atomically
-/// with [`LayoutError::Blocked`] if `id` or any coupled neighbor violates `min_size` or leaves
-/// `screen_bounds`, leaving unbonded windows untouched.
+/// If `id` belongs to a [`GroupId`], traverses the full transitive connected seam component
+/// of windows in that same [`GroupId`] along `id`'s pre-resize `edge` coordinate line and
+/// moves each member's seam-facing edge by `delta_px` so zero gap/overlap remains along the
+/// seam. Aborts atomically with [`LayoutError::Blocked`] if `id` or any transitive seam
+/// member violates `min_size` or leaves `screen_bounds`, leaving unbonded and disconnected
+/// windows untouched.
 pub fn resize_floating_seam(
     windows: &[FloatingWindow],
     id: TileId,
@@ -320,18 +323,40 @@ pub fn resize_floating_seam(
 
     let target = windows[target_idx];
     let mut next = windows.to_vec();
-    next[target_idx].rect = apply_edge_delta(target.rect, edge, delta_px, min_size, screen_bounds)?;
 
     if let Some(group) = target.group {
-        for (idx, w) in windows.iter().enumerate() {
-            if idx == target_idx || w.group != Some(group) {
-                continue;
-            }
-            if let Some(opposing_edge) = shares_opposing_seam(target.rect, edge, w.rect) {
-                next[idx].rect =
-                    apply_edge_delta(w.rect, opposing_edge, delta_px, min_size, screen_bounds)?;
+        let mut visited = vec![false; windows.len()];
+        visited[target_idx] = true;
+        let mut queue = VecDeque::from([(target_idx, edge)]);
+        let mut component = Vec::new();
+
+        while let Some((curr_idx, curr_edge)) = queue.pop_front() {
+            component.push((curr_idx, curr_edge));
+            for (other_idx, w) in windows.iter().enumerate() {
+                if visited[other_idx] || w.group != Some(group) {
+                    continue;
+                }
+                if let Some(opposing_edge) =
+                    shares_opposing_seam(windows[curr_idx].rect, curr_edge, w.rect)
+                {
+                    visited[other_idx] = true;
+                    queue.push_back((other_idx, opposing_edge));
+                }
             }
         }
+
+        for (member_idx, member_edge) in component {
+            next[member_idx].rect = apply_edge_delta(
+                windows[member_idx].rect,
+                member_edge,
+                delta_px,
+                min_size,
+                screen_bounds,
+            )?;
+        }
+    } else {
+        next[target_idx].rect =
+            apply_edge_delta(target.rect, edge, delta_px, min_size, screen_bounds)?;
     }
 
     Ok(next)
@@ -489,5 +514,57 @@ mod tests {
             snap(r2, &targets2, 16, SnapMode::MagneticAll),
             px(220, 100, 400, 200)
         );
+    }
+
+    #[test]
+    fn t_junction_transitive_seam_resize_and_atomic_block() {
+        let screen = px(0, 0, 5120, 1440);
+        let group = Some(GroupId(9));
+        let mut windows = vec![
+            FloatingWindow {
+                id: TileId(1),
+                rect: px(0, 0, 500, 500),
+                group,
+            },
+            FloatingWindow {
+                id: TileId(2),
+                rect: px(500, 0, 500, 250),
+                group,
+            },
+            FloatingWindow {
+                id: TileId(3),
+                rect: px(500, 250, 500, 250),
+                group,
+            },
+            FloatingWindow {
+                id: TileId(4),
+                rect: px(500, 700, 500, 200),
+                group,
+            },
+        ];
+
+        // 1. Positive delta moves W1, W2, and transitive sibling W3 to x = 600; W4 stays untouched.
+        let resized_pos =
+            resize_floating_seam(&windows, TileId(2), Edge::Left, 100, (200, 150), screen)
+                .expect("positive transitive seam resize should succeed");
+        assert_eq!(resized_pos[0].rect, px(0, 0, 600, 500));
+        assert_eq!(resized_pos[1].rect, px(600, 0, 400, 250));
+        assert_eq!(resized_pos[2].rect, px(600, 250, 400, 250));
+        assert_eq!(resized_pos[3].rect, px(500, 700, 500, 200));
+
+        // 2. Negative delta moves W1, W2, and transitive sibling W3 to x = 400; W4 stays untouched.
+        let resized_neg =
+            resize_floating_seam(&windows, TileId(2), Edge::Left, -100, (200, 150), screen)
+                .expect("negative transitive seam resize should succeed");
+        assert_eq!(resized_neg[0].rect, px(0, 0, 400, 500));
+        assert_eq!(resized_neg[1].rect, px(400, 0, 600, 250));
+        assert_eq!(resized_neg[2].rect, px(400, 250, 600, 250));
+        assert_eq!(resized_neg[3].rect, px(500, 700, 500, 200));
+
+        // 3. Shrinking W3 so delta +100 violates min_size (250 - 100 = 150 < 200) aborts atomically.
+        windows[2].rect = px(500, 250, 250, 250);
+        let err = resize_floating_seam(&windows, TileId(2), Edge::Left, 100, (200, 150), screen)
+            .unwrap_err();
+        assert_eq!(err, LayoutError::Blocked);
     }
 }
