@@ -59,6 +59,7 @@ fi
 CREATED_RUNTIME_DIR=""
 COMPOSITOR_PID=""
 GREETER_SOCK=""
+OWNED_GREETER_SOCK=0
 CLEANED_UP=0
 
 cleanup() {
@@ -83,7 +84,7 @@ cleanup() {
         wait "$COMPOSITOR_PID" 2>/dev/null || true
     fi
 
-    if [[ -n "$GREETER_SOCK" ]]; then
+    if [[ "$OWNED_GREETER_SOCK" -eq 1 && -n "$GREETER_SOCK" && -S "$GREETER_SOCK" && ! -L "$GREETER_SOCK" ]]; then
         rm -f -- "$GREETER_SOCK"
     fi
 
@@ -133,9 +134,16 @@ for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
 done
 shopt -u nullglob
 
-# Remove any stale greeter IPC socket before launching compositor.
-if [[ -S "$GREETER_SOCK" ]]; then
-    rm -f -- "$GREETER_SOCK"
+# Refuse to use a pre-existing symlink or non-socket path without unlinking it.
+# Do not unlink a pre-existing Unix socket here so a live compositor listening on
+# GREETER_SOCK is preserved and the new compositor fails cleanly with SocketInUse.
+if [[ -L "$GREETER_SOCK" ]]; then
+    echo "tycho-greeter-session: refusing to use symlink at greeter socket path: $GREETER_SOCK" >&2
+    exit 1
+fi
+if [[ -e "$GREETER_SOCK" && ! -S "$GREETER_SOCK" ]]; then
+    echo "tycho-greeter-session: refusing to use non-socket path for greeter socket: $GREETER_SOCK" >&2
+    exit 1
 fi
 
 "$TYCHO_GREETER_COMPOSITOR" --backend "$TYCHO_GREETER_BACKEND" --socket "$GREETER_SOCK" &
@@ -189,6 +197,12 @@ else
         exit 1
     fi
 fi
+
+if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+    echo "tycho-greeter-session: compositor exited unexpectedly after readiness check" >&2
+    exit 1
+fi
+OWNED_GREETER_SOCK=1
 
 export WAYLAND_DISPLAY="$DISCOVERED_DISPLAY"
 export TYCHO_COMPOSITOR_SOCK="$GREETER_SOCK"
