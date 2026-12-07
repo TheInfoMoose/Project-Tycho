@@ -1765,16 +1765,20 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2H: Persist `OnDemand` Layer Focus, Enforce Already-Mapped Z-Order & Track Per-Button Drag Suppression (`BUG-0030`, `BUG-0033`, `BUG-0034`)
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
-STEP 2H: Persist `KeyboardInteractivity::OnDemand` layer focus across commits (`BUG-0030`), re-apply z-order in `sync_active_workspace_space` and raise floating windows on `poll_ipc` focus (`BUG-0033`), and track `suppressed_pointer_buttons` per button during `floating_drag` (`BUG-0034`).
+STEP 2H: Persist `KeyboardInteractivity::OnDemand` layer focus across commits (`BUG-0030`), add `IpcCommand::FocusWindow`, re-apply z-order in `sync_active_workspace_space` and raise floating windows on `poll_ipc` focus (`BUG-0033`), and track `suppressed_pointer_buttons` per button during `floating_drag` (`BUG-0034`).
 
 [SCOPE_LOCK]
 ALLOWED_FILES:
+  - components/tycho-compositor/src/ipc.rs
   - components/tycho-compositor/src/state.rs
   - components/tycho-compositor/src/shell.rs
 READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:34-50,378-600,621-645 (IpcCommand, IpcServer::handle_line, mutation_events)
+  - components/tycho-compositor/src/layout_bridge.rs:43-55,216-243 (BridgeError::WindowNotFound, WorkspaceSet::focus_window, window_workspace)
   - components/tycho-compositor/src/state.rs:135-150 (TychoCompositorState focus/drag/z-order fields)
   - components/tycho-compositor/src/state.rs:320-441 (exclusive_layer_surface, map_toplevel_with_fullscreen, unmap_toplevel)
   - components/tycho-compositor/src/state.rs:442-696 (z-order helpers, sync_active_workspace_space, arrange_layers_and_resnap, refresh_keyboard_focus, apply_action)
@@ -1798,7 +1802,8 @@ Contract & Behavior:
        - Validate `self.on_demand_layer_focus` against `layer_map_for_output(&self.output)`; clear it to `None` if the surface is no longer mapped on `self.output` or its cached `keyboard_interactivity != KeyboardInteractivity::OnDemand`.
        - Select keyboard focus in priority order: (1) `exclusive_layer_surface()` (`Overlay`/`Top` with `Exclusive`), (2) live `self.on_demand_layer_focus` (with all `xdg_toplevel`s deactivated), (3) active workspace's focused `xdg_toplevel` (with only that toplevel `Activated`).
      - Clear `self.on_demand_layer_focus = None` whenever desktop focus transitions away from the `OnDemand` layer: clicking or touching a `Space` window (`handle_pointer_button`, `handle_touch_down`), mapping a new `xdg_toplevel` on the active workspace (`map_toplevel_with_fullscreen`), changing active workspace or focused window in `apply_action`, or changing active workspace or focused window in `poll_ipc`. Layer unmap (`layer_destroyed` in `shell.rs`) and changing `keyboard_interactivity` away from `OnDemand` on commit clear it automatically via `arrange_layers_and_resnap` -> `refresh_keyboard_focus()`.
-  2. **Deterministic already-mapped z-order & IPC floating raise (`BUG-0033`, `state.rs`):**
+  2. **Deterministic already-mapped z-order & IPC floating raise (`BUG-0033`, `ipc.rs`, `state.rs`):**
+     - Add `FocusWindow { window_id: u64 }` to `IpcCommand` in `components/tycho-compositor/src/ipc.rs` and handle it in `IpcServer::handle_line`: if `workspaces.window_workspace(TileId(window_id)) != Some(workspaces.active_workspace())`, return `bridge_error_response(BridgeError::WindowNotFound(window_id))` with no events; otherwise call `workspaces.focus_window(TileId(window_id))`, build events via `mutation_events(workspaces, prev_workspace, prev_focused, &[])`, and return `IpcResponse::Ok { version: IPC_PROTOCOL_VERSION, payload: IpcPayload::Ack }`.
      - Call `self.reapply_active_workspace_z_order()` at the end of `sync_active_workspace_space(&mut self)` so newly mapped `Tiled` windows never render above already-mapped `Floating` or `Fullscreen` windows on the active workspace.
      - In `poll_ipc(&mut self)`: when `focus_changed`, if `self.workspaces.focused_window()` is `Some(tile_id)` with `WindowMode::Floating(_)`, promote `tile_id` to the back (top) of `self.floating_z_order`, and call `self.reapply_active_workspace_z_order()` even when `!workspace_changed && !geometry_changed`.
   3. **Per-button `floating_drag` suppression tracking (`BUG-0034`, `state.rs`):**
@@ -1809,7 +1814,7 @@ Contract & Behavior:
 
 Must still work:
   - `Exclusive` layer surfaces (`Overlay`/`Top`) continue taking immediate priority over both `OnDemand` layers and `Space` windows.
-  - Existing `seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags`, `workspace_sync_preserves_tiled_floating_fullscreen_z_order`, and `layer_shell_render_order_and_bottom_background_hit_testing` tests continue passing.
+  - Existing `seat_keyboard_intercepts_meta_w_and_pointer_click_focuses_and_drags`, `workspace_sync_preserves_tiled_floating_fullscreen_z_order`, and `precommit_fullscreen_hidpi_resize_and_layer_render_order` tests continue passing.
 
 Drops: none
 
@@ -1817,13 +1822,13 @@ Tests:
   - `on_demand_layer_focus_persists_across_layer_commits_until_cleared` in `components/tycho-compositor/src/shell.rs`:
     - Map a `Space` `xdg_toplevel` and an `OnDemand` `Top` layer surface, click the `OnDemand` layer surface -> verify seat keyboard focus is the layer surface and the toplevel is deactivated; send another `wl_surface.commit()` on the layer surface -> verify keyboard focus remains on the layer surface; click the `Space` toplevel -> verify focus returns to the toplevel (`Activated`); click the `OnDemand` layer again and either destroy it or change interactivity to `None` + commit -> verify focus returns to the toplevel (`Activated`).
   - `already_mapped_z_order_and_ipc_float_raise_remain_deterministic` in `components/tycho-compositor/src/state.rs`:
-    - Map a `Fullscreen` window and a `Floating` window on workspace 1, then map a new `Tiled` window onto workspace 1 without switching workspaces -> assert `space.elements()` back-to-front order is `[Tiled, Floating, Fullscreen]`; then map two overlapping `Floating` windows and issue an `IpcServer` `FocusWindow` command to focus the lower floating window -> assert `poll_ipc()` promotes it to the top of `space.elements()`.
+    - Map a `Fullscreen` window and a `Floating` window on workspace 1, then map a new `Tiled` window onto workspace 1 without switching workspaces -> assert `space.elements()` back-to-front order is `[Tiled, Floating, Fullscreen]`; then map two overlapping `Floating` windows and issue an `IpcCommand::FocusWindow { window_id }` request via `IpcServer` to focus the lower floating window -> assert `poll_ipc()` promotes it to the top of `space.elements()` (and verify an unknown/inactive `FocusWindow` returns `IpcResponse::Error`).
   - `floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel` in `components/tycho-compositor/src/state.rs`:
     - (a) Press `BTN_RIGHT` (forwarded to client), start `Meta + BTN_LEFT` floating drag (`BTN_LEFT` press suppressed), release `BTN_RIGHT` while still holding `BTN_LEFT` -> verify client receives `BTN_RIGHT` release (not stuck) while drag stays active, then release `BTN_LEFT` -> verify `BTN_LEFT` release is suppressed.
     - (b) Start a `Meta + BTN_LEFT` floating drag, cancel it via `CompositorAction::SwitchWorkspace(2)` (and switch back), then release `BTN_LEFT` -> verify zero orphan `BTN_LEFT` release is delivered to the client.
 
 [POST_GATE]
-rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'on_demand_layer_focus' components/tycho-compositor/src/state.rs && grep -qE 'suppressed_pointer_buttons' components/tycho-compositor/src/state.rs && grep -qE 'fn on_demand_layer_focus_persists_across_layer_commits_until_cleared' components/tycho-compositor/src/shell.rs && grep -qE 'fn already_mapped_z_order_and_ipc_float_raise_remain_deterministic' components/tycho-compositor/src/state.rs && grep -qE 'fn floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel' components/tycho-compositor/src/state.rs
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'FocusWindow' components/tycho-compositor/src/ipc.rs && grep -qE 'on_demand_layer_focus' components/tycho-compositor/src/state.rs && grep -qE 'suppressed_pointer_buttons' components/tycho-compositor/src/state.rs && grep -qE 'fn on_demand_layer_focus_persists_across_layer_commits_until_cleared' components/tycho-compositor/src/shell.rs && grep -qE 'fn already_mapped_z_order_and_ipc_float_raise_remain_deterministic' components/tycho-compositor/src/state.rs && grep -qE 'fn floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel' components/tycho-compositor/src/state.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
@@ -1834,6 +1839,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2I: Virtual Keyboard XKB Keymap/Modifier Propagation & Virtual Pointer Axis Timestamp (`BUG-0031`, `BUG-0036`, `TASK-0058`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
