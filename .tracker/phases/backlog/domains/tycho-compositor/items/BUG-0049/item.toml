@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0049"
+type = "bug"
+title = "Apply WorkspaceSet::unmap_window layout commits in cleanup_xwayland_state, unmap_x11_window, and unmap_toplevel"
+status = "pending"
+severity = "medium"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-07T06:02:12Z"
+updated_at = "2026-12-07T06:03:03Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

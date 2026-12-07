@@ -38,7 +38,7 @@ external_id = "FEAT-0024"
 
 [[external_tasks]]
 external_id = "STEPS-tycho-compositor"
-title = "Completed 1 implementation step"
+title = "Completed 2 implementation steps"
 status = "complete"
 
 [[external_tasks]]
@@ -104,36 +104,36 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0041"
 title = "Fix XWayland map_window_request <-> surface_associated deadlock so managed X11 windows map"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0042"
 title = "Clear seat pointer focus, active touch contacts, and suppressed input state on ext-session-lock-v1 lock"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0043"
 title = "Evict dead LockSurface entries and request blackout redraw when locker client disconnects"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0044"
 title = "Invoke Window::on_commit() for override-redirect X11 windows and preserve their top z-order"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0045"
 title = "Sync floating X11 configure_request geometry into WorkspaceSet (clamping >= 1) and clean up X11 state on disconnect"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0048"
+title = "Unset active pointer ClickGrab before clearing pointer focus on ext-session-lock-v1 lock/unlock"
 status = "pending"
 
 [[external_tasks]]
 external_id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0072"
-title = "Add XWayland lifecycle tests covering managed window mapping, floating configure, override-redirect, and disconnect"
 status = "pending"
 
 [[external_tasks]]

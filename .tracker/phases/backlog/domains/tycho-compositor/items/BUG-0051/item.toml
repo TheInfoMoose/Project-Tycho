@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0051"
+type = "bug"
+title = "Unmap replaced Window from Space when re-mapping an already-tracked managed or override-redirect X11 window"
+status = "pending"
+severity = "low"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-07T06:02:31Z"
+updated_at = "2026-12-07T06:03:24Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

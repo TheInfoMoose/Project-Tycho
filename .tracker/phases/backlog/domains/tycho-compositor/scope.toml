@@ -68,6 +68,34 @@ status = "pending"
 severity = "low"
 created_at = "2026-12-07T04:33:09Z"
 
+[[items.bugs]]
+id = "BUG-0049"
+title = "Apply WorkspaceSet::unmap_window layout commits in cleanup_xwayland_state, unmap_x11_window, and unmap_toplevel"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T06:02:12Z"
+
+[[items.bugs]]
+id = "BUG-0050"
+title = "Deduplicate wl_touch.cancel emission in ActiveTouchCancelGrab::cancel on multi-touch and pre-frame cancellations"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T06:02:21Z"
+
+[[items.bugs]]
+id = "BUG-0051"
+title = "Unmap replaced Window from Space when re-mapping an already-tracked managed or override-redirect X11 window"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T06:02:31Z"
+
+[[items.bugs]]
+id = "BUG-0052"
+title = "Call window.on_commit() in map_managed_x11_window when x11.wl_surface() is already associated"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T06:02:39Z"
+
 [[items.tasks]]
 id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"

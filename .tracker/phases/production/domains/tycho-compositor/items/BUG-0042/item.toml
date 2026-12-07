@@ -2,11 +2,11 @@
 id = "BUG-0042"
 type = "bug"
 title = "Clear seat pointer focus, active touch contacts, and suppressed input state on ext-session-lock-v1 lock"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T04:33:03Z"
-updated_at = "2026-12-07T04:34:07Z"
+updated_at = "2026-12-07T06:04:19Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "a4835af"
+summary = "Core pointer/touch/suppressed-input/chord teardown landed in STEP 2O (a4835af); remaining ClickGrab isolation gap tracked in BUG-0048 and multi-touch/pre-frame cancel dedup in BUG-0050"

@@ -2,11 +2,11 @@
 id = "BUG-0045"
 type = "bug"
 title = "Sync floating X11 configure_request geometry into WorkspaceSet (clamping >= 1) and clean up X11 state on disconnect"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T04:33:06Z"
-updated_at = "2026-12-07T04:34:10Z"
+updated_at = "2026-12-07T06:04:45Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "9ad1976"
+summary = "Fixed in STEP 2Q (9ad1976) and verified E2E in STEP 2R (4cad91c): floating configure_request synced into WorkspaceSet with >=1 clamping and full X11 disconnect cleanup; surviving tiled window re-tile commits tracked in BUG-0049"
