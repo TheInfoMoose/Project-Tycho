@@ -55,7 +55,7 @@ mod runtime {
         pub(crate) client: Option<Client>,
         pub(crate) wm: Option<X11Wm>,
         pub(crate) display_number: Option<u32>,
-        override_redirect_windows: HashMap<u32, Window>,
+        pub(super) override_redirect_windows: HashMap<u32, Window>,
         override_redirect_order: Vec<u32>,
     }
 
@@ -746,5 +746,353 @@ mod tests {
                 collector.globals
             );
         }
+    }
+
+    #[cfg(feature = "xwayland")]
+    #[test]
+    fn xwayland_managed_floating_override_redirect_and_disconnect_lifecycle() {
+        use std::ffi::OsString;
+        use std::fs;
+        use std::path::PathBuf;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        use smithay::reexports::wayland_server::Resource;
+        use smithay::xwayland::XwmHandler;
+        use tycho_tiler::PixelRect;
+        use x11rb::connection::Connection as X11Connection;
+        use x11rb::protocol::xproto::{
+            ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, WindowClass,
+        };
+        use x11rb::rust_connection::RustConnection;
+
+        use crate::input::CompositorAction;
+        use crate::state::{init_headless_compositor, HeadlessBootstrap, TEST_ENV_LOCK};
+
+        struct RuntimeDirGuard {
+            dir: PathBuf,
+            prev_xdg_runtime_dir: Option<OsString>,
+        }
+
+        impl RuntimeDirGuard {
+            fn new() -> Self {
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("system clock before epoch")
+                    .as_nanos();
+                let dir = std::env::temp_dir().join(format!(
+                    "tycho-compositor-xwayland-e2e-{}-{nanos}",
+                    std::process::id()
+                ));
+                fs::create_dir_all(&dir).expect("failed to create temp XDG_RUNTIME_DIR");
+                let prev_xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+                std::env::set_var("XDG_RUNTIME_DIR", &dir);
+                Self {
+                    dir,
+                    prev_xdg_runtime_dir,
+                }
+            }
+        }
+
+        impl Drop for RuntimeDirGuard {
+            fn drop(&mut self) {
+                match self.prev_xdg_runtime_dir.as_ref() {
+                    Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+                    None => std::env::remove_var("XDG_RUNTIME_DIR"),
+                }
+                let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        fn drive_until(
+            bootstrap: &mut HeadlessBootstrap,
+            timeout: Duration,
+            description: &str,
+            mut predicate: impl FnMut(&mut crate::state::TychoCompositorState) -> bool,
+        ) {
+            let deadline = Instant::now() + timeout;
+            loop {
+                bootstrap
+                    .event_loop
+                    .dispatch(Some(Duration::from_millis(5)), &mut bootstrap.state)
+                    .expect("event loop dispatch failed");
+                let _ = bootstrap.state.display_handle.flush_clients();
+                if predicate(&mut bootstrap.state) {
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out after {timeout:?} waiting for: {description}"
+                );
+            }
+        }
+
+        let _env_guard = TEST_ENV_LOCK.lock().expect("env mutex poisoned");
+        let runtime_guard = RuntimeDirGuard::new();
+        let ipc_sock = runtime_guard.dir.join("tycho-compositor.sock");
+
+        let mut bootstrap = init_headless_compositor(1920, 1080, ipc_sock)
+            .expect("init_headless_compositor should succeed");
+        bootstrap
+            .state
+            .spawn_xwayland(bootstrap.event_loop.handle())
+            .expect("spawn_xwayland should succeed");
+
+        drive_until(
+            &mut bootstrap,
+            Duration::from_secs(10),
+            "XWayland display readiness",
+            |state| state.xwayland_display().is_some(),
+        );
+        let display_num = bootstrap
+            .state
+            .xwayland_display()
+            .expect("XWayland display number should be set");
+
+        let (x11_conn, screen_num) = RustConnection::connect(Some(&format!(":{display_num}")))
+            .expect("failed to connect x11rb client to rootless XWayland");
+        let screen = &x11_conn.setup().roots[screen_num];
+        let root = screen.root;
+        let white_pixel = screen.white_pixel;
+        let black_pixel = screen.black_pixel;
+
+        // 1. Managed X11 window mapping (BUG-0041).
+        let managed_win = x11_conn
+            .generate_id()
+            .expect("failed to allocate managed X11 window id");
+        x11_conn
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                managed_win,
+                root,
+                0,
+                0,
+                320,
+                240,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new().background_pixel(white_pixel),
+            )
+            .expect("create_window failed for managed X11 window");
+        x11_conn
+            .map_window(managed_win)
+            .expect("map_window failed for managed X11 window");
+        x11_conn
+            .flush()
+            .expect("flush failed after mapping managed X11 window");
+
+        drive_until(
+            &mut bootstrap,
+            Duration::from_secs(10),
+            "managed X11 window mapping and wl_surface association",
+            |state| {
+                let Some(&tile_id) = state.x11_window_to_tile.get(&managed_win) else {
+                    return false;
+                };
+                state
+                    .tile_to_window
+                    .get(&tile_id)
+                    .and_then(|win| win.x11_surface())
+                    .and_then(|x11| x11.wl_surface())
+                    .is_some_and(|wl| state.surface_to_tile.get(&wl.id()) == Some(&tile_id))
+            },
+        );
+
+        let tile_id = *bootstrap
+            .state
+            .x11_window_to_tile
+            .get(&managed_win)
+            .expect("managed X11 window should have a TileId");
+        assert!(
+            bootstrap.state.workspaces.window_rect(tile_id).is_some(),
+            "allocated TileId {tile_id:?} should exist in WorkspaceSet"
+        );
+        let managed_window = bootstrap
+            .state
+            .tile_to_window
+            .get(&tile_id)
+            .expect("managed TileId should exist in tile_to_window")
+            .clone();
+        assert!(
+            bootstrap
+                .state
+                .space
+                .elements()
+                .any(|elem| elem == &managed_window),
+            "managed X11 Window should be mapped in Space"
+        );
+        let managed_wl_surface = managed_window
+            .x11_surface()
+            .and_then(|x11| x11.wl_surface())
+            .expect("managed X11 window should have an associated wl_surface");
+        let keyboard_focus = bootstrap
+            .state
+            .seat
+            .get_keyboard()
+            .expect("seat should have keyboard")
+            .current_focus();
+        assert_eq!(
+            keyboard_focus.map(|surface| surface.id()),
+            Some(managed_wl_surface.id()),
+            "seat keyboard focus should match the managed X11 window's wl_surface"
+        );
+
+        // 2. Floating configure_request WorkspaceSet sync (BUG-0045).
+        let _ = bootstrap
+            .state
+            .apply_action(CompositorAction::ToggleFloating);
+        let _ = bootstrap.state.display_handle.flush_clients();
+
+        let requested_rect = PixelRect {
+            x: 120,
+            y: 140,
+            width: 640,
+            height: 480,
+        };
+        x11_conn
+            .configure_window(
+                managed_win,
+                &ConfigureWindowAux::new()
+                    .x(requested_rect.x)
+                    .y(requested_rect.y)
+                    .width(requested_rect.width)
+                    .height(requested_rect.height),
+            )
+            .expect("configure_window failed for floating managed X11 window");
+        x11_conn
+            .flush()
+            .expect("flush failed after floating configure_window");
+
+        drive_until(
+            &mut bootstrap,
+            Duration::from_secs(10),
+            "floating X11 configure_request sync into WorkspaceSet",
+            |state| state.workspaces.window_rect(tile_id) == Some(requested_rect),
+        );
+
+        bootstrap.state.sync_active_workspace_space();
+        assert_eq!(
+            bootstrap.state.workspaces.window_rect(tile_id),
+            Some(requested_rect),
+            "sync_active_workspace_space must preserve the floating X11 rect without snap-back"
+        );
+
+        // 3. Override-redirect Window::on_commit() & top z-order (BUG-0044).
+        let or_win = x11_conn
+            .generate_id()
+            .expect("failed to allocate override-redirect X11 window id");
+        x11_conn
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                or_win,
+                root,
+                200,
+                200,
+                160,
+                120,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &CreateWindowAux::new()
+                    .override_redirect(1)
+                    .background_pixel(black_pixel),
+            )
+            .expect("create_window failed for override-redirect X11 window");
+        x11_conn
+            .map_window(or_win)
+            .expect("map_window failed for override-redirect X11 window");
+        x11_conn
+            .flush()
+            .expect("flush failed after mapping override-redirect X11 window");
+
+        drive_until(
+            &mut bootstrap,
+            Duration::from_secs(10),
+            "override-redirect X11 window commit and non-empty bbox",
+            |state| {
+                let Some(window) = state
+                    .xwayland_runtime
+                    .override_redirect_windows
+                    .get(&or_win)
+                else {
+                    return false;
+                };
+                let has_wl_surface = window
+                    .x11_surface()
+                    .and_then(|x11| x11.wl_surface())
+                    .is_some();
+                let bbox = window.bbox();
+                has_wl_surface && bbox.size.w > 0 && bbox.size.h > 0
+            },
+        );
+
+        let or_window = bootstrap
+            .state
+            .xwayland_runtime
+            .override_redirect_windows
+            .get(&or_win)
+            .expect("override-redirect window should be tracked")
+            .clone();
+        let or_wl_surface = or_window
+            .x11_surface()
+            .and_then(|x11| x11.wl_surface())
+            .expect("override-redirect window should have a committed wl_surface");
+        assert!(
+            bootstrap
+                .state
+                .window_for_wl_surface(&or_wl_surface)
+                .is_some(),
+            "window_for_wl_surface must resolve the override-redirect wl_surface"
+        );
+
+        bootstrap.state.reapply_active_workspace_z_order();
+        let elements: Vec<_> = bootstrap.state.space.elements().cloned().collect();
+        let managed_pos = elements
+            .iter()
+            .position(|elem| elem == &managed_window)
+            .expect("managed X11 window should remain in Space");
+        let or_pos = elements
+            .iter()
+            .position(|elem| elem == &or_window)
+            .expect("override-redirect X11 window should be in Space");
+        assert!(
+            or_pos > managed_pos,
+            "override-redirect window (idx {or_pos}) must sit strictly above managed window (idx {managed_pos})"
+        );
+        let (hit_window, _hit_loc) = bootstrap
+            .state
+            .space
+            .element_under((220.0, 220.0))
+            .expect("space.element_under(220, 220) should hit the override-redirect window");
+        assert_eq!(
+            hit_window, &or_window,
+            "space.element_under(220, 220) must hit the override-redirect window first"
+        );
+
+        // 4. XwmHandler::disconnected cleanup (BUG-0045).
+        let xwm_id = bootstrap
+            .state
+            .xwayland_runtime
+            .wm
+            .as_ref()
+            .expect("active X11Wm should exist before disconnect")
+            .id();
+        XwmHandler::disconnected(&mut bootstrap.state, xwm_id);
+
+        assert_eq!(bootstrap.state.xwayland_display(), None);
+        assert!(bootstrap.state.x11_window_to_tile.is_empty());
+        assert!(bootstrap
+            .state
+            .xwayland_runtime
+            .override_redirect_windows
+            .is_empty());
+        assert!(bootstrap.state.tile_to_window.is_empty());
+        assert!(bootstrap.state.surface_to_tile.is_empty());
+        assert_eq!(bootstrap.state.workspaces.focused_window(), None);
+        assert_eq!(bootstrap.state.space.elements().count(), 0);
+
+        drop(x11_conn);
+        drop(bootstrap);
+        drop(runtime_guard);
     }
 }
