@@ -1,23 +1,29 @@
 # `tycho-power-session` (`components/power-session`)
 
-Standalone Rust core engine for Project-Tycho's power/session lifecycle actions, hardened single-instance toggle socket, and hardware volume/brightness/media/lid key dispatching.
+Standalone Rust power/session action engine, GTK 4 + `gtk4-layer-shell` power popup menu, hardened single-instance toggle socket, and hardware volume/brightness/media/lid key dispatcher for Project-Tycho.
 
 ## Scope & Architecture
 
-- **Zero GUI / Sway / COSMIC coupling:** This crate contains no `gtk4`, `gtk4-layer-shell`, or `swayipc` dependencies and no hardcoded user home paths.
-- **Compositor IPC:** `logout` connects to `$TYCHO_COMPOSITOR_SOCK` (or `--socket <PATH>`) and sends the newline-delimited v1 JSON request `{"version":1,"command":"ExitSession"}`.
+- **GTK 4 + `gtk4-layer-shell` popup (`--menu`, `gtk4-ui` feature):** Adapted from `sway-power-menu` per D6 (`docs/DE_ARCHITECTURE.md`):
+  - **Zero animations:** Disables GTK animations (`gtk-enable-animations = false`) and enforces `transition: none; animation: none;` in CSS.
+  - **Layer-shell contract:** Opens an undecorated, non-resizable `Layer::Top` window (`namespace = "tycho-power-session"`) anchored `top|right` (`margin-top = 4px`, `margin-right = 6px`, width `230..360px`) with `KeyboardMode::Exclusive`.
+  - **Dismissal:** Closes cleanly on `Escape`, focus loss after the 200ms grace window, clicking any action, or a second invocation over the toggle socket.
+  - **Feature gating:** `gtk4-ui` is enabled by default; `--no-default-features` compiles the headless CLI/action core with zero GTK dependencies (`run_power_menu` returns `PowerError::SlotUnconfigured("gtk4-ui")`).
+- **Compositor IPC (no `swayipc` / hardcoded paths):** `logout` connects to `$TYCHO_COMPOSITOR_SOCK` (or `--socket <PATH>`) and sends the newline-delimited v1 JSON request `{"version":1,"command":"ExitSession"}`. Lock and optional full power screen actions are driven by `PowerSessionConfig` slot commands.
 - **Power management:** `suspend`, `reboot`, and `shutdown` invoke `systemctl suspend` / `systemctl reboot` / `systemctl poweroff` (`systemd-logind`).
-- **Hardened toggle socket:** `acquire_or_toggle` creates a `0o600` Unix domain socket, signals an already-running instance with `"toggle\n"`, and verifies `fs::symlink_metadata().file_type().is_socket()` before unlinking stale sockets (never unlinking regular files, directories, or symlinks).
-- **Phase 3B GTK 4 popup UI:** Following `[USER] 3G` (host GTK 4 + `gtk4-layer-shell` dev setup), the Phase 3B layer-shell popup menu consumes `PowerActionDescriptor`, `PowerDispatcher`, and `acquire_or_toggle` directly from this crate.
+- **Hardened toggle socket:** `acquire_or_toggle` creates a `0o600` Unix domain socket (default `${XDG_RUNTIME_DIR}/tycho-power-session.sock`, configurable via `--toggle-socket <PATH>`), signals an already-running instance with `"toggle\n"`, and verifies `fs::symlink_metadata().file_type().is_socket()` before unlinking stale sockets (never unlinking regular files, directories, or symlinks).
 
 ## CLI Usage
 
 ```bash
+tycho-power-session --menu [--toggle-socket PATH] [--socket PATH] [--config PATH] [--dry-run]
 tycho-power-session --action <lock|suspend|logout|reboot|shutdown|full-power-menu> [--socket PATH] [--config PATH] [--dry-run]
 tycho-power-session --key <volume-up|volume-down|volume-mute|mic-mute|brightness-up|brightness-down|media-play-pause|media-next|media-prev|lid-close> [--socket PATH] [--config PATH] [--dry-run]
 tycho-power-session --list-actions
 tycho-power-session --help
 ```
+
+`--menu --dry-run` prints the deterministic layer-shell layout summary and ordered menu entries to stdout without requiring a Wayland display or touching the toggle socket.
 
 ## Configuration Schema (TOML)
 
@@ -25,7 +31,7 @@ All fields are optional and default to:
 
 ```toml
 lock_command = ["swaylock", "-f"]
-# full_power_menu_command = ["wlogout"] # optional slot; unset returns SlotUnconfigured
+# full_power_menu_command = ["wlogout"] # optional slot; unset omits Full Power Screen from --menu and returns SlotUnconfigured for --action
 audio_ctl_command = "tycho-audio-ctl"
 brightness_ctl_command = "brightnessctl"
 player_ctl_command = "playerctl"
@@ -51,7 +57,8 @@ When `--key` produces an OSD notification, `tycho-power-session` prints a single
 
 ```bash
 cd components/power-session
-CARGO_NET_OFFLINE=true cargo fmt --all -- --check
-CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
-CARGO_NET_OFFLINE=true cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --no-default-features --all-targets -- -D warnings
+cargo test --workspace
 ```

@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod ui;
 
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};

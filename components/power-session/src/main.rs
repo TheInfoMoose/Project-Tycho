@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 
+use tycho_power_session::ui::{
+    default_toggle_socket_path, format_menu_dry_run_summary, run_power_menu,
+};
 use tycho_power_session::{
     ActionRunner, HardwareKey, PowerAction, PowerDispatcher, PowerError, PowerSessionConfig,
     SystemActionRunner, IPC_SOCKET_ENV,
@@ -12,6 +15,7 @@ use tycho_power_session::{
 enum CliMode {
     Action(PowerAction),
     Key(HardwareKey),
+    Menu,
     ListActions,
     Help,
 }
@@ -20,6 +24,7 @@ enum CliMode {
 struct CliOptions {
     mode: CliMode,
     socket: Option<PathBuf>,
+    toggle_socket: Option<PathBuf>,
     config: Option<PathBuf>,
     dry_run: bool,
 }
@@ -30,19 +35,21 @@ fn print_usage() {
 Usage: tycho-power-session [OPTIONS]
 
 Modes (specify one):
-  --action <ACTION>   Execute power/session action:
-                      lock | suspend | logout | reboot | shutdown | full-power-menu
-  --key <KEY>         Dispatch hardware key and emit versioned OSD JSON:
-                      volume-up | volume-down | volume-mute | mic-mute |
-                      brightness-up | brightness-down |
-                      media-play-pause | media-next | media-prev | lid-close
-  --list-actions      Print JSON array of canonical power action descriptors.
-  -h, --help          Show this help text.
+  --action <ACTION>        Execute power/session action:
+                           lock | suspend | logout | reboot | shutdown | full-power-menu
+  --key <KEY>              Dispatch hardware key and emit versioned OSD JSON:
+                           volume-up | volume-down | volume-mute | mic-mute |
+                           brightness-up | brightness-down |
+                           media-play-pause | media-next | media-prev | lid-close
+  --menu                   Open the GTK 4 layer-shell power popup menu.
+  --list-actions           Print JSON array of canonical power action descriptors.
+  -h, --help               Show this help text.
 
 Options:
-  --socket <PATH>     Compositor IPC socket path (defaults to ${IPC_SOCKET_ENV}).
-  --config <PATH>     TOML configuration file path.
-  --dry-run           Print planned operations without executing system commands or IPC."
+  --socket <PATH>          Compositor IPC socket path (defaults to ${IPC_SOCKET_ENV}).
+  --toggle-socket <PATH>   Single-instance toggle Unix socket path for --menu.
+  --config <PATH>          TOML configuration file path.
+  --dry-run                Print planned operations without executing system commands or IPC."
     );
 }
 
@@ -52,12 +59,15 @@ where
 {
     let mut mode: Option<CliMode> = None;
     let mut socket: Option<PathBuf> = None;
+    let mut toggle_socket: Option<PathBuf> = None;
     let mut config: Option<PathBuf> = None;
     let mut dry_run = false;
 
     let mut set_mode = |next: CliMode| -> Result<(), String> {
         if mode.is_some() {
-            return Err("specify only one of --action, --key, or --list-actions".to_owned());
+            return Err(
+                "specify only one of --action, --key, --menu, or --list-actions".to_owned(),
+            );
         }
         mode = Some(next);
         Ok(())
@@ -70,6 +80,7 @@ where
                 return Ok(CliOptions {
                     mode: CliMode::Help,
                     socket,
+                    toggle_socket,
                     config,
                     dry_run,
                 });
@@ -86,6 +97,9 @@ where
                     .ok_or_else(|| "--key requires a key name".to_owned())?;
                 set_mode(CliMode::Key(HardwareKey::from_str(&raw)?))?;
             }
+            "--menu" => {
+                set_mode(CliMode::Menu)?;
+            }
             "--list-actions" => {
                 set_mode(CliMode::ListActions)?;
             }
@@ -94,6 +108,12 @@ where
                     .next()
                     .ok_or_else(|| "--socket requires a path".to_owned())?;
                 socket = Some(PathBuf::from(raw));
+            }
+            "--toggle-socket" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "--toggle-socket requires a path".to_owned())?;
+                toggle_socket = Some(PathBuf::from(raw));
             }
             "--config" => {
                 let raw = iter
@@ -111,12 +131,15 @@ where
     }
 
     let Some(mode) = mode else {
-        return Err("missing mode (--action, --key, or --list-actions; see --help)".to_owned());
+        return Err(
+            "missing mode (--action, --key, --menu, or --list-actions; see --help)".to_owned(),
+        );
     };
 
     Ok(CliOptions {
         mode,
         socket,
+        toggle_socket,
         config,
         dry_run,
     })
@@ -176,7 +199,7 @@ fn run_with_dispatcher<R: ActionRunner>(
             }
             Ok(())
         }
-        CliMode::ListActions | CliMode::Help => Ok(()),
+        CliMode::Menu | CliMode::ListActions | CliMode::Help => Ok(()),
     }
 }
 
@@ -204,7 +227,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        CliMode::Action(_) | CliMode::Key(_) => {}
+        CliMode::Action(_) | CliMode::Key(_) | CliMode::Menu => {}
     }
 
     let config = match opts.config.as_deref() {
@@ -219,6 +242,27 @@ fn main() -> ExitCode {
     };
 
     let socket = resolve_socket(opts.socket);
+
+    if opts.mode == CliMode::Menu {
+        let toggle_socket = opts
+            .toggle_socket
+            .unwrap_or_else(default_toggle_socket_path);
+        if opts.dry_run {
+            print!(
+                "{}",
+                format_menu_dry_run_summary(&config, &toggle_socket, socket.as_deref())
+            );
+            return ExitCode::SUCCESS;
+        }
+        return match run_power_menu(config, socket, toggle_socket, false) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let result = if opts.dry_run {
         let runner = DryRunActionRunner {
             audio_ctl_command: config.audio_ctl_command.clone(),
@@ -263,6 +307,7 @@ mod tests {
             CliOptions {
                 mode: CliMode::Action(PowerAction::Logout),
                 socket: Some(PathBuf::from("/tmp/tycho.sock")),
+                toggle_socket: None,
                 config: None,
                 dry_run: true,
             }
@@ -276,5 +321,56 @@ mod tests {
 
         assert!(parse_args(to_strings(&[])).is_err());
         assert!(parse_args(to_strings(&["--action", "lock", "--key", "lid-close"])).is_err());
+    }
+
+    #[test]
+    fn parse_menu_cli_flags_and_dry_run_summary() {
+        let menu = parse_args(to_strings(&["--menu"])).expect("parse --menu");
+        assert_eq!(
+            menu,
+            CliOptions {
+                mode: CliMode::Menu,
+                socket: None,
+                toggle_socket: None,
+                config: None,
+                dry_run: false,
+            }
+        );
+
+        let menu_dry = parse_args(to_strings(&[
+            "--menu",
+            "--toggle-socket",
+            "/tmp/test.sock",
+            "--dry-run",
+        ]))
+        .expect("parse --menu --toggle-socket --dry-run");
+        assert_eq!(
+            menu_dry,
+            CliOptions {
+                mode: CliMode::Menu,
+                socket: None,
+                toggle_socket: Some(PathBuf::from("/tmp/test.sock")),
+                config: None,
+                dry_run: true,
+            }
+        );
+
+        assert!(parse_args(to_strings(&["--menu", "--action", "lock"])).is_err());
+        assert!(parse_args(to_strings(&["--menu", "--key", "volume-up"])).is_err());
+
+        let summary = format_menu_dry_run_summary(
+            &PowerSessionConfig::default(),
+            menu_dry
+                .toggle_socket
+                .as_deref()
+                .expect("toggle socket parsed"),
+            None,
+        );
+        assert!(summary.contains("layer: top"));
+        assert!(summary.contains("anchors: top|right"));
+        assert!(summary.contains("width: 230..360"));
+        assert!(summary.contains("toggle_socket: /tmp/test.sock"));
+        assert!(summary.contains("lock (Lock Screen)"));
+        assert!(summary.contains("shutdown (Shut Down)"));
     }
 }
