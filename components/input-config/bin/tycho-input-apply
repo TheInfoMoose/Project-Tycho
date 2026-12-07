@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho declarative input & keymap configuration applier.
+# Validates XKB, keyboard repeat, libinput pointer/touchpad, and optional
+# fcitx5 Wayland IME settings, propagates session environment variables to
+# systemd --user and D-Bus, and optionally starts fcitx5 non-blockingly.
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-input-apply [--dry-run] [--no-systemd] [--print-env] [--help|-h]
+
+Validates Project-Tycho input configuration (XKB, repeat rate, libinput
+pointer/touchpad options, and optional fcitx5 Wayland IME), propagates
+session environment variables to systemd --user and D-Bus, and launches
+fcitx5 when enabled.
+
+Options:
+  --dry-run     Print resolved KEY=VALUE lines and ime_cmd=<cmd or none>,
+                then exit 0 without launching IME daemons or calling
+                systemctl / dbus-update-activation-environment.
+  --no-systemd  Skip systemctl --user import-environment and
+                dbus-update-activation-environment propagation.
+  --print-env   Print each resolved KEY=VALUE line to stdout.
+  -h, --help    Show this help message and exit.
+
+Configuration precedence (lowest to highest):
+  1. Built-in defaults
+  2. /etc/tycho/input.conf
+  3. ${XDG_CONFIG_HOME:-~/.config}/tycho/input.conf
+     (or solely $TYCHO_INPUT_CONFIG when set)
+  4. Explicit process environment variables
+EOF
+}
+
+DRY_RUN=0
+NO_SYSTEMD=0
+PRINT_ENV=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --no-systemd)
+            NO_SYSTEMD=1
+            shift
+            ;;
+        --print-env)
+            PRINT_ENV=1
+            shift
+            ;;
+        *)
+            echo "tycho-input-apply: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Capture explicit process environment overrides before loading config files.
+ENV_HAS_XKB_RULES="${TYCHO_XKB_RULES+1}"
+ENV_XKB_RULES="${TYCHO_XKB_RULES-}"
+ENV_HAS_XKB_MODEL="${TYCHO_XKB_MODEL+1}"
+ENV_XKB_MODEL="${TYCHO_XKB_MODEL-}"
+ENV_HAS_XKB_LAYOUT="${TYCHO_XKB_LAYOUT+1}"
+ENV_XKB_LAYOUT="${TYCHO_XKB_LAYOUT-}"
+ENV_HAS_XKB_VARIANT="${TYCHO_XKB_VARIANT+1}"
+ENV_XKB_VARIANT="${TYCHO_XKB_VARIANT-}"
+ENV_HAS_XKB_OPTIONS="${TYCHO_XKB_OPTIONS+1}"
+ENV_XKB_OPTIONS="${TYCHO_XKB_OPTIONS-}"
+ENV_HAS_KB_REPEAT_DELAY_MS="${TYCHO_KB_REPEAT_DELAY_MS+1}"
+ENV_KB_REPEAT_DELAY_MS="${TYCHO_KB_REPEAT_DELAY_MS-}"
+ENV_HAS_KB_REPEAT_RATE="${TYCHO_KB_REPEAT_RATE+1}"
+ENV_KB_REPEAT_RATE="${TYCHO_KB_REPEAT_RATE-}"
+ENV_HAS_POINTER_ACCEL_PROFILE="${TYCHO_POINTER_ACCEL_PROFILE+1}"
+ENV_POINTER_ACCEL_PROFILE="${TYCHO_POINTER_ACCEL_PROFILE-}"
+ENV_HAS_POINTER_ACCEL_SPEED="${TYCHO_POINTER_ACCEL_SPEED+1}"
+ENV_POINTER_ACCEL_SPEED="${TYCHO_POINTER_ACCEL_SPEED-}"
+ENV_HAS_POINTER_NATURAL_SCROLL="${TYCHO_POINTER_NATURAL_SCROLL+1}"
+ENV_POINTER_NATURAL_SCROLL="${TYCHO_POINTER_NATURAL_SCROLL-}"
+ENV_HAS_TOUCHPAD_TAP_TO_CLICK="${TYCHO_TOUCHPAD_TAP_TO_CLICK+1}"
+ENV_TOUCHPAD_TAP_TO_CLICK="${TYCHO_TOUCHPAD_TAP_TO_CLICK-}"
+ENV_HAS_IME_ENABLE="${TYCHO_IME_ENABLE+1}"
+ENV_IME_ENABLE="${TYCHO_IME_ENABLE-}"
+ENV_HAS_IME_BACKEND="${TYCHO_IME_BACKEND+1}"
+ENV_IME_BACKEND="${TYCHO_IME_BACKEND-}"
+
+# Built-in defaults matching config/input.conf.
+TYCHO_XKB_RULES="evdev"
+TYCHO_XKB_MODEL="pc105"
+TYCHO_XKB_LAYOUT="us"
+TYCHO_XKB_VARIANT=""
+TYCHO_XKB_OPTIONS=""
+TYCHO_KB_REPEAT_DELAY_MS="300"
+TYCHO_KB_REPEAT_RATE="30"
+TYCHO_POINTER_ACCEL_PROFILE="flat"
+TYCHO_POINTER_ACCEL_SPEED="0.0"
+TYCHO_POINTER_NATURAL_SCROLL="0"
+TYCHO_TOUCHPAD_TAP_TO_CLICK="1"
+TYCHO_IME_ENABLE="0"
+TYCHO_IME_BACKEND="fcitx5"
+
+load_config_file() {
+    local cfg_path="$1"
+    local line key raw_val
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            raw_val="${BASH_REMATCH[2]}"
+            # Trim trailing horizontal whitespace before unquoting.
+            raw_val="${raw_val%"${raw_val##*[![:blank:]]}"}"
+            if [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == '"' && "${raw_val: -1}" == '"' ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            elif [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == "'" && "${raw_val: -1}" == "'" ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            fi
+
+            case "$key" in
+                TYCHO_XKB_RULES)
+                    TYCHO_XKB_RULES="$raw_val"
+                    ;;
+                TYCHO_XKB_MODEL)
+                    TYCHO_XKB_MODEL="$raw_val"
+                    ;;
+                TYCHO_XKB_LAYOUT)
+                    TYCHO_XKB_LAYOUT="$raw_val"
+                    ;;
+                TYCHO_XKB_VARIANT)
+                    TYCHO_XKB_VARIANT="$raw_val"
+                    ;;
+                TYCHO_XKB_OPTIONS)
+                    TYCHO_XKB_OPTIONS="$raw_val"
+                    ;;
+                TYCHO_KB_REPEAT_DELAY_MS)
+                    TYCHO_KB_REPEAT_DELAY_MS="$raw_val"
+                    ;;
+                TYCHO_KB_REPEAT_RATE)
+                    TYCHO_KB_REPEAT_RATE="$raw_val"
+                    ;;
+                TYCHO_POINTER_ACCEL_PROFILE)
+                    TYCHO_POINTER_ACCEL_PROFILE="$raw_val"
+                    ;;
+                TYCHO_POINTER_ACCEL_SPEED)
+                    TYCHO_POINTER_ACCEL_SPEED="$raw_val"
+                    ;;
+                TYCHO_POINTER_NATURAL_SCROLL)
+                    TYCHO_POINTER_NATURAL_SCROLL="$raw_val"
+                    ;;
+                TYCHO_TOUCHPAD_TAP_TO_CLICK)
+                    TYCHO_TOUCHPAD_TAP_TO_CLICK="$raw_val"
+                    ;;
+                TYCHO_IME_ENABLE)
+                    TYCHO_IME_ENABLE="$raw_val"
+                    ;;
+                TYCHO_IME_BACKEND)
+                    TYCHO_IME_BACKEND="$raw_val"
+                    ;;
+                *)
+                    # Ignore unrelated or non-allowlisted keys safely.
+                    ;;
+            esac
+        fi
+    done <"$cfg_path"
+}
+
+if [[ -n "${TYCHO_INPUT_CONFIG:-}" ]]; then
+    if [[ ! -f "$TYCHO_INPUT_CONFIG" || ! -r "$TYCHO_INPUT_CONFIG" ]]; then
+        echo "tycho-input-apply: config file not readable: $TYCHO_INPUT_CONFIG" >&2
+        exit 2
+    fi
+    load_config_file "$TYCHO_INPUT_CONFIG"
+else
+    if [[ -f "/etc/tycho/input.conf" && -r "/etc/tycho/input.conf" ]]; then
+        load_config_file "/etc/tycho/input.conf"
+    fi
+    USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    if [[ -n "$USER_CFG_DIR" && -f "$USER_CFG_DIR/tycho/input.conf" && -r "$USER_CFG_DIR/tycho/input.conf" ]]; then
+        load_config_file "$USER_CFG_DIR/tycho/input.conf"
+    fi
+fi
+
+# Re-apply explicit process environment overrides.
+[[ -n "$ENV_HAS_XKB_RULES" ]] && TYCHO_XKB_RULES="$ENV_XKB_RULES"
+[[ -n "$ENV_HAS_XKB_MODEL" ]] && TYCHO_XKB_MODEL="$ENV_XKB_MODEL"
+[[ -n "$ENV_HAS_XKB_LAYOUT" ]] && TYCHO_XKB_LAYOUT="$ENV_XKB_LAYOUT"
+[[ -n "$ENV_HAS_XKB_VARIANT" ]] && TYCHO_XKB_VARIANT="$ENV_XKB_VARIANT"
+[[ -n "$ENV_HAS_XKB_OPTIONS" ]] && TYCHO_XKB_OPTIONS="$ENV_XKB_OPTIONS"
+[[ -n "$ENV_HAS_KB_REPEAT_DELAY_MS" ]] && TYCHO_KB_REPEAT_DELAY_MS="$ENV_KB_REPEAT_DELAY_MS"
+[[ -n "$ENV_HAS_KB_REPEAT_RATE" ]] && TYCHO_KB_REPEAT_RATE="$ENV_KB_REPEAT_RATE"
+[[ -n "$ENV_HAS_POINTER_ACCEL_PROFILE" ]] && TYCHO_POINTER_ACCEL_PROFILE="$ENV_POINTER_ACCEL_PROFILE"
+[[ -n "$ENV_HAS_POINTER_ACCEL_SPEED" ]] && TYCHO_POINTER_ACCEL_SPEED="$ENV_POINTER_ACCEL_SPEED"
+[[ -n "$ENV_HAS_POINTER_NATURAL_SCROLL" ]] && TYCHO_POINTER_NATURAL_SCROLL="$ENV_POINTER_NATURAL_SCROLL"
+[[ -n "$ENV_HAS_TOUCHPAD_TAP_TO_CLICK" ]] && TYCHO_TOUCHPAD_TAP_TO_CLICK="$ENV_TOUCHPAD_TAP_TO_CLICK"
+[[ -n "$ENV_HAS_IME_ENABLE" ]] && TYCHO_IME_ENABLE="$ENV_IME_ENABLE"
+[[ -n "$ENV_HAS_IME_BACKEND" ]] && TYCHO_IME_BACKEND="$ENV_IME_BACKEND"
+
+if [[ "${TYCHO_INPUT_NO_SYSTEMD:-0}" == "1" ]]; then
+    NO_SYSTEMD=1
+fi
+
+# Strict input validation (exit 2 on invalid values).
+if [[ -z "$TYCHO_XKB_LAYOUT" ]]; then
+    echo "tycho-input-apply: invalid TYCHO_XKB_LAYOUT: must be non-empty" >&2
+    exit 2
+fi
+
+if [[ ! "$TYCHO_KB_REPEAT_DELAY_MS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tycho-input-apply: invalid TYCHO_KB_REPEAT_DELAY_MS: '$TYCHO_KB_REPEAT_DELAY_MS' (expected positive integer)" >&2
+    exit 2
+fi
+
+if [[ ! "$TYCHO_KB_REPEAT_RATE" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tycho-input-apply: invalid TYCHO_KB_REPEAT_RATE: '$TYCHO_KB_REPEAT_RATE' (expected positive integer)" >&2
+    exit 2
+fi
+
+case "$TYCHO_POINTER_ACCEL_PROFILE" in
+    flat|adaptive)
+        ;;
+    *)
+        echo "tycho-input-apply: invalid TYCHO_POINTER_ACCEL_PROFILE: '$TYCHO_POINTER_ACCEL_PROFILE' (expected flat or adaptive)" >&2
+        exit 2
+        ;;
+esac
+
+if [[ ! "$TYCHO_POINTER_ACCEL_SPEED" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "tycho-input-apply: invalid TYCHO_POINTER_ACCEL_SPEED: '$TYCHO_POINTER_ACCEL_SPEED' (expected decimal in [-1.0, 1.0])" >&2
+    exit 2
+fi
+
+if ! LC_ALL=C awk -v v="$TYCHO_POINTER_ACCEL_SPEED" 'BEGIN { exit !((v + 0.0) >= -1.0 && (v + 0.0) <= 1.0) }'; then
+    echo "tycho-input-apply: out-of-range TYCHO_POINTER_ACCEL_SPEED: '$TYCHO_POINTER_ACCEL_SPEED' (expected decimal in [-1.0, 1.0])" >&2
+    exit 2
+fi
+
+case "$TYCHO_POINTER_NATURAL_SCROLL" in
+    0|1)
+        ;;
+    *)
+        echo "tycho-input-apply: invalid TYCHO_POINTER_NATURAL_SCROLL: '$TYCHO_POINTER_NATURAL_SCROLL' (expected 0 or 1)" >&2
+        exit 2
+        ;;
+esac
+
+case "$TYCHO_TOUCHPAD_TAP_TO_CLICK" in
+    0|1)
+        ;;
+    *)
+        echo "tycho-input-apply: invalid TYCHO_TOUCHPAD_TAP_TO_CLICK: '$TYCHO_TOUCHPAD_TAP_TO_CLICK' (expected 0 or 1)" >&2
+        exit 2
+        ;;
+esac
+
+case "$TYCHO_IME_ENABLE" in
+    0|1)
+        ;;
+    *)
+        echo "tycho-input-apply: invalid TYCHO_IME_ENABLE: '$TYCHO_IME_ENABLE' (expected 0 or 1)" >&2
+        exit 2
+        ;;
+esac
+
+case "$TYCHO_IME_BACKEND" in
+    fcitx5|none)
+        ;;
+    *)
+        echo "tycho-input-apply: invalid TYCHO_IME_BACKEND: '$TYCHO_IME_BACKEND' (expected fcitx5 or none)" >&2
+        exit 2
+        ;;
+esac
+
+SYSTEMCTL_BIN="${TYCHO_SYSTEMCTL_BIN:-systemctl}"
+DBUS_UPDATE_BIN="${TYCHO_DBUS_UPDATE_BIN:-dbus-update-activation-environment}"
+FCITX5_BIN="${TYCHO_FCITX5_BIN:-fcitx5}"
+
+PROPAGATE_KEYS=()
+PROPAGATE_PAIRS=()
+
+add_env() {
+    local k="$1"
+    local v="$2"
+    export "${k}=${v}"
+    PROPAGATE_KEYS+=("$k")
+    PROPAGATE_PAIRS+=("${k}=${v}")
+}
+
+# Always set XKB and Tycho input session variables.
+add_env "XKB_DEFAULT_RULES" "$TYCHO_XKB_RULES"
+add_env "XKB_DEFAULT_MODEL" "$TYCHO_XKB_MODEL"
+add_env "XKB_DEFAULT_LAYOUT" "$TYCHO_XKB_LAYOUT"
+if [[ -n "$TYCHO_XKB_VARIANT" ]]; then
+    add_env "XKB_DEFAULT_VARIANT" "$TYCHO_XKB_VARIANT"
+fi
+if [[ -n "$TYCHO_XKB_OPTIONS" ]]; then
+    add_env "XKB_DEFAULT_OPTIONS" "$TYCHO_XKB_OPTIONS"
+fi
+
+add_env "TYCHO_KB_REPEAT_DELAY_MS" "$TYCHO_KB_REPEAT_DELAY_MS"
+add_env "TYCHO_KB_REPEAT_RATE" "$TYCHO_KB_REPEAT_RATE"
+add_env "TYCHO_POINTER_ACCEL_PROFILE" "$TYCHO_POINTER_ACCEL_PROFILE"
+add_env "TYCHO_POINTER_ACCEL_SPEED" "$TYCHO_POINTER_ACCEL_SPEED"
+add_env "TYCHO_POINTER_NATURAL_SCROLL" "$TYCHO_POINTER_NATURAL_SCROLL"
+add_env "TYCHO_TOUCHPAD_TAP_TO_CLICK" "$TYCHO_TOUCHPAD_TAP_TO_CLICK"
+
+IME_ACTIVE=0
+IME_CMD="none"
+if [[ "$TYCHO_IME_ENABLE" == "1" && "$TYCHO_IME_BACKEND" == "fcitx5" ]]; then
+    IME_ACTIVE=1
+    IME_CMD="${FCITX5_BIN} -d"
+    # Wayland GTK 4 clients use native zwp_text_input_v3 rather than forcing GTK_IM_MODULE.
+    add_env "QT_IM_MODULE" "fcitx"
+    add_env "XMODIFIERS" "@im=fcitx"
+    add_env "SDL_IM_MODULE" "fcitx"
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    for pair in "${PROPAGATE_PAIRS[@]}"; do
+        printf '%s\n' "$pair"
+    done
+    printf 'ime_cmd=%s\n' "$IME_CMD"
+    exit 0
+fi
+
+if [[ "$NO_SYSTEMD" -eq 0 && ${#PROPAGATE_KEYS[@]} -gt 0 ]]; then
+    "$SYSTEMCTL_BIN" --user import-environment "${PROPAGATE_KEYS[@]}"
+    "$DBUS_UPDATE_BIN" --systemd "${PROPAGATE_PAIRS[@]}"
+fi
+
+if [[ "$IME_ACTIVE" -eq 1 ]]; then
+    if [[ ! ( -f "$FCITX5_BIN" && -x "$FCITX5_BIN" ) ]] && ! command -v "$FCITX5_BIN" >/dev/null 2>&1; then
+        echo "tycho-input-apply: fcitx5 binary not found or not executable: $FCITX5_BIN" >&2
+        exit 1
+    fi
+    "$FCITX5_BIN" -d </dev/null >/dev/null 2>&1 &
+    fcitx5_pid=$!
+    sleep 0.1
+    if ! kill -0 "$fcitx5_pid" 2>/dev/null; then
+        fcitx5_rc=0
+        wait "$fcitx5_pid" || fcitx5_rc=$?
+        if [[ "$fcitx5_rc" -ne 0 ]]; then
+            echo "tycho-input-apply: fcitx5 exited immediately with status $fcitx5_rc: $FCITX5_BIN" >&2
+            exit "$fcitx5_rc"
+        fi
+    fi
+fi
+
+if [[ "$PRINT_ENV" -eq 1 && ${#PROPAGATE_PAIRS[@]} -gt 0 ]]; then
+    for pair in "${PROPAGATE_PAIRS[@]}"; do
+        printf '%s\n' "$pair"
+    done
+fi

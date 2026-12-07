@@ -1,0 +1,12 @@
+[Unit]
+Description=Project-Tycho Input & Keymap Configuration Init
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tycho-input-apply
+
+[Install]
+WantedBy=tycho-session.target
