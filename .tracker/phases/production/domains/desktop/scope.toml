@@ -148,7 +148,7 @@ created_at = "2026-12-07T12:16:30Z"
 [[items.tasks]]
 id = "TASK-0089"
 title = "Integrate portals-polkit (tycho-portals.conf mapping XDG_CURRENT_DESKTOP=Tycho to gtk + wlr screencast/screenshot, xdg-desktop-portal-wlr config, tycho-polkit-agent launcher + user service, and --self-test verifier) (FEAT-0015, TASK-0014)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T12:16:30Z"
 
