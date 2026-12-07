@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho Wayland Background Wallpaper Daemon
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-wallpaper-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=tycho-session.target

@@ -1,0 +1,53 @@
+# Project-Tycho Multi-Aspect HiDPI Output Profiles
+#
+# System install target: /etc/tycho/outputs.toml
+# User override path:    ~/.config/tycho/outputs.toml (or tycho-control user.d/)
+#
+# Schema aligns directly with `tycho_compositor::output_config::OutputProfileConfig`:
+#   connector   : String               (DRM/Wayland connector name, e.g. "DP-1", "HDMI-A-1", "eDP-1")
+#   physical_px : [u32, u32]           (Physical panel resolution in pixels: [width, height])
+#   refresh_mhz : u32                  (Refresh rate in millihertz, e.g. 120000 = 120 Hz, 60000 = 60 Hz)
+#   scale       : f64                  (HiDPI logical scale factor, finite and > 0.0)
+#   position    : [i32, i32] (optional)(Explicit logical origin [x, y]; omit for auto left-to-right placement)
+#
+# Zero-animation instant-snap policy: output mode/scale transitions apply immediately.
+
+# ---------------------------------------------------------------------------
+# Primary Profile: 32:9 Super-Ultrawide (5120x1440 @ 120 Hz, 1.0x scale)
+# ---------------------------------------------------------------------------
+[[outputs]]
+connector = "DP-1"
+physical_px = [5120, 1440]
+refresh_mhz = 120000
+scale = 1.0
+position = [0, 0]
+
+# ---------------------------------------------------------------------------
+# Secondary Profile Example: 21:9 Ultrawide (3440x1440 @ 144 Hz, 1.0x scale)
+# ---------------------------------------------------------------------------
+# [[outputs]]
+# connector = "DP-2"
+# physical_px = [3440, 1440]
+# refresh_mhz = 144000
+# scale = 1.0
+# position = [5120, 0]
+
+# ---------------------------------------------------------------------------
+# Secondary Profile Example: 16:9 QHD (2560x1440 @ 60 Hz, 1.0x scale)
+# ---------------------------------------------------------------------------
+# [[outputs]]
+# connector = "HDMI-A-1"
+# physical_px = [2560, 1440]
+# refresh_mhz = 60000
+# scale = 1.0
+
+# ---------------------------------------------------------------------------
+# Laptop / Fallback Profile Example: 16:9 FHD (1920x1080 @ 60 Hz, 1.0x scale)
+# (For 16:10 HiDPI panels such as 2560x1600, set physical_px = [2560, 1600]
+#  and adjust scale, e.g. scale = 1.5.)
+# ---------------------------------------------------------------------------
+# [[outputs]]
+# connector = "eDP-1"
+# physical_px = [1920, 1080]
+# refresh_mhz = 60000
+# scale = 1.0

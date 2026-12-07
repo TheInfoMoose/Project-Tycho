@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho zero-animation wlr-layer-shell background wallpaper daemon launcher
+# (swaybg default, slot-swappable via /etc/tycho/display-wallpaper.conf or env).
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-wallpaper-daemon [--dry-run] [--help|-h]
+
+Launches the configured wlr-layer-shell background wallpaper client (default: swaybg)
+with validated color/image/mode arguments and zero animations.
+
+Options:
+  --dry-run   Print wallpaper_cmd=<resolved argv> and output_profiles=<path>
+              and exit 0 without spawning or checking live display sockets.
+  -h, --help  Show this help message and exit.
+
+Configuration precedence (lowest to highest):
+  1. Built-in defaults
+  2. /etc/tycho/display-wallpaper.conf
+  3. ${XDG_CONFIG_HOME:-~/.config}/tycho/display-wallpaper.conf
+     (or solely $TYCHO_DISPLAY_WALLPAPER_CONFIG when set)
+  4. Process environment variables
+EOF
+}
+
+DRY_RUN=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            echo "tycho-wallpaper-daemon: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Capture explicit process environment overrides before loading config files.
+ENV_HAS_BIN="${TYCHO_WALLPAPER_BIN+1}"
+ENV_BIN="${TYCHO_WALLPAPER_BIN-}"
+ENV_HAS_OUTPUT="${TYCHO_WALLPAPER_OUTPUT+1}"
+ENV_OUTPUT="${TYCHO_WALLPAPER_OUTPUT-}"
+ENV_HAS_MODE="${TYCHO_WALLPAPER_MODE+1}"
+ENV_MODE="${TYCHO_WALLPAPER_MODE-}"
+ENV_HAS_COLOR="${TYCHO_WALLPAPER_COLOR+1}"
+ENV_COLOR="${TYCHO_WALLPAPER_COLOR-}"
+ENV_HAS_IMAGE="${TYCHO_WALLPAPER_IMAGE+1}"
+ENV_IMAGE="${TYCHO_WALLPAPER_IMAGE-}"
+ENV_HAS_PROFILES="${TYCHO_OUTPUT_PROFILES_FILE+1}"
+ENV_PROFILES="${TYCHO_OUTPUT_PROFILES_FILE-}"
+
+# Built-in defaults matching config/display-wallpaper.conf.
+TYCHO_WALLPAPER_BIN="swaybg"
+TYCHO_WALLPAPER_OUTPUT="*"
+TYCHO_WALLPAPER_MODE="fill"
+TYCHO_WALLPAPER_COLOR="#1a1d24"
+TYCHO_WALLPAPER_IMAGE=""
+TYCHO_OUTPUT_PROFILES_FILE="/etc/tycho/outputs.toml"
+
+load_config_file() {
+    local cfg_path="$1"
+    local line key raw_val
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            raw_val="${BASH_REMATCH[2]}"
+            raw_val="${raw_val%"${raw_val##*[![:blank:]]}"}"
+            if [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == '"' && "${raw_val: -1}" == '"' ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            elif [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == "'" && "${raw_val: -1}" == "'" ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            fi
+
+            case "$key" in
+                TYCHO_WALLPAPER_BIN)
+                    TYCHO_WALLPAPER_BIN="$raw_val"
+                    ;;
+                TYCHO_WALLPAPER_OUTPUT)
+                    TYCHO_WALLPAPER_OUTPUT="$raw_val"
+                    ;;
+                TYCHO_WALLPAPER_MODE)
+                    TYCHO_WALLPAPER_MODE="$raw_val"
+                    ;;
+                TYCHO_WALLPAPER_COLOR)
+                    TYCHO_WALLPAPER_COLOR="$raw_val"
+                    ;;
+                TYCHO_WALLPAPER_IMAGE)
+                    TYCHO_WALLPAPER_IMAGE="$raw_val"
+                    ;;
+                TYCHO_OUTPUT_PROFILES_FILE)
+                    TYCHO_OUTPUT_PROFILES_FILE="$raw_val"
+                    ;;
+                *)
+                    # Ignore unrelated or non-allowlisted keys safely.
+                    ;;
+            esac
+        fi
+    done <"$cfg_path"
+}
+
+if [[ -n "${TYCHO_DISPLAY_WALLPAPER_CONFIG:-}" ]]; then
+    if [[ ! -f "$TYCHO_DISPLAY_WALLPAPER_CONFIG" || ! -r "$TYCHO_DISPLAY_WALLPAPER_CONFIG" ]]; then
+        echo "tycho-wallpaper-daemon: config file not readable: $TYCHO_DISPLAY_WALLPAPER_CONFIG" >&2
+        exit 2
+    fi
+    load_config_file "$TYCHO_DISPLAY_WALLPAPER_CONFIG"
+else
+    if [[ -f "/etc/tycho/display-wallpaper.conf" && -r "/etc/tycho/display-wallpaper.conf" ]]; then
+        load_config_file "/etc/tycho/display-wallpaper.conf"
+    fi
+    USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    if [[ -n "$USER_CFG_DIR" && -f "$USER_CFG_DIR/tycho/display-wallpaper.conf" && -r "$USER_CFG_DIR/tycho/display-wallpaper.conf" ]]; then
+        load_config_file "$USER_CFG_DIR/tycho/display-wallpaper.conf"
+    fi
+fi
+
+# Re-apply explicit process environment overrides.
+if [[ -n "$ENV_HAS_BIN" ]]; then
+    TYCHO_WALLPAPER_BIN="$ENV_BIN"
+fi
+if [[ -n "$ENV_HAS_OUTPUT" ]]; then
+    TYCHO_WALLPAPER_OUTPUT="$ENV_OUTPUT"
+fi
+if [[ -n "$ENV_HAS_MODE" ]]; then
+    TYCHO_WALLPAPER_MODE="$ENV_MODE"
+fi
+if [[ -n "$ENV_HAS_COLOR" ]]; then
+    TYCHO_WALLPAPER_COLOR="$ENV_COLOR"
+fi
+if [[ -n "$ENV_HAS_IMAGE" ]]; then
+    TYCHO_WALLPAPER_IMAGE="$ENV_IMAGE"
+fi
+if [[ -n "$ENV_HAS_PROFILES" ]]; then
+    TYCHO_OUTPUT_PROFILES_FILE="$ENV_PROFILES"
+fi
+
+# Validate required settings.
+if [[ -z "$TYCHO_WALLPAPER_BIN" ]]; then
+    echo "tycho-wallpaper-daemon: TYCHO_WALLPAPER_BIN must not be empty" >&2
+    exit 2
+fi
+if [[ -z "$TYCHO_WALLPAPER_OUTPUT" ]]; then
+    echo "tycho-wallpaper-daemon: TYCHO_WALLPAPER_OUTPUT must not be empty" >&2
+    exit 2
+fi
+case "$TYCHO_WALLPAPER_MODE" in
+    stretch|fill|fit|center|tile|solid_color)
+        ;;
+    *)
+        echo "tycho-wallpaper-daemon: invalid TYCHO_WALLPAPER_MODE '$TYCHO_WALLPAPER_MODE' (expected stretch|fill|fit|center|tile|solid_color)" >&2
+        exit 2
+        ;;
+esac
+if [[ ! "$TYCHO_WALLPAPER_COLOR" =~ ^#[0-9A-Fa-f]{6}$ ]]; then
+    echo "tycho-wallpaper-daemon: invalid TYCHO_WALLPAPER_COLOR '$TYCHO_WALLPAPER_COLOR' (expected 6-digit hex #RRGGBB)" >&2
+    exit 2
+fi
+
+USE_IMAGE=0
+if [[ -n "$TYCHO_WALLPAPER_IMAGE" && "$TYCHO_WALLPAPER_MODE" != "solid_color" ]]; then
+    USE_IMAGE=1
+    WALLPAPER_ARGV=(
+        "$TYCHO_WALLPAPER_BIN"
+        -o "$TYCHO_WALLPAPER_OUTPUT"
+        -i "$TYCHO_WALLPAPER_IMAGE"
+        -m "$TYCHO_WALLPAPER_MODE"
+        -c "$TYCHO_WALLPAPER_COLOR"
+    )
+else
+    WALLPAPER_ARGV=(
+        "$TYCHO_WALLPAPER_BIN"
+        -o "$TYCHO_WALLPAPER_OUTPUT"
+        -c "$TYCHO_WALLPAPER_COLOR"
+    )
+fi
+
+format_cmd() {
+    local first=1 arg
+    for arg in "$@"; do
+        if [[ "$first" -eq 0 ]]; then
+            printf ' '
+        fi
+        first=0
+        if [[ "$arg" =~ [[:space:]] ]]; then
+            printf '"%s"' "$arg"
+        else
+            printf '%s' "$arg"
+        fi
+    done
+}
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'wallpaper_cmd=%s\n' "$(format_cmd "${WALLPAPER_ARGV[@]}")"
+    printf 'output_profiles=%s\n' "$TYCHO_OUTPUT_PROFILES_FILE"
+    exit 0
+fi
+
+# Live mode validation: image readability (when image mode active) and binary availability.
+if [[ "$USE_IMAGE" -eq 1 ]]; then
+    if [[ ! -f "$TYCHO_WALLPAPER_IMAGE" || ! -r "$TYCHO_WALLPAPER_IMAGE" ]]; then
+        echo "tycho-wallpaper-daemon: wallpaper image not found or unreadable: $TYCHO_WALLPAPER_IMAGE" >&2
+        exit 1
+    fi
+fi
+
+if [[ "$TYCHO_WALLPAPER_BIN" == */* ]]; then
+    if [[ ! -x "$TYCHO_WALLPAPER_BIN" || -d "$TYCHO_WALLPAPER_BIN" ]]; then
+        echo "tycho-wallpaper-daemon: wallpaper binary not executable: $TYCHO_WALLPAPER_BIN" >&2
+        exit 1
+    fi
+else
+    if ! command -v "$TYCHO_WALLPAPER_BIN" >/dev/null 2>&1; then
+        echo "tycho-wallpaper-daemon: wallpaper binary not found in PATH: $TYCHO_WALLPAPER_BIN" >&2
+        exit 1
+    fi
+fi
+
+exec "${WALLPAPER_ARGV[@]}"
