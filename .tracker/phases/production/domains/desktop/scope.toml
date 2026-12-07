@@ -197,7 +197,7 @@ created_at = "2026-12-07T19:42:35Z"
 [[items.tasks]]
 id = "TASK-0097"
 title = "Integrate display-wallpaper (display-wallpaper.conf, multi-aspect outputs.toml aligned with tycho-compositor, tycho-wallpaper-daemon over wlr-layer-shell background layer, user service, and --self-test verifier) (FEAT-0007, TASK-0011)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
 
