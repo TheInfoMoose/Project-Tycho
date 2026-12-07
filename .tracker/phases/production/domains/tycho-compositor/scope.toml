@@ -92,3 +92,10 @@ title = "Close Phase 2 test blind spots for region screencopy, copy_with_damage,
 status = "pending"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
+
+[[items.tasks]]
+id = "TASK-0063"
+title = "Resolve missing IpcCommand::FocusWindow for STEP 2H test"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T00:00:05Z"
