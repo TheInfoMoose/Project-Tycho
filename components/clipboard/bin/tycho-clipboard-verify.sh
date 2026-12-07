@@ -337,6 +337,13 @@ exit 1
 EOF
 chmod +x "$MOCK_BIN_DIR/mock-picker-cancel"
 
+cat >"$MOCK_BIN_DIR/mock-picker-fail" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+exit 2
+EOF
+chmod +x "$MOCK_BIN_DIR/mock-picker-fail"
+
 cat >"$MOCK_BIN_DIR/mock-picker-select" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -407,6 +414,38 @@ if [[ "$rc" -eq 0 && "$(cat "$CLIPBOARD_STATE")" == "INITIAL_CLIPBOARD" ]]; then
     pass "tycho-clipboard-ctl pick cancellation exits 0 and leaves clipboard untouched"
 else
     fail "tycho-clipboard-ctl pick cancellation failed (rc=$rc, state=$(cat "$CLIPBOARD_STATE"))"
+fi
+
+# 6d2. pick with missing picker binary exits 127 and leaves clipboard untouched
+printf 'INITIAL_CLIPBOARD' > "$CLIPBOARD_STATE"
+rc=0
+env -i PATH="$PATH" \
+    TYCHO_CLIPBOARD_CONFIG="$CONF_FILE" \
+    TYCHO_CLIPBOARD_STORE_BIN="$MOCK_BIN_DIR/mock-cliphist" \
+    TYCHO_CLIPBOARD_WL_COPY="$MOCK_BIN_DIR/mock-wl-copy" \
+    TYCHO_CLIPBOARD_PICKER_CMD="/nonexistent/picker-bin" \
+    TYCHO_TEST_CLIPBOARD_STATE="$CLIPBOARD_STATE" \
+    "$CTL_BIN" pick >/dev/null 2>&1 || rc=$?
+if [[ "$rc" -eq 127 && "$(cat "$CLIPBOARD_STATE")" == "INITIAL_CLIPBOARD" ]]; then
+    pass "tycho-clipboard-ctl pick propagates exit 127 on missing picker binary without modifying clipboard"
+else
+    fail "tycho-clipboard-ctl pick missing picker check failed (rc=$rc, state=$(cat "$CLIPBOARD_STATE"))"
+fi
+
+# 6d3. pick with failing picker (exit 2, empty stdout) exits 2 and leaves clipboard untouched
+printf 'INITIAL_CLIPBOARD' > "$CLIPBOARD_STATE"
+rc=0
+env -i PATH="$PATH" \
+    TYCHO_CLIPBOARD_CONFIG="$CONF_FILE" \
+    TYCHO_CLIPBOARD_STORE_BIN="$MOCK_BIN_DIR/mock-cliphist" \
+    TYCHO_CLIPBOARD_WL_COPY="$MOCK_BIN_DIR/mock-wl-copy" \
+    TYCHO_CLIPBOARD_PICKER_CMD="$MOCK_BIN_DIR/mock-picker-fail" \
+    TYCHO_TEST_CLIPBOARD_STATE="$CLIPBOARD_STATE" \
+    "$CTL_BIN" pick >/dev/null 2>&1 || rc=$?
+if [[ "$rc" -eq 2 && "$(cat "$CLIPBOARD_STATE")" == "INITIAL_CLIPBOARD" ]]; then
+    pass "tycho-clipboard-ctl pick propagates exit 2 on failing picker without modifying clipboard"
+else
+    fail "tycho-clipboard-ctl pick failing picker check failed (rc=$rc, state=$(cat "$CLIPBOARD_STATE"))"
 fi
 
 # 6e. pick valid selection decodes into wl-copy

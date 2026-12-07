@@ -175,6 +175,7 @@ esac
 GNOME_KEYRING_BIN="${TYCHO_GNOME_KEYRING_BIN:-gnome-keyring-daemon}"
 OO7_BIN="${TYCHO_OO7_BIN:-oo7-daemon}"
 SSH_AGENT_BIN="${TYCHO_SSH_AGENT_BIN:-ssh-agent}"
+SSH_ADD_BIN="${TYCHO_SSH_ADD_BIN:-ssh-add}"
 SYSTEMCTL_BIN="${TYCHO_SYSTEMCTL_BIN:-systemctl}"
 DBUS_UPDATE_BIN="${TYCHO_DBUS_UPDATE_BIN:-dbus-update-activation-environment}"
 
@@ -221,7 +222,22 @@ ensure_fallback_ssh_agent() {
     fi
 
     local fallback_sock="${XDG_RUNTIME_DIR}/${TYCHO_SSH_AGENT_SOCK_NAME}"
-    if [[ ! -S "$fallback_sock" ]]; then
+    if [[ -L "$fallback_sock" ]]; then
+        echo "tycho-keyring-init: refusing symlink at fallback ssh-agent socket path: $fallback_sock" >&2
+        exit 1
+    fi
+    if [[ -e "$fallback_sock" && ! -S "$fallback_sock" ]]; then
+        echo "tycho-keyring-init: refusing non-socket file at fallback ssh-agent socket path: $fallback_sock" >&2
+        exit 1
+    fi
+    if [[ -S "$fallback_sock" ]]; then
+        local probe_rc=0
+        SSH_AUTH_SOCK="$fallback_sock" "$SSH_ADD_BIN" -l >/dev/null 2>&1 || probe_rc=$?
+        if [[ "$probe_rc" -ne 0 && "$probe_rc" -ne 1 ]]; then
+            rm -f -- "$fallback_sock"
+            "$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null
+        fi
+    else
         "$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null
     fi
     export SSH_AUTH_SOCK="$fallback_sock"
@@ -247,8 +263,20 @@ if [[ "$TYCHO_KEYRING_BACKEND" == "gnome-keyring" ]]; then
 
     ensure_fallback_ssh_agent
 else
-    if [[ -x "$OO7_BIN" ]] || command -v "$OO7_BIN" >/dev/null 2>&1; then
-        "$OO7_BIN" >/dev/null
+    if [[ ! ( -f "$OO7_BIN" && -x "$OO7_BIN" ) ]] && ! command -v "$OO7_BIN" >/dev/null 2>&1; then
+        echo "tycho-keyring-init: oo7 backend binary not found or not executable: $OO7_BIN" >&2
+        exit 1
+    fi
+    "$OO7_BIN" </dev/null >/dev/null 2>&1 &
+    oo7_pid=$!
+    sleep 0.1
+    if ! kill -0 "$oo7_pid" 2>/dev/null; then
+        oo7_rc=0
+        wait "$oo7_pid" || oo7_rc=$?
+        if [[ "$oo7_rc" -ne 0 ]]; then
+            echo "tycho-keyring-init: oo7 backend exited immediately with status $oo7_rc: $OO7_BIN" >&2
+            exit "$oo7_rc"
+        fi
     fi
     ensure_fallback_ssh_agent
 fi

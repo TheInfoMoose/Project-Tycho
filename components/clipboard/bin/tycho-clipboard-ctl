@@ -269,6 +269,9 @@ case "$SUBCMD" in
             selected="$("${PICKER_ARGV[@]}" < /dev/null)" || picker_rc=$?
         fi
 
+        if [[ "$picker_rc" -gt 1 ]]; then
+            exit "$picker_rc"
+        fi
         if [[ -z "$selected" ]]; then
             exit 0
         fi

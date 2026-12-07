@@ -57,6 +57,7 @@ run_self_test() {
     require_pattern "$PORTALS_CONF" '^org\.freedesktop\.impl\.portal\.ScreenCast=wlr$' 'ScreenCast=wlr'
     require_pattern "$PORTALS_CONF" '^org\.freedesktop\.impl\.portal\.Screenshot=wlr$' 'Screenshot=wlr'
     require_pattern "$PORTALS_CONF" '^org\.freedesktop\.impl\.portal\.Settings=gtk$' 'Settings=gtk'
+    require_pattern "$PORTALS_CONF" '^org\.freedesktop\.impl\.portal\.Secret=gnome-keyring;oo7-portal$' 'Secret=gnome-keyring;oo7-portal'
 
     # Validate xdg-desktop-portal-wlr.conf
     require_pattern "$WLR_CONF" '^\[screencast\]$' '[screencast] section'
