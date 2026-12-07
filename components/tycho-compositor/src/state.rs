@@ -583,8 +583,19 @@ impl TychoCompositorState {
     }
 
     pub(crate) fn window_for_wl_surface(&self, surface: &WlSurface) -> Option<Window> {
-        let tile_id = self.tile_id_for_wl_surface(surface)?;
-        self.tile_to_window.get(&tile_id).cloned()
+        if let Some(tile_id) = self.tile_id_for_wl_surface(surface) {
+            if let Some(window) = self.tile_to_window.get(&tile_id) {
+                return Some(window.clone());
+            }
+        }
+        #[cfg(feature = "xwayland")]
+        if let Some(window) = self
+            .xwayland_runtime
+            .override_redirect_window_for_surface(surface)
+        {
+            return Some(window);
+        }
+        None
     }
 
     pub(crate) fn queue_pending_toplevel(&mut self, surface: ToplevelSurface) {
@@ -776,8 +787,12 @@ impl TychoCompositorState {
         active
     }
 
-    fn reapply_active_workspace_z_order(&mut self) {
+    pub(crate) fn reapply_active_workspace_z_order(&mut self) {
         for (_, window) in self.active_workspace_windows_back_to_front() {
+            self.space.raise_element(&window, false);
+        }
+        #[cfg(feature = "xwayland")]
+        for window in self.xwayland_runtime.override_redirect_windows_in_order() {
             self.space.raise_element(&window, false);
         }
     }

@@ -18,6 +18,11 @@ pub fn xft_dpi_for_scale(scale: f64) -> i32 {
     (96.0 * effective_scale * 1024.0).round() as i32
 }
 
+/// Clamps an X11 `ConfigureRequest` dimension to `[1, i32::MAX]`.
+pub fn clamp_x11_dimension(value: u32) -> i32 {
+    value.clamp(1, i32::MAX as u32) as i32
+}
+
 #[cfg(feature = "xwayland")]
 mod runtime {
     use std::collections::HashMap;
@@ -37,11 +42,12 @@ mod runtime {
     use smithay::xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandClientData, XWaylandEvent, XwmHandler,
     };
+    use tycho_tiler::PixelRect;
 
     use crate::layout_bridge::WindowMode;
     use crate::state::{deduplicate_commits, TychoCompositorState};
 
-    use super::xft_dpi_for_scale;
+    use super::{clamp_x11_dimension, xft_dpi_for_scale};
 
     /// Runtime state for the optional rootless `XWayland` server and `X11Wm`.
     #[derive(Default)]
@@ -49,8 +55,33 @@ mod runtime {
         pub(crate) client: Option<Client>,
         pub(crate) wm: Option<X11Wm>,
         pub(crate) display_number: Option<u32>,
-        pending_map_requests: HashMap<u32, X11Surface>,
         override_redirect_windows: HashMap<u32, Window>,
+        override_redirect_order: Vec<u32>,
+    }
+
+    impl XWaylandRuntime {
+        pub(crate) fn override_redirect_window_for_surface(
+            &self,
+            surface: &WlSurface,
+        ) -> Option<Window> {
+            let target_id = surface.id();
+            self.override_redirect_windows
+                .values()
+                .find(|window| {
+                    window
+                        .x11_surface()
+                        .and_then(|x11| x11.wl_surface())
+                        .is_some_and(|wl| wl.id() == target_id)
+                })
+                .cloned()
+        }
+
+        pub(crate) fn override_redirect_windows_in_order(&self) -> Vec<Window> {
+            self.override_redirect_order
+                .iter()
+                .filter_map(|id| self.override_redirect_windows.get(id).cloned())
+                .collect()
+        }
     }
 
     impl TychoCompositorState {
@@ -103,8 +134,7 @@ mod runtime {
                     }
                     XWaylandEvent::Error => {
                         tracing::error!("XWayland exited unexpectedly during startup");
-                        state.xwayland_runtime.wm = None;
-                        state.xwayland_runtime.display_number = None;
+                        state.cleanup_xwayland_state();
                     }
                 })
                 .map_err(|err| format!("failed to register XWayland event source: {err}"))?;
@@ -129,12 +159,33 @@ mod runtime {
             }
         }
 
-        fn map_managed_x11_window(&mut self, x11: X11Surface, wl_surface: WlSurface) {
+        fn map_managed_x11_window(&mut self, x11: X11Surface) {
             let x11_id = x11.window_id();
             if let Some(&existing_tile_id) = self.x11_window_to_tile.get(&x11_id) {
-                self.surface_to_tile
-                    .insert(wl_surface.id(), existing_tile_id);
+                let committed = self
+                    .workspaces
+                    .window_rect(existing_tile_id)
+                    .unwrap_or_else(|| self.workspaces.usable_area());
+                let is_fullscreen = matches!(
+                    self.workspaces.window_mode(existing_tile_id),
+                    Some(WindowMode::Fullscreen { .. })
+                );
+                let rect = Rectangle::<i32, Logical>::new(
+                    (committed.x, committed.y).into(),
+                    (committed.width as i32, committed.height as i32).into(),
+                );
+                let _ = x11.configure(rect);
+                let _ = x11.set_fullscreen(is_fullscreen);
                 let _ = x11.set_mapped(true);
+                if let Some(wl_surface) = x11.wl_surface() {
+                    self.surface_to_tile
+                        .insert(wl_surface.id(), existing_tile_id);
+                }
+                let window = Window::new_x11_window(x11);
+                self.tile_to_window.insert(existing_tile_id, window);
+                self.sync_active_workspace_space();
+                self.refresh_keyboard_focus();
+                self.broadcast_focus_changed();
                 self.request_redraw();
                 return;
             }
@@ -181,9 +232,12 @@ mod runtime {
             let _ = x11.set_fullscreen(is_fullscreen);
             let _ = x11.set_mapped(true);
 
+            let wl_surface_id = x11.wl_surface().map(|surface| surface.id());
             let window = Window::new_x11_window(x11);
             self.x11_window_to_tile.insert(x11_id, tile_id);
-            self.surface_to_tile.insert(wl_surface.id(), tile_id);
+            if let Some(surface_id) = wl_surface_id {
+                self.surface_to_tile.insert(surface_id, tile_id);
+            }
             self.tile_to_window.insert(tile_id, window);
 
             for (moved_id, moved_rect) in deduped_commits {
@@ -200,7 +254,9 @@ mod runtime {
 
         fn unmap_x11_window(&mut self, window: &X11Surface) {
             let x11_id = window.window_id();
-            self.xwayland_runtime.pending_map_requests.remove(&x11_id);
+            self.xwayland_runtime
+                .override_redirect_order
+                .retain(|&id| id != x11_id);
 
             if let Some(or_window) = self
                 .xwayland_runtime
@@ -232,6 +288,48 @@ mod runtime {
                 self.request_redraw();
             }
         }
+
+        pub(crate) fn cleanup_xwayland_state(&mut self) {
+            self.xwayland_runtime.wm = None;
+            self.xwayland_runtime.display_number = None;
+            self.xwayland_runtime.client = None;
+
+            let or_windows: Vec<Window> = self
+                .xwayland_runtime
+                .override_redirect_windows
+                .drain()
+                .map(|(_, window)| window)
+                .collect();
+            self.xwayland_runtime.override_redirect_order.clear();
+            for window in or_windows {
+                self.space.unmap_elem(&window);
+            }
+
+            let tile_ids: Vec<_> = self
+                .x11_window_to_tile
+                .drain()
+                .map(|(_, tile_id)| tile_id)
+                .collect();
+            for tile_id in tile_ids {
+                self.surface_to_tile.retain(|_, id| *id != tile_id);
+                if self
+                    .floating_drag
+                    .is_some_and(|drag| drag.tile_id == tile_id)
+                {
+                    self.floating_drag = None;
+                }
+                self.floating_z_order.retain(|&id| id != tile_id);
+                if let Some(desktop_window) = self.tile_to_window.remove(&tile_id) {
+                    self.space.unmap_elem(&desktop_window);
+                }
+                let _ = self.workspaces.unmap_window(tile_id);
+            }
+
+            self.sync_active_workspace_space();
+            self.refresh_keyboard_focus();
+            self.broadcast_focus_changed();
+            self.request_redraw();
+        }
     }
 
     impl XWaylandShellHandler for TychoCompositorState {
@@ -240,15 +338,20 @@ mod runtime {
         }
 
         fn surface_associated(&mut self, _xwm: XwmId, wl_surface: WlSurface, surface: X11Surface) {
+            let x11_id = surface.window_id();
             if surface.is_override_redirect() {
+                if let Some(window) = self.xwayland_runtime.override_redirect_windows.get(&x11_id) {
+                    window.on_commit();
+                }
                 self.request_redraw();
                 return;
             }
-            let x11_id = surface.window_id();
-            if let Some(pending) = self.xwayland_runtime.pending_map_requests.remove(&x11_id) {
-                self.map_managed_x11_window(pending, wl_surface);
-            } else if let Some(&tile_id) = self.x11_window_to_tile.get(&x11_id) {
+
+            if let Some(&tile_id) = self.x11_window_to_tile.get(&x11_id) {
                 self.surface_to_tile.insert(wl_surface.id(), tile_id);
+                if let Some(desktop_window) = self.tile_to_window.get(&tile_id) {
+                    desktop_window.on_commit();
+                }
                 self.refresh_keyboard_focus();
                 self.request_redraw();
             }
@@ -271,26 +374,23 @@ mod runtime {
             if window.is_override_redirect() {
                 return;
             }
-            if let Some(wl_surface) = window.wl_surface() {
-                self.xwayland_runtime
-                    .pending_map_requests
-                    .remove(&window.window_id());
-                self.map_managed_x11_window(window, wl_surface);
-            } else {
-                self.xwayland_runtime
-                    .pending_map_requests
-                    .insert(window.window_id(), window);
-            }
+            self.map_managed_x11_window(window);
         }
 
         fn mapped_override_redirect_window(&mut self, _xwm: XwmId, window: X11Surface) {
             let loc = window.geometry().loc;
             let x11_id = window.window_id();
             let desktop_window = Window::new_x11_window(window);
+            desktop_window.on_commit();
             self.space.map_element(desktop_window.clone(), loc, false);
             self.xwayland_runtime
                 .override_redirect_windows
                 .insert(x11_id, desktop_window);
+            self.xwayland_runtime
+                .override_redirect_order
+                .retain(|&id| id != x11_id);
+            self.xwayland_runtime.override_redirect_order.push(x11_id);
+            self.reapply_active_workspace_z_order();
             self.request_redraw();
         }
 
@@ -321,10 +421,10 @@ mod runtime {
                     geo.loc.y = y;
                 }
                 if let Some(w) = w {
-                    geo.size.w = w as i32;
+                    geo.size.w = clamp_x11_dimension(w);
                 }
                 if let Some(h) = h {
-                    geo.size.h = h as i32;
+                    geo.size.h = clamp_x11_dimension(h);
                 }
                 let _ = window.configure(geo);
                 return;
@@ -333,11 +433,27 @@ mod runtime {
             if let Some(&tile_id) = self.x11_window_to_tile.get(&window.window_id()) {
                 match self.workspaces.window_mode(tile_id) {
                     Some(WindowMode::Floating(current_rect)) => {
+                        let req_w = w
+                            .map(clamp_x11_dimension)
+                            .unwrap_or_else(|| clamp_x11_dimension(current_rect.width));
+                        let req_h = h
+                            .map(clamp_x11_dimension)
+                            .unwrap_or_else(|| clamp_x11_dimension(current_rect.height));
+                        let proposed = PixelRect {
+                            x: x.unwrap_or(current_rect.x),
+                            y: y.unwrap_or(current_rect.y),
+                            width: req_w as u32,
+                            height: req_h as u32,
+                        };
+                        let committed = self
+                            .workspaces
+                            .set_floating_rect(tile_id, proposed)
+                            .unwrap_or(proposed);
                         let req_rect = Rectangle::<i32, Logical>::new(
-                            (x.unwrap_or(current_rect.x), y.unwrap_or(current_rect.y)).into(),
+                            (committed.x, committed.y).into(),
                             (
-                                w.map(|v| v as i32).unwrap_or(current_rect.width as i32),
-                                h.map(|v| v as i32).unwrap_or(current_rect.height as i32),
+                                clamp_x11_dimension(committed.width),
+                                clamp_x11_dimension(committed.height),
                             )
                                 .into(),
                         );
@@ -348,6 +464,7 @@ mod runtime {
                             if let Some(desktop_window) = self.tile_to_window.get(&tile_id).cloned()
                             {
                                 self.space.map_element(desktop_window, req_rect.loc, false);
+                                self.reapply_active_workspace_z_order();
                                 self.request_redraw();
                             }
                         }
@@ -373,10 +490,10 @@ mod runtime {
                     geo.loc.y = y;
                 }
                 if let Some(w) = w {
-                    geo.size.w = w as i32;
+                    geo.size.w = clamp_x11_dimension(w);
                 }
                 if let Some(h) = h {
-                    geo.size.h = h as i32;
+                    geo.size.h = clamp_x11_dimension(h);
                 }
                 let _ = window.configure(geo);
             }
@@ -396,7 +513,10 @@ mod runtime {
                     .get(&window.window_id())
                     .cloned()
                 {
-                    self.space.map_element(desktop_window, geometry.loc, false);
+                    self.space
+                        .map_element(desktop_window.clone(), geometry.loc, false);
+                    desktop_window.on_commit();
+                    self.reapply_active_workspace_z_order();
                     self.request_redraw();
                 }
             }
@@ -457,8 +577,7 @@ mod runtime {
         }
 
         fn disconnected(&mut self, _xwm: XwmId) {
-            self.xwayland_runtime.wm = None;
-            self.xwayland_runtime.display_number = None;
+            self.cleanup_xwayland_state();
         }
     }
 
@@ -470,7 +589,7 @@ pub(crate) use runtime::XWaylandRuntime;
 
 #[cfg(test)]
 mod tests {
-    use super::xft_dpi_for_scale;
+    use super::{clamp_x11_dimension, xft_dpi_for_scale};
 
     #[test]
     fn xft_dpi_for_scale_computes_xsettings_fixed_point() {
@@ -481,6 +600,14 @@ mod tests {
         assert_eq!(xft_dpi_for_scale(-1.0), 98_304);
         assert_eq!(xft_dpi_for_scale(f64::NAN), 98_304);
         assert_eq!(xft_dpi_for_scale(f64::INFINITY), 98_304);
+    }
+
+    #[test]
+    fn clamp_x11_dimension_enforces_positive_i32_bounds() {
+        assert_eq!(clamp_x11_dimension(0), 1);
+        assert_eq!(clamp_x11_dimension(1), 1);
+        assert_eq!(clamp_x11_dimension(640), 640);
+        assert_eq!(clamp_x11_dimension(u32::MAX), i32::MAX);
     }
 
     #[cfg(feature = "xwayland")]

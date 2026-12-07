@@ -669,6 +669,39 @@ impl WorkspaceSet {
         Ok(commits)
     }
 
+    /// Updates a floating window's pixel geometry directly, clamping width and height to `>= 1`.
+    pub fn set_floating_rect(
+        &mut self,
+        id: TileId,
+        rect: PixelRect,
+    ) -> Result<PixelRect, BridgeError> {
+        let record = self
+            .windows
+            .get(&id)
+            .ok_or(BridgeError::WindowNotFound(id.0))?;
+        if !matches!(record.mode, WindowMode::Floating(_)) {
+            return Err(BridgeError::NotFloating(id.0));
+        }
+        let ws_idx = record.workspace;
+        let clamped = PixelRect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width.max(1),
+            height: rect.height.max(1),
+        };
+        let ws = self
+            .workspaces
+            .get_mut(&ws_idx)
+            .ok_or(BridgeError::InvalidWorkspace(ws_idx))?;
+        if let Some(fw) = ws.floating.iter_mut().find(|w| w.id == id) {
+            fw.rect = clamped;
+        }
+        if let Some(entry) = self.windows.get_mut(&id) {
+            entry.mode = WindowMode::Floating(clamped);
+        }
+        Ok(clamped)
+    }
+
     /// Snaps a dragged floating window using Sticky Tiles magnetic targets and updates its geometry.
     pub fn snap_floating_drag(
         &mut self,
@@ -1145,5 +1178,62 @@ mod tests {
         assert_eq!(set.focused_window(), Some(TileId(1)));
         assert!(!set.focus_window(TileId(1)));
         assert!(!set.focus_window(TileId(999)));
+    }
+
+    #[test]
+    fn set_floating_rect_clamps_dimensions_and_rejects_non_floating() {
+        let mut set = WorkspaceSet::default();
+        let id = TileId(1);
+        set.map_window(id, "org.example.Float", None);
+
+        assert_eq!(
+            set.set_floating_rect(
+                id,
+                PixelRect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200,
+                },
+            ),
+            Err(BridgeError::NotFloating(id.0))
+        );
+        assert_eq!(
+            set.set_floating_rect(
+                TileId(999),
+                PixelRect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200,
+                },
+            ),
+            Err(BridgeError::WindowNotFound(999))
+        );
+
+        set.toggle_floating(id).expect("toggle_floating failed");
+        let committed = set
+            .set_floating_rect(
+                id,
+                PixelRect {
+                    x: 120,
+                    y: 140,
+                    width: 0,
+                    height: 0,
+                },
+            )
+            .expect("set_floating_rect failed");
+        let expected = PixelRect {
+            x: 120,
+            y: 140,
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(committed, expected);
+        assert_eq!(set.window_rect(id), Some(expected));
+
+        set.switch_workspace(2).expect("switch_workspace(2) failed");
+        set.switch_workspace(1).expect("switch_workspace(1) failed");
+        assert_eq!(set.window_rect(id), Some(expected));
     }
 }
