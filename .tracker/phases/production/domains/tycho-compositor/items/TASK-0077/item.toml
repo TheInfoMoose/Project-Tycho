@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0077"
+type = "task"
+title = "Add end-to-end XWayland lifecycle tests covering managed window mapping, floating configure_request sync, override-redirect on_commit + z-order, and disconnected cleanup (TASK-0072, FEAT-0024)"
+status = "open"
+severity = "medium"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-07T04:48:38Z"
+updated_at = "2026-12-07T04:48:38Z"
+source_ref = "STEP 2R"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

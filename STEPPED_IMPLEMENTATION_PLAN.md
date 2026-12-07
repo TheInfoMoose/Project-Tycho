@@ -22,18 +22,16 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 2B):** Complete the second half of `FEAT-0024` and close carryover `BUG-0037` in `tycho-compositor` before Phase 3 desktop plumbing: implement `ext-session-lock-v1` (with full render, input, focus, selection, and screencopy blackout across `capture`, `headless`, `winit`, and `drm-kms`), `ext-idle-notify-v1` (wired to unified physical+virtual input and `winit`/`headless`/`drm-kms` loops), `zwlr_data_control_manager_v1` + `ext-data-control-v1` + `zwp_primary_selection_device_manager_v1` (with focus-tracked clipboard/primary selection), fix `on_demand_layer_focus` clearing on same-window IPC `FocusWindow`/`apply_action` (`BUG-0037`) alongside `TYCHO_COMPOSITOR_SOCK` lock-state snapshot and `InjectTouch`, and add an optional feature-gated rootless `XWayland` bridge (`--features xwayland`, `--xwayland`, `XWaylandShellState` + `X11Wm` + HiDPI `Xft/DPI`).
+**Phase goal (Phase 2C):** Execute the Phase 2B review fix pass in `tycho-compositor` to resolve all 6 open `production` defects (`BUG-0041`, `BUG-0042`, `BUG-0043`, `BUG-0044`, `BUG-0045`, `TASK-0072`) blocking `FEAT-0024` before entering Phase 3: clear seat pointer focus, active touch contacts, suppressed input tracking, and `InputRouter` chords on `ext-session-lock-v1` lock/unlock (`BUG-0042`); evict dead `LockSurface` entries and request immediate blackout redraws when a locker disconnects across `headless`, `winit`, and `drm-kms` (`BUG-0043`); break the `map_window_request` ↔ `surface_associated` XWayland mapping deadlock (`BUG-0041`), invoke `Window::on_commit()` and preserve top z-order for override-redirect X11 windows (`BUG-0044`), sync floating X11 `configure_request` geometry into `WorkspaceSet` with `>= 1` clamping and clean up all X11 state on `disconnected` (`BUG-0045`); and add end-to-end XWayland lifecycle tests (`TASK-0072`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 2J** | `/boost` | Implement `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwlr_data_control_manager_v1`, `ext-data-control-v1`, `zwp_primary_selection_device_manager_v1`, selection focus sync, and session-lock input/focus isolation (`FEAT-0024`) | `components/tycho-compositor/src/{lib,session,state,shell}.rs` | — |
-| 2 | **STEP 2K** | `/goal` | Enforce `ext-session-lock-v1` render & screencopy blackout across `capture`, `winit`, and `drm-kms`, confirm pending lock after cleared frame, and attach `IdleNotifierState` to `winit` (`FEAT-0024`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` | STEP 2J |
-| 3 | **STEP 2L** | `/goal` | Clear `on_demand_layer_focus` on same-window `FocusWindow`/`apply_action` (`BUG-0037`), extend `CompositorStateSnapshot` with `caps_lock`/`num_lock`/`locked`, gate mutating IPC while locked, and add `IpcCommand::InjectTouch` (`FEAT-0024`) | `components/tycho-compositor/src/{lib,ipc,state}.rs` | STEP 2J |
-| 4 | **STEP 2M** | `/boost` | Add optional feature-gated `XWayland` rootless bridge (`--features xwayland`, `XWaylandShellState` + `X11Wm`, `WorkspaceSet`/`Space` mapping, HiDPI `client_scale` + `Xft/DPI` XSETTINGS, `XWaylandClientData` safe commit/focus) (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,xwayland_bridge,state,shell}.rs` | STEP 2K, STEP 2L |
-| 5 | **STEP 2N** | `/goal` | Wire `--xwayland` CLI flag across `headless`, `winit`, and `drm-kms` backends and composite X11 windows in software screencopy (`FEAT-0024`) | `components/tycho-compositor/src/{main,drm_backend,capture}.rs` | STEP 2M |
-| 6 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --xwayland --width 1920 --height 1080`) covering Phase 1–2B compositor features (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2N |
+| 1 | **STEP 2O** | `/goal` | Clear seat pointer focus, active touch contacts, `suppressed_pointer_buttons`, `intercepted_keycodes`, and `InputRouter` chords on `ext-session-lock-v1` lock/unlock (`BUG-0042`, `FEAT-0024`) | `components/tycho-compositor/src/{input,state,session}.rs` | — |
+| 2 | **STEP 2P** | `/goal` | Evict dead `LockSurface` entries and request immediate blackout redraw on locker disconnect across `headless`, `winit`, and `drm-kms` (`BUG-0043`, `FEAT-0024`) | `components/tycho-compositor/src/{state,main,drm_backend}.rs` | STEP 2O |
+| 3 | **STEP 2Q** | `/boost` | Fix XWayland `map_window_request` deadlock (`set_mapped(true)` before `surface_associated`), override-redirect `Window::on_commit()` & top z-order, floating `configure_request` `WorkspaceSet` sync (`>= 1` clamp), and `disconnected` state cleanup (`BUG-0041`, `BUG-0044`, `BUG-0045`, `FEAT-0024`) | `components/tycho-compositor/src/{layout_bridge,state,xwayland_bridge}.rs` | STEP 2P |
+| 4 | **STEP 2R** | `/goal` | Add end-to-end XWayland lifecycle tests covering managed window mapping, floating `configure_request` sync, override-redirect `on_commit` + z-order, and `disconnected` cleanup (`TASK-0072`, `FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/xwayland_bridge.rs` | STEP 2Q |
 
 ### Completed
 
@@ -69,6 +67,12 @@
 | 28 | **STEP 2G** | `COMPLETED (2026-12-06)` | Decouple immediate `copy()` from `request_redraw()`, pass actual `render_damage` in `winit`, and gate `drm-kms` screencopy on active VT session + committed flip damage to eliminate VBlank/VT-pause spin-loops (`BUG-0029`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` |
 | 29 | **STEP 2H** | `COMPLETED (2026-12-06)` | Persist `KeyboardInteractivity::OnDemand` layer focus across commits, add `IpcCommand::FocusWindow`, re-apply z-order in `sync_active_workspace_space` + IPC floating raise, and track `suppressed_pointer_buttons` per button across chords and cancelled drags (`BUG-0030`, `BUG-0033`, `BUG-0034`) | `components/tycho-compositor/src/{ipc,state,shell}.rs` |
 | 30 | **STEP 2I** | `COMPLETED (2026-12-06)` | Parse and install `zwp_virtual_keyboard_v1` XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + `InputRouter`, preserve `zwlr_virtual_pointer_v1` axis timestamp after `AxisSource`, and close Phase 2 virtual-input test blind spots (`BUG-0031`, `BUG-0036`, `TASK-0058`) | `components/tycho-compositor/src/{virtual_input,state}.rs` |
+| 31 | **STEP 2J** | `COMPLETED (2026-12-06)` | Implement `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwlr_data_control_manager_v1`, `ext-data-control-v1`, `zwp_primary_selection_device_manager_v1`, selection focus sync, and session-lock input/focus isolation (`FEAT-0024`) | `components/tycho-compositor/src/{lib,session,state,shell}.rs` |
+| 32 | **STEP 2K** | `COMPLETED (2026-12-06)` | Enforce `ext-session-lock-v1` render & screencopy blackout across `capture`, `winit`, and `drm-kms`, confirm pending lock after cleared frame, and attach `IdleNotifierState` to `winit` (`FEAT-0024`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` |
+| 33 | **STEP 2L** | `COMPLETED (2026-12-06)` | Clear `on_demand_layer_focus` on same-window `FocusWindow`/`apply_action` (`BUG-0037`), extend `CompositorStateSnapshot` with `caps_lock`/`num_lock`/`locked`, gate mutating IPC while locked, and add `IpcCommand::InjectTouch` (`FEAT-0024`) | `components/tycho-compositor/src/{lib,ipc,state}.rs` |
+| 34 | **STEP 2M** | `COMPLETED (2026-12-06)` | Add optional feature-gated `XWayland` rootless bridge (`--features xwayland`, `XWaylandShellState` + `X11Wm`, `WorkspaceSet`/`Space` mapping, HiDPI `client_scale` + `Xft/DPI` XSETTINGS, `XWaylandClientData` safe commit/focus) (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,xwayland_bridge,state,shell}.rs` |
+| 35 | **STEP 2N** | `COMPLETED (2026-12-06)` | Wire `--xwayland` CLI flag across `headless`, `winit`, and `drm-kms` backends and composite X11 windows in software screencopy (`FEAT-0024`) | `components/tycho-compositor/src/{main,drm_backend,capture}.rs` |
+| 36 | **[USER] 1G** | `COMPLETED (2026-12-06)` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) and full `--all-features` gate verification covering Phase 1–2B compositor features (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification |
 
 ### Future phases
 
@@ -2266,6 +2270,261 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE 'enable_xwayland' components/tycho-compositor/src/drm_backend.rs && grep -qE -- '--xwayland' components/tycho-compositor/src/main.rs && grep -qE 'x11_surface' components/tycho-compositor/src/capture.rs && grep -qE 'fn parse_args_accepts_xwayland_flag_and_defaults_false' components/tycho-compositor/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2O: Clear Pointer Focus, Active Touch Contacts & Suppressed Input on Session Lock (`BUG-0042`, `FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2O: Clear seat pointer focus, active touch contacts, `suppressed_pointer_buttons`, `intercepted_keycodes`, and `InputRouter` chord state on `ext-session-lock-v1` lock/unlock so no pointer, touch, or stale suppressed input leaks across lock boundaries (`BUG-0042`, `FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/input.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/session.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/input.rs:49-160 (InputRouter held_edges, consumed_edge_keys, handle_key)
+  - components/tycho-compositor/src/state.rs:340-373,960-1009,1155-1435 (clear_session_lock_interrupted_state, process_seat_key_input, pointer & touch handlers)
+  - components/tycho-compositor/src/state.rs:2874-2905 (wl_shm test buffer creation pattern for hit-testable xdg_toplevel)
+  - components/tycho-compositor/src/session.rs:44-103,192-623 (SessionLockHandler, TestClient)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/ipc.rs`, `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/shell.rs`, `src/virtual_input.rs`, `src/xwayland_bridge.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'fn clear_session_lock_interrupted_state' components/tycho-compositor/src/state.rs && grep -qE 'impl SessionLockHandler for TychoCompositorState' components/tycho-compositor/src/session.rs
+
+[MUTATION_SPEC]
+Goal: Guarantee complete `ext-session-lock-v1` input isolation across pointer, touch, and keyboard chord/button tracking so locking the session immediately detaches pointer focus and active touch slots from unlocked desktop clients and prevents stuck suppressed keys/buttons from swallowing post-unlock input.
+
+Contract & Behavior:
+  1. **`InputRouter::clear_chords` (`components/tycho-compositor/src/input.rs`):**
+     - Add `pub fn clear_chords(&mut self)` on `InputRouter` that clears both `self.held_edges` and `self.consumed_edge_keys` (leaving `modifiers`, `sticky_mod_active`, `pointer_position`, and `pressed_buttons` intact).
+  2. **Session-lock input/focus teardown (`components/tycho-compositor/src/state.rs`, `session.rs`):**
+     - Extend `TychoCompositorState::clear_session_lock_interrupted_state(&mut self)` so it performs all of the following atomically:
+       1. Clears `self.floating_drag = None` and `self.on_demand_layer_focus = None`.
+       2. Clears `self.suppressed_pointer_buttons.clear()` and `self.intercepted_keycodes.clear()`.
+       3. Calls `self.input_router.clear_chords()`.
+       4. Clears seat pointer focus via `pointer.motion(self, None, &MotionEvent { location, serial, time })` followed by `pointer.frame(self)` (using `self.input_router.pointer_position()` and `SERIAL_COUNTER.next_serial()`) so `wl_pointer.leave` is delivered immediately and `pointer.current_focus()` becomes `None`.
+       5. Cancels all active seat touch contacts via `touch.cancel(self)` (delivering `wl_touch.cancel` and clearing active touch slots in Smithay's `TouchHandle`).
+     - Invoke `self.clear_session_lock_interrupted_state()` in BOTH `SessionLockHandler::lock` and `SessionLockHandler::unlock` in `components/tycho-compositor/src/session.rs` so neither pre-lock desktop input nor in-flight lock-screen pointer/touch state can leak across lock transitions.
+
+Must still work:
+  - Existing `session_lock_lifecycle_focus_isolation_and_duplicate_rejection`, `idle_notify_fires_idled_and_resumes_on_unified_input`, `data_control_and_primary_selection_globals_and_offer_roundtrip`, and all `input.rs` / `state.rs` chord and floating-drag tests must remain passing unchanged.
+  - Pointer motion over a `LockSurface` while locked still enters and delivers clicks/touch to the `LockSurface` via `surface_under`.
+
+Drops: none
+
+Tests:
+  - `session_lock_clears_pointer_focus_touch_contacts_and_suppressed_input` in `components/tycho-compositor/src/session.rs`:
+    - Connect an `app` client (binding `wl_compositor`, `wl_shm`, `xdg_wm_base`, and `wl_seat` with `wl_pointer` + `wl_touch`) and a `locker` client (`ext_session_lock_manager_v1`).
+    - Map an `xdg_toplevel` on `app` with an attached `wl_shm` buffer so `surface_under` hits it at `(100.0, 100.0)`.
+    - Move pointer onto `(100.0, 100.0)` (asserting `seat.get_pointer().current_focus().is_some()` and `wl_pointer.enter` received), press a touch contact at `(100.0, 100.0)` (`handle_touch_down` + `handle_touch_frame`, asserting `wl_touch.down` received), press `Meta + W` (populating `intercepted_keycodes` and `InputRouter` chord state), toggle floating and start a `Meta + BTN_LEFT` drag (populating `suppressed_pointer_buttons` and `floating_drag`).
+    - Have `locker` request `ext_session_lock_manager_v1.lock()` and roundtrip -> assert `state.is_session_locked()`, `seat.get_pointer().current_focus().is_none()`, `app` received `wl_pointer.leave` and `wl_touch.cancel`.
+    - While locked (without moving pointer), send `handle_pointer_button(BTN_LEFT, Pressed/Released, ...)` and `handle_touch_motion`/`handle_touch_up` + `handle_touch_frame` for slot 0 -> assert `app` receives zero additional `wl_pointer.button`, `wl_touch.motion`, or `wl_touch.up` events. Release `W` and `Meta` while locked.
+    - Have `locker` call `unlock_and_destroy()` and roundtrip -> move pointer onto `app` and send a normal `BTN_LEFT` press + release (asserting `app` receives both press and release, proving `suppressed_pointer_buttons` did not swallow release), and send a normal unlocked `W` press + release via `process_seat_key_input` (asserting neither press nor release is intercepted, proving `intercepted_keycodes` and `InputRouter` chords were cleared).
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub fn clear_chords' components/tycho-compositor/src/input.rs && grep -qE 'suppressed_pointer_buttons\.clear' components/tycho-compositor/src/state.rs && grep -qE 'fn session_lock_clears_pointer_focus_touch_contacts_and_suppressed_input' components/tycho-compositor/src/session.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2P: Evict Dead `LockSurface` & Request Blackout Redraw on Locker Disconnect (`BUG-0043`, `FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2P: Add `TychoCompositorState::cleanup_dead_lock_surfaces()` to evict disconnected `LockSurface` entries while keeping the session locked and request an immediate solid-black blackout redraw across `headless`, `winit`, and `drm-kms` (`BUG-0043`, `FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/main.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:340-404 (session lock accessors and redraw flags)
+  - components/tycho-compositor/src/main.rs:164-193,434-452 (run_headless and run_winit event loops)
+  - components/tycho-compositor/src/drm_backend.rs:1420-1458 (run_drm_compositor event loop)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/session.rs`, `src/input.rs`, `src/ipc.rs`, `src/capture.rs`, `src/shell.rs`, `src/virtual_input.rs`, `src/xwayland_bridge.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'suppressed_pointer_buttons\.clear' components/tycho-compositor/src/state.rs && grep -qE 'fn session_lock_clears_pointer_focus_touch_contacts_and_suppressed_input' components/tycho-compositor/src/session.rs
+
+[MUTATION_SPEC]
+Goal: Ensure that if an active `ext-session-lock-v1` locker client crashes or disconnects without unlocking, the compositor remains locked, immediately evicts the dead `LockSurface`, clears seat focus, and triggers a blackout redraw on the next tick in `headless`, `winit`, and `drm-kms` so stale locker frames never remain frozen on screen.
+
+Contract & Behavior:
+  1. **`cleanup_dead_lock_surfaces` (`components/tycho-compositor/src/state.rs`):**
+     - Add `pub fn cleanup_dead_lock_surfaces(&mut self) -> bool` on `TychoCompositorState`:
+       - Retains only entries in `self.lock_surfaces` where `surface.alive()` is `true`.
+       - When at least one dead `LockSurface` entry was removed:
+         - Keeps `self.session_lock_status` unchanged (MUST remain locked per `ext-session-lock-v1` fail-closed semantics).
+         - Calls `self.clear_session_lock_interrupted_state()` (clearing any pointer focus / active touch contacts on the dead lock surface), `self.refresh_keyboard_focus()` (clearing keyboard focus to `None`), and `self.request_redraw()`.
+         - Returns `true`.
+       - When no entry was removed, returns `false` without mutating `needs_redraw`.
+  2. **Backend event-loop integration (`components/tycho-compositor/src/main.rs`, `drm_backend.rs`):**
+     - In `run_headless` (`src/main.rs`): call `bootstrap.state.cleanup_dead_lock_surfaces();` each iteration after `popups.cleanup()` and BEFORE `let damaged = bootstrap.state.take_needs_redraw();` so software screencopy sees `damaged == true` and captures blackout immediately.
+     - In `run_winit` (`src/main.rs`): call `state.cleanup_dead_lock_surfaces();` each iteration after `popups.cleanup()` and BEFORE `if state.take_needs_redraw() || state.has_immediate_screencopy()` so `winit` immediately schedules a blackout redraw.
+     - In `run_drm_compositor` (`src/drm_backend.rs`): call `runtime.bootstrap.state.cleanup_dead_lock_surfaces();` each iteration after `poll_ipc()` and BEFORE `runtime.tracker.can_commit(runtime.bootstrap.state.needs_redraw())` so DRM immediately queues a blackout page-flip on that tick.
+
+Must still work:
+  - Normal lock/unlock flows, `run_winit` idle behavior (zero spurious redraws when `LockSurface` is alive and unchanged), and `drm-kms` VT-pause/VBlank gating must remain completely unaffected.
+
+Drops: none
+
+Tests:
+  - `cleanup_dead_lock_surfaces_evicts_crashed_locker_and_requests_blackout_redraw` in `components/tycho-compositor/src/state.rs`:
+    - Connect a locker client via `UnixStream::pair`, request `ext_session_lock_manager_v1.lock()`, confirm via `confirm_pending_session_lock()`, create a `LockSurface`, and verify `active_lock_surface().is_some()` and seat keyboard focus points to it.
+    - Drain `take_needs_redraw()` and assert `cleanup_dead_lock_surfaces() == false` and `!state.needs_redraw()` while the locker is alive.
+    - Drop/disconnect the locker client and dispatch server clients until the `LockSurface` resource is no longer alive.
+    - Call `state.cleanup_dead_lock_surfaces()` -> assert it returns `true` (and a second call returns `false`), `state.is_session_locked()` remains `true`, `state.active_lock_surface()` is `None`, `state.needs_redraw()` is `true`, and both seat keyboard focus and pointer focus are `None`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE 'pub fn cleanup_dead_lock_surfaces' components/tycho-compositor/src/state.rs && grep -qE 'cleanup_dead_lock_surfaces\(\)' components/tycho-compositor/src/main.rs && grep -qE 'cleanup_dead_lock_surfaces\(\)' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn cleanup_dead_lock_surfaces_evicts_crashed_locker_and_requests_blackout_redraw' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2Q: Fix XWayland Mapping Deadlock, Override-Redirect Commit/Z-Order, Floating Configure Sync & Disconnect Cleanup (`BUG-0041`, `BUG-0044`, `BUG-0045`, `FEAT-0024`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 2Q: Fix the XWayland `map_window_request` ↔ `surface_associated` mapping deadlock (`BUG-0041`), invoke `Window::on_commit()` and preserve top z-order for override-redirect X11 windows (`BUG-0044`), sync floating X11 `configure_request` geometry into `WorkspaceSet` with `>= 1` clamping, and clean up all tracked X11 state on `XwmHandler::disconnected` (`BUG-0045`, `FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/layout_bridge.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/xwayland_bridge.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/layout_bridge.rs:672-730 (snap_floating_drag and WorkspaceSet floating geometry updates)
+  - components/tycho-compositor/src/state.rs:419-427,617-695,809-842 (window_for_wl_surface, reapply_active_workspace_z_order, sync_active_workspace_space, refresh_keyboard_focus)
+  - components/tycho-compositor/src/shell.rs:86-95 (CompositorHandler::commit calls window_for_wl_surface(&root) -> window.on_commit())
+  - components/tycho-compositor/src/xwayland_bridge.rs:1-470 (XWaylandRuntime, XWaylandShellHandler, XwmHandler)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/shell.rs`, `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/ipc.rs`, `src/session.rs`, `src/input.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn cleanup_dead_lock_surfaces' components/tycho-compositor/src/state.rs && grep -qE 'pub fn spawn_xwayland' components/tycho-compositor/src/xwayland_bridge.rs
+
+[MUTATION_SPEC]
+Goal: Make rootless `XWayland` managed windows map reliably without deadlocking on `WL_SURFACE_SERIAL`, keep override-redirect popups/menus hit-testable and stacked above all managed windows, keep floating X11 `ConfigureRequest` geometry synchronized with `WorkspaceSet`, and purge all X11 state cleanly if `Xwayland` disconnects.
+
+Contract & Behavior:
+  1. **Floating rect setter (`components/tycho-compositor/src/layout_bridge.rs`):**
+     - Add `pub fn set_floating_rect(&mut self, id: TileId, rect: PixelRect) -> Result<PixelRect, BridgeError>` on `WorkspaceSet`:
+       - Returns `Err(BridgeError::WindowNotFound(id.0))` if `id` is unknown, and `Err(BridgeError::NotFloating(id.0))` if `id` is not currently `WindowMode::Floating(_)`.
+       - Clamps `width = rect.width.max(1)` and `height = rect.height.max(1)` while preserving `(rect.x, rect.y)`.
+       - Updates both `ws.floating` entry (`fw.rect = clamped`) and `self.windows[id].mode = WindowMode::Floating(clamped)`, returning `Ok(clamped)`.
+  2. **Override-redirect commit lookup & top z-order (`components/tycho-compositor/src/state.rs`):**
+     - In `TychoCompositorState::window_for_wl_surface(&self, surface: &WlSurface) -> Option<Window>`: after checking `tile_id_for_wl_surface` -> `tile_to_window`, under `#[cfg(feature = "xwayland")]` fall back to `self.xwayland_runtime.override_redirect_window_for_surface(surface)` so `CompositorHandler::commit` in `shell.rs` automatically invokes `Window::on_commit()` on override-redirect X11 windows and their subsurfaces.
+     - Promote `reapply_active_workspace_z_order(&mut self)` to `pub(crate)` and, after raising `Tiled -> Floating -> Fullscreen` managed windows in `Space`, under `#[cfg(feature = "xwayland")]` raise every override-redirect window returned by `self.xwayland_runtime.override_redirect_windows_in_order()` via `self.space.raise_element(&window, false)` so override-redirect X11 menus/popups are never buried behind managed windows.
+  3. **XWayland bridge fixes (`components/tycho-compositor/src/xwayland_bridge.rs`):**
+     - Add unconditionally compiled `pub fn clamp_x11_dimension(value: u32) -> i32` clamping `value.clamp(1, i32::MAX as u32) as i32` and use it for every requested `w`/`h` in `XwmHandler::configure_request` (override-redirect, floating, and untracked branches).
+     - Under `#[cfg(feature = "xwayland")]`:
+       - Remove the deadlocking `pending_map_requests` map from `XWaylandRuntime`. Track deterministic override-redirect stacking order (`override_redirect_order: Vec<u32>`) alongside `override_redirect_windows: HashMap<u32, Window>`, and expose `pub(crate) fn override_redirect_window_for_surface(&self, surface: &WlSurface) -> Option<Window>` and `pub(crate) fn override_redirect_windows_in_order(&self) -> Vec<Window>`.
+       - **Fix `BUG-0041` (`XwmHandler::map_window_request` & `XWaylandShellHandler::surface_associated`):**
+         - In `map_window_request`: for any managed (non-override-redirect) `X11Surface`, immediately allocate a `TileId` (or reuse existing `x11_window_to_tile` entry), map into `WorkspaceSet` (using `class` or fallback `instance` as `app_id`, non-empty `title`), configure instant-snap geometry via `window.configure(rect)` and `window.set_fullscreen(is_fullscreen)`, and call **`window.set_mapped(true)`** immediately (WITHOUT waiting for `window.wl_surface()`). Wrap in `Window::new_x11_window(window)`, insert into `x11_window_to_tile` and `tile_to_window` (and `surface_to_tile` immediately if `window.wl_surface()` is already `Some`), apply rects to other moved tiles, and call `sync_active_workspace_space()`, `refresh_keyboard_focus()`, `broadcast_focus_changed()`, and `request_redraw()`.
+         - In `surface_associated`:
+           - If `surface.is_override_redirect()`: if an entry exists in `override_redirect_windows`, call `window.on_commit()`, and `request_redraw()`.
+           - Otherwise (managed): look up `tile_id` in `x11_window_to_tile`, insert `(wl_surface.id(), tile_id)` into `surface_to_tile`, call `desktop_window.on_commit()` if found in `tile_to_window`, call `refresh_keyboard_focus()` (transferring seat keyboard & selection focus to the newly associated `wl_surface`), and `request_redraw()`.
+       - **Fix `BUG-0044` (`mapped_override_redirect_window`, `configure_notify`, `unmap_x11_window`):**
+         - In `mapped_override_redirect_window`: create `desktop_window = Window::new_x11_window(window)`, call `desktop_window.on_commit()`, map in `self.space`, insert into `override_redirect_windows`, update `override_redirect_order` (deduping and pushing to top), call `self.reapply_active_workspace_z_order()`, and `request_redraw()`.
+         - In `configure_notify`: for tracked override-redirect windows, update location in `self.space`, call `desktop_window.on_commit()`, call `self.reapply_active_workspace_z_order()`, and `request_redraw()`.
+         - In `unmap_x11_window`: remove `x11_id` from both `override_redirect_windows` and `override_redirect_order`.
+       - **Fix `BUG-0045` (`configure_request` & `disconnected` / `XWaylandEvent::Error`):**
+         - In `configure_request` for `Some(WindowMode::Floating(current_rect))`: clamp `w`/`h` via `clamp_x11_dimension`, commit the requested `PixelRect` into `WorkspaceSet` via `self.workspaces.set_floating_rect(tile_id, proposed)`, send `window.configure(...)` with the committed rect, and when on the active workspace update `self.space.map_element(...)`, call `self.reapply_active_workspace_z_order()`, and `self.request_redraw()`.
+         - Add `pub(crate) fn cleanup_xwayland_state(&mut self)` and call it from BOTH `XwmHandler::disconnected` and `XWaylandEvent::Error`: clear `wm`, `display_number`, and `client`; drain and `space.unmap_elem` all `override_redirect_windows` + clear `override_redirect_order`; drain all `x11_window_to_tile` entries (purging matching `surface_to_tile` entries, clearing matching `floating_drag`, removing from `floating_z_order`, removing and `space.unmap_elem`ing from `tile_to_window`, and calling `workspaces.unmap_window(tile_id)`); then call `sync_active_workspace_space()`, `refresh_keyboard_focus()`, `broadcast_focus_changed()`, and `request_redraw()`.
+
+Must still work:
+  - All `--no-default-features`, default (`winit-backend`), `--features xwayland`, and `--all-features` builds must compile cleanly under `-D warnings` and pass all existing Wayland, DRM, capture, session-lock, and layout tests.
+  - Regular non-XWayland clients must still NOT see `xwayland_shell_v1`.
+
+Drops: none
+
+Tests:
+  - `set_floating_rect_clamps_dimensions_and_rejects_non_floating` in `components/tycho-compositor/src/layout_bridge.rs`:
+    - Map a window, assert `set_floating_rect` returns `Err(BridgeError::NotFloating(_))` while tiled and `Err(BridgeError::WindowNotFound(_))` for an unknown ID.
+    - Toggle the window to floating, call `set_floating_rect(id, PixelRect { x: 120, y: 140, width: 0, height: 0 })` -> assert it returns `Ok(PixelRect { x: 120, y: 140, width: 1, height: 1 })`, `window_rect(id)` reflects `(120, 140, 1, 1)`, and switching workspaces away and back preserves `(120, 140, 1, 1)`.
+  - `clamp_x11_dimension_enforces_positive_i32_bounds` in `components/tycho-compositor/src/xwayland_bridge.rs`:
+    - Assert `clamp_x11_dimension(0) == 1`, `clamp_x11_dimension(1) == 1`, `clamp_x11_dimension(640) == 640`, and `clamp_x11_dimension(u32::MAX) == i32::MAX`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE 'pub fn set_floating_rect' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'pub fn clamp_x11_dimension' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'fn cleanup_xwayland_state' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'override_redirect_windows_in_order' components/tycho-compositor/src/state.rs && grep -qE 'fn set_floating_rect_clamps_dimensions_and_rejects_non_floating' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn clamp_x11_dimension_enforces_positive_i32_bounds' components/tycho-compositor/src/xwayland_bridge.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2R: End-to-End XWayland Window Mapping, Floating Configure, Override-Redirect & Disconnect Tests (`TASK-0072`, `FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2R: Add an end-to-end rootless `XWayland` + `X11Wm` + `x11rb` lifecycle test in `xwayland_bridge.rs` proving managed X11 window mapping (`BUG-0041`), floating `configure_request` `WorkspaceSet` sync (`BUG-0045`), override-redirect `Window::on_commit()` + top z-order (`BUG-0044`), and `XwmHandler::disconnected` cleanup (`BUG-0045`, `TASK-0072`, `FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/Cargo.toml
+  - components/tycho-compositor/Cargo.lock
+  - components/tycho-compositor/src/xwayland_bridge.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/Cargo.toml:1-32 (dev-dependencies and xwayland feature)
+  - components/tycho-compositor/src/state.rs:1772-1840 (init_headless_compositor and TEST_ENV_LOCK)
+  - components/tycho-compositor/src/xwayland_bridge.rs:1-470 (spawn_xwayland, XWaylandShellHandler, XwmHandler, cleanup_xwayland_state)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not add `x11rb` to `[dependencies]` (strictly `[dev-dependencies]` using the already-locked `x11rb` `0.13` crate offline). Do not modify `src/state.rs`, `src/shell.rs`, `src/layout_bridge.rs`, `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/ipc.rs`, `src/session.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn set_floating_rect' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn cleanup_xwayland_state' components/tycho-compositor/src/xwayland_bridge.rs
+
+[MUTATION_SPEC]
+Goal: Close the XWayland CI blind spot (`TASK-0072`) with a real end-to-end `XWayland` + `X11Wm` + `x11rb` integration test covering every managed, floating, override-redirect, and disconnect lifecycle invariant fixed in `STEP 2Q`.
+
+Contract & Behavior:
+  1. **Offline dev-dependency (`components/tycho-compositor/Cargo.toml`, `Cargo.lock`):**
+     - Add `x11rb = { version = "0.13", default-features = false }` under `[dev-dependencies]` (resolving offline from the already-locked `x11rb 0.13.2` in `Cargo.lock` without modifying `[dependencies]` or `[features]`).
+  2. **End-to-end XWayland lifecycle test (`components/tycho-compositor/src/xwayland_bridge.rs`):**
+     - Add `#[cfg(feature = "xwayland")] #[test] fn xwayland_managed_floating_override_redirect_and_disconnect_lifecycle()`:
+       - Acquires `crate::state::TEST_ENV_LOCK`, creates a unique temporary `XDG_RUNTIME_DIR` and IPC socket path (cleaned up before return), initializes a headless compositor via `init_headless_compositor(1920, 1080, ipc_sock)`, and spawns rootless `XWayland` via `bootstrap.state.spawn_xwayland(bootstrap.event_loop.handle())`.
+       - Drives `event_loop.dispatch(...)` + `display_handle.flush_clients()` until `bootstrap.state.xwayland_display()` returns `Some(display_num)` (bounded timeout, failing loudly if `Xwayland` does not become ready).
+       - Connects a real X11 client using `x11rb::rust_connection::RustConnection::connect(Some(&format!(":{display_num}")))`.
+       - **Managed window map (`BUG-0041`):** Creates a normal managed X11 window (`override_redirect` unset, `background_pixel` set), maps it (`map_window` + `flush`), and drives the event loop until BOTH `x11_window_to_tile.contains_key(&managed_win)` AND the window's associated `wl_surface` is registered in `surface_to_tile`. Asserts the allocated `TileId` exists in `workspaces` and `space` and that `seat.get_keyboard().current_focus()` equals that X11 window's `wl_surface`.
+       - **Floating `configure_request` (`BUG-0045`):** Toggles the managed X11 window to floating via `apply_action(CompositorAction::ToggleFloating)`, sends X11 `configure_window` requesting `(x=120, y=140, width=640, height=480)` + `flush`, and drives the loop until `workspaces.window_rect(tile_id) == Some(PixelRect { x: 120, y: 140, width: 640, height: 480 })`. Calls `sync_active_workspace_space()` and asserts `workspaces.window_rect(tile_id)` still equals `(120, 140, 640, 480)` (no snap-back).
+       - **Override-redirect `on_commit` & z-order (`BUG-0044`):** Creates an override-redirect X11 window (`override_redirect = 1`, `background_pixel` set) at `(200, 200, 160, 120)`, maps + flushes, and drives the loop until tracked in `override_redirect_windows` with a committed `wl_surface` and non-empty `bbox()` (`bbox.size.w > 0 && bbox.size.h > 0`). Asserts `window_for_wl_surface(&or_wl_surface).is_some()`, invokes `reapply_active_workspace_z_order()`, and asserts that the override-redirect window sits strictly above (later in `space.elements()`) the managed X11 window and is hit first by `space.element_under((220.0, 220.0).into())`.
+       - **Disconnect cleanup (`BUG-0045`):** Obtains the active `XwmId` (from `xwayland_runtime.wm.as_ref().unwrap().id()`), invokes `XwmHandler::disconnected(&mut bootstrap.state, xwm_id)`, and asserts `xwayland_display().is_none()`, `x11_window_to_tile.is_empty()`, `override_redirect_windows` is empty, `tile_to_window.is_empty()`, `surface_to_tile.is_empty()`, `workspaces.focused_window().is_none()`, and `space.elements().count() == 0`. Drops the X11 client cleanly and removes the temporary runtime dir.
+
+Must still work:
+  - `--no-default-features`, default (`winit-backend`), `--features xwayland`, and `--all-features` builds all compile with zero warnings under `-D warnings` and pass all existing tests (including `xwayland_shell_global_hidden_from_regular_clients_and_defaults_inactive`).
+
+Drops: none
+
+Tests:
+  - `xwayland_managed_floating_override_redirect_and_disconnect_lifecycle` in `components/tycho-compositor/src/xwayland_bridge.rs`: exercises real `XWayland` + `X11Wm` + `x11rb` managed mapping, floating `configure_request` sync, override-redirect `Window::on_commit()` + top z-order + hit-testing, and `XwmHandler::disconnected` full state cleanup.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE '^x11rb =' components/tycho-compositor/Cargo.toml && grep -qE 'fn xwayland_managed_floating_override_redirect_and_disconnect_lifecycle' components/tycho-compositor/src/xwayland_bridge.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
