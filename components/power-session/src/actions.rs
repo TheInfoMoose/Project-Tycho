@@ -1,0 +1,730 @@
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{OsdEvent, PowerError, PowerSessionConfig};
+
+/// Current version of the `TYCHO_COMPOSITOR_SOCK` newline-delimited JSON protocol.
+pub const IPC_PROTOCOL_VERSION: u32 = 1;
+
+/// Environment variable pointing to the active `tycho-compositor` Unix socket.
+pub const IPC_SOCKET_ENV: &str = "TYCHO_COMPOSITOR_SOCK";
+
+/// Maximum permitted length (in bytes) for a single newline-delimited IPC frame.
+pub const MAX_IPC_LINE_BYTES: usize = 65_536;
+
+const IPC_IO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Power and session lifecycle actions exposed to CLI and Phase 3B GTK 4 popup UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerAction {
+    Lock,
+    Suspend,
+    Logout,
+    Reboot,
+    Shutdown,
+    FullPowerMenu,
+}
+
+impl PowerAction {
+    /// All supported actions in canonical menu order.
+    pub const ALL: [Self; 6] = [
+        Self::Lock,
+        Self::Suspend,
+        Self::Logout,
+        Self::Reboot,
+        Self::Shutdown,
+        Self::FullPowerMenu,
+    ];
+
+    /// Returns the stable CLI/config identifier for this action.
+    pub const fn as_id(self) -> &'static str {
+        match self {
+            Self::Lock => "lock",
+            Self::Suspend => "suspend",
+            Self::Logout => "logout",
+            Self::Reboot => "reboot",
+            Self::Shutdown => "shutdown",
+            Self::FullPowerMenu => "full-power-menu",
+        }
+    }
+
+    /// Returns UI metadata for this action without coupling to any GUI toolkit.
+    pub const fn descriptor(self) -> PowerActionDescriptor {
+        match self {
+            Self::Lock => PowerActionDescriptor {
+                id: "lock",
+                label: "Lock Screen",
+                icon_name: "system-lock-screen-symbolic",
+                danger: false,
+            },
+            Self::Suspend => PowerActionDescriptor {
+                id: "suspend",
+                label: "Suspend",
+                icon_name: "weather-clear-night-symbolic",
+                danger: false,
+            },
+            Self::Logout => PowerActionDescriptor {
+                id: "logout",
+                label: "Log Out",
+                icon_name: "system-log-out-symbolic",
+                danger: false,
+            },
+            Self::Reboot => PowerActionDescriptor {
+                id: "reboot",
+                label: "Reboot",
+                icon_name: "system-reboot-symbolic",
+                danger: true,
+            },
+            Self::Shutdown => PowerActionDescriptor {
+                id: "shutdown",
+                label: "Shut Down",
+                icon_name: "system-shutdown-symbolic",
+                danger: true,
+            },
+            Self::FullPowerMenu => PowerActionDescriptor {
+                id: "full-power-menu",
+                label: "Full Power Screen",
+                icon_name: "view-grid-symbolic",
+                danger: false,
+            },
+        }
+    }
+
+    /// Returns descriptors for every power action in canonical menu order.
+    pub fn all_descriptors() -> Vec<PowerActionDescriptor> {
+        Self::ALL.into_iter().map(Self::descriptor).collect()
+    }
+}
+
+impl FromStr for PowerAction {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "lock" => Ok(Self::Lock),
+            "suspend" => Ok(Self::Suspend),
+            "logout" => Ok(Self::Logout),
+            "reboot" => Ok(Self::Reboot),
+            "shutdown" => Ok(Self::Shutdown),
+            "full-power-menu" => Ok(Self::FullPowerMenu),
+            other => Err(format!("unknown power action `{other}`")),
+        }
+    }
+}
+
+/// Toolkit-agnostic descriptor for rendering power actions in a shell menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PowerActionDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub icon_name: &'static str,
+    pub danger: bool,
+}
+
+/// Hardware media, audio, brightness, and lid-switch keys handled by `power-session`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HardwareKey {
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    MicMute,
+    BrightnessUp,
+    BrightnessDown,
+    MediaPlayPause,
+    MediaNext,
+    MediaPrev,
+    LidClose,
+}
+
+impl FromStr for HardwareKey {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "volume-up" => Ok(Self::VolumeUp),
+            "volume-down" => Ok(Self::VolumeDown),
+            "volume-mute" => Ok(Self::VolumeMute),
+            "mic-mute" => Ok(Self::MicMute),
+            "brightness-up" => Ok(Self::BrightnessUp),
+            "brightness-down" => Ok(Self::BrightnessDown),
+            "media-play-pause" => Ok(Self::MediaPlayPause),
+            "media-next" => Ok(Self::MediaNext),
+            "media-prev" => Ok(Self::MediaPrev),
+            "lid-close" => Ok(Self::LidClose),
+            other => Err(format!("unknown hardware key `{other}`")),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct ExitSessionRequest {
+    version: u32,
+    command: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+enum IpcResponse {
+    Ok {},
+    Error { code: String, message: String },
+}
+
+/// Sends `{"version":1,"command":"ExitSession"}\n` over `TYCHO_COMPOSITOR_SOCK`.
+///
+/// Reads a single bounded response line (`<= 65_536` bytes) and succeeds only on `IpcResponse::Ok`.
+pub fn send_exit_session(socket_path: &Path) -> Result<(), PowerError> {
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.set_read_timeout(Some(IPC_IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IPC_IO_TIMEOUT))?;
+
+    let request = ExitSessionRequest {
+        version: IPC_PROTOCOL_VERSION,
+        command: "ExitSession",
+    };
+    let mut payload = serde_json::to_vec(&request)?;
+    if payload.len() > MAX_IPC_LINE_BYTES {
+        return Err(PowerError::FrameTooLarge);
+    }
+    payload.push(b'\n');
+    stream.write_all(&payload)?;
+    stream.flush()?;
+
+    let mut reader = BufReader::new(stream.take((MAX_IPC_LINE_BYTES + 2) as u64));
+    let mut line = String::new();
+    let n = reader.read_line(&mut line)?;
+    if n == 0 {
+        return Err(PowerError::Io(io::Error::new(
+            ErrorKind::UnexpectedEof,
+            "compositor IPC server closed connection before responding",
+        )));
+    }
+    let has_newline = line.ends_with('\n');
+    let frame = line.trim_end_matches(['\r', '\n']);
+    if frame.len() > MAX_IPC_LINE_BYTES || (!has_newline && line.len() > MAX_IPC_LINE_BYTES) {
+        return Err(PowerError::FrameTooLarge);
+    }
+
+    match serde_json::from_str::<IpcResponse>(frame)? {
+        IpcResponse::Ok { .. } => Ok(()),
+        IpcResponse::Error { code, message, .. } => {
+            Err(PowerError::CompositorIpcError { code, message })
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AudioStatusPayload {
+    volume_pct: u16,
+    muted: bool,
+}
+
+/// Parses `brightnessctl -m` CSV (`device,class,cur,pct%,max`) into a brightness percentage.
+pub fn parse_brightnessctl_machine_output(output: &str) -> Result<u16, PowerError> {
+    let line = output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .ok_or_else(|| PowerError::ParseOutput("empty output from brightnessctl -m".to_owned()))?;
+
+    let fields: Vec<&str> = line.split(',').collect();
+    if fields.len() < 4 {
+        return Err(PowerError::ParseOutput(format!(
+            "expected at least 4 comma-separated fields in brightnessctl -m output `{line}`"
+        )));
+    }
+
+    let pct_field = fields[3].trim();
+    let numeric = pct_field.strip_suffix('%').ok_or_else(|| {
+        PowerError::ParseOutput(format!(
+            "missing `%` suffix in brightnessctl percentage `{pct_field}`"
+        ))
+    })?;
+
+    numeric.parse::<u16>().map_err(|_| {
+        PowerError::ParseOutput(format!(
+            "invalid brightness percentage `{pct_field}` in `{line}`"
+        ))
+    })
+}
+
+/// Injectable execution boundary for external commands and compositor IPC.
+pub trait ActionRunner {
+    fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError>;
+    fn spawn_detached(&mut self, program: &str, args: &[&str]) -> Result<(), PowerError>;
+    fn exit_compositor(&mut self, socket_path: &Path) -> Result<(), PowerError>;
+}
+
+/// Production [`ActionRunner`] invoking real system binaries and Unix IPC sockets.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemActionRunner;
+
+impl ActionRunner for SystemActionRunner {
+    fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError> {
+        let output = Command::new(program)
+            .args(args)
+            .output()
+            .map_err(|source| PowerError::CommandSpawn {
+                program: program.to_owned(),
+                source,
+            })?;
+
+        if !output.status.success() {
+            let cmd = if args.is_empty() {
+                program.to_owned()
+            } else {
+                format!("{program} {}", args.join(" "))
+            };
+            return Err(PowerError::CommandFailed {
+                command: cmd,
+                code: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            });
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn spawn_detached(&mut self, program: &str, args: &[&str]) -> Result<(), PowerError> {
+        let _child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|source| PowerError::CommandSpawn {
+                program: program.to_owned(),
+                source,
+            })?;
+        Ok(())
+    }
+
+    fn exit_compositor(&mut self, socket_path: &Path) -> Result<(), PowerError> {
+        send_exit_session(socket_path)
+    }
+}
+
+/// Dispatches power actions and hardware keys through an injectable [`ActionRunner`].
+pub struct PowerDispatcher<R: ActionRunner> {
+    config: PowerSessionConfig,
+    runner: R,
+}
+
+impl<R: ActionRunner> PowerDispatcher<R> {
+    /// Creates a new dispatcher using `config` and `runner`.
+    pub fn new(config: PowerSessionConfig, runner: R) -> Self {
+        Self { config, runner }
+    }
+
+    /// Returns a reference to the active configuration.
+    pub fn config(&self) -> &PowerSessionConfig {
+        &self.config
+    }
+
+    /// Returns a reference to the underlying runner.
+    pub fn runner(&self) -> &R {
+        &self.runner
+    }
+
+    /// Consumes the dispatcher and returns the underlying runner.
+    pub fn into_runner(self) -> R {
+        self.runner
+    }
+
+    /// Executes a power/session lifecycle action.
+    pub fn execute_action(
+        &mut self,
+        action: PowerAction,
+        compositor_socket: Option<&Path>,
+    ) -> Result<(), PowerError> {
+        match action {
+            PowerAction::Lock => spawn_configured_command(
+                &mut self.runner,
+                "lock_command",
+                &self.config.lock_command,
+            ),
+            PowerAction::Suspend => {
+                self.runner.run_output("systemctl", &["suspend"])?;
+                Ok(())
+            }
+            PowerAction::Reboot => {
+                self.runner.run_output("systemctl", &["reboot"])?;
+                Ok(())
+            }
+            PowerAction::Shutdown => {
+                self.runner.run_output("systemctl", &["poweroff"])?;
+                Ok(())
+            }
+            PowerAction::Logout => {
+                let socket_path = compositor_socket.ok_or(PowerError::MissingCompositorSocket)?;
+                self.runner.exit_compositor(socket_path)
+            }
+            PowerAction::FullPowerMenu => {
+                let Some(cmd) = self.config.full_power_menu_command.as_ref() else {
+                    return Err(PowerError::SlotUnconfigured("full_power_menu"));
+                };
+                spawn_configured_command(&mut self.runner, "full_power_menu_command", cmd)
+            }
+        }
+    }
+
+    /// Handles a hardware volume, brightness, media, or lid-switch key event.
+    pub fn handle_key(
+        &mut self,
+        key: HardwareKey,
+        compositor_socket: Option<&Path>,
+    ) -> Result<Option<OsdEvent>, PowerError> {
+        match key {
+            HardwareKey::VolumeUp => {
+                let step = self.config.volume_step_pct.to_string();
+                let max = self.config.volume_max_pct.to_string();
+                let output = self.runner.run_output(
+                    &self.config.audio_ctl_command,
+                    &["up", &step, "--max", &max],
+                )?;
+                let status: AudioStatusPayload = serde_json::from_str(output.trim())?;
+                Ok(Some(OsdEvent::Volume {
+                    volume_pct: status.volume_pct,
+                    muted: status.muted,
+                }))
+            }
+            HardwareKey::VolumeDown => {
+                let step = self.config.volume_step_pct.to_string();
+                let max = self.config.volume_max_pct.to_string();
+                let output = self.runner.run_output(
+                    &self.config.audio_ctl_command,
+                    &["down", &step, "--max", &max],
+                )?;
+                let status: AudioStatusPayload = serde_json::from_str(output.trim())?;
+                Ok(Some(OsdEvent::Volume {
+                    volume_pct: status.volume_pct,
+                    muted: status.muted,
+                }))
+            }
+            HardwareKey::VolumeMute => {
+                let output = self
+                    .runner
+                    .run_output(&self.config.audio_ctl_command, &["toggle-mute"])?;
+                let status: AudioStatusPayload = serde_json::from_str(output.trim())?;
+                Ok(Some(OsdEvent::Volume {
+                    volume_pct: status.volume_pct,
+                    muted: status.muted,
+                }))
+            }
+            HardwareKey::MicMute => {
+                let output = self
+                    .runner
+                    .run_output(&self.config.audio_ctl_command, &["--source", "toggle-mute"])?;
+                let status: AudioStatusPayload = serde_json::from_str(output.trim())?;
+                Ok(Some(OsdEvent::MicMute {
+                    muted: status.muted,
+                }))
+            }
+            HardwareKey::BrightnessUp => {
+                let delta = format!("{}%+", self.config.brightness_step_pct);
+                self.runner
+                    .run_output(&self.config.brightness_ctl_command, &["set", &delta])?;
+                let csv = self
+                    .runner
+                    .run_output(&self.config.brightness_ctl_command, &["-m"])?;
+                let brightness_pct = parse_brightnessctl_machine_output(&csv)?;
+                Ok(Some(OsdEvent::Brightness { brightness_pct }))
+            }
+            HardwareKey::BrightnessDown => {
+                let delta = format!("{}%-", self.config.brightness_step_pct);
+                self.runner
+                    .run_output(&self.config.brightness_ctl_command, &["set", &delta])?;
+                let csv = self
+                    .runner
+                    .run_output(&self.config.brightness_ctl_command, &["-m"])?;
+                let brightness_pct = parse_brightnessctl_machine_output(&csv)?;
+                Ok(Some(OsdEvent::Brightness { brightness_pct }))
+            }
+            HardwareKey::MediaPlayPause => {
+                self.runner
+                    .run_output(&self.config.player_ctl_command, &["play-pause"])?;
+                Ok(Some(OsdEvent::Media {
+                    action: "play-pause".to_owned(),
+                }))
+            }
+            HardwareKey::MediaNext => {
+                self.runner
+                    .run_output(&self.config.player_ctl_command, &["next"])?;
+                Ok(Some(OsdEvent::Media {
+                    action: "next".to_owned(),
+                }))
+            }
+            HardwareKey::MediaPrev => {
+                self.runner
+                    .run_output(&self.config.player_ctl_command, &["previous"])?;
+                Ok(Some(OsdEvent::Media {
+                    action: "previous".to_owned(),
+                }))
+            }
+            HardwareKey::LidClose => {
+                self.execute_action(self.config.lid_close_action, compositor_socket)?;
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn spawn_configured_command<R: ActionRunner>(
+    runner: &mut R,
+    slot_name: &'static str,
+    cmd: &[String],
+) -> Result<(), PowerError> {
+    let Some(program) = cmd.first().filter(|p| !p.trim().is_empty()) else {
+        return Err(PowerError::EmptyCommand(slot_name));
+    };
+    let args: Vec<&str> = cmd.iter().skip(1).map(String::as_str).collect();
+    runner.spawn_detached(program, &args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::thread;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[derive(Debug, Default)]
+    struct MockRunner {
+        calls: Vec<(String, String, Vec<String>)>,
+        outputs: VecDeque<Result<String, PowerError>>,
+    }
+
+    impl MockRunner {
+        fn push_output(&mut self, output: impl Into<String>) {
+            self.outputs.push_back(Ok(output.into()));
+        }
+    }
+
+    impl ActionRunner for MockRunner {
+        fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError> {
+            self.calls.push((
+                "run_output".to_owned(),
+                program.to_owned(),
+                args.iter().map(|s| (*s).to_owned()).collect(),
+            ));
+            self.outputs
+                .pop_front()
+                .unwrap_or_else(|| Ok(String::new()))
+        }
+
+        fn spawn_detached(&mut self, program: &str, args: &[&str]) -> Result<(), PowerError> {
+            self.calls.push((
+                "spawn_detached".to_owned(),
+                program.to_owned(),
+                args.iter().map(|s| (*s).to_owned()).collect(),
+            ));
+            Ok(())
+        }
+
+        fn exit_compositor(&mut self, socket_path: &Path) -> Result<(), PowerError> {
+            self.calls.push((
+                "exit_compositor".to_owned(),
+                socket_path.display().to_string(),
+                Vec::new(),
+            ));
+            Ok(())
+        }
+    }
+
+    fn unique_socket_path(label: &str) -> (PathBuf, PathBuf) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after UNIX_EPOCH")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "tycho-power-actions-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let sock = dir.join("compositor.sock");
+        (dir, sock)
+    }
+
+    #[test]
+    fn logout_sends_exit_session_over_compositor_ipc_socket() {
+        let (dir, sock_path) = unique_socket_path("exit-session");
+        let listener = UnixListener::bind(&sock_path).expect("bind mock compositor socket");
+
+        let server = thread::spawn(move || {
+            let mut received = Vec::new();
+            for response in [
+                r#"{"Ok":{"version":1,"payload":"Ack"}}"#,
+                r#"{"Error":{"version":1,"code":"denied","message":"session busy"}}"#,
+            ] {
+                let (stream, _) = listener.accept().expect("accept client");
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read request line");
+                received.push(line.trim().to_owned());
+                let mut stream = reader.into_inner();
+                writeln!(stream, "{response}").expect("write response");
+                stream.flush().expect("flush response");
+            }
+            received
+        });
+
+        send_exit_session(&sock_path).expect("Ok response succeeds");
+        let err = send_exit_session(&sock_path).expect_err("Error response fails");
+        assert!(matches!(
+            err,
+            PowerError::CompositorIpcError { ref code, ref message }
+            if code == "denied" && message == "session busy"
+        ));
+
+        let received = server.join().expect("join mock server");
+        assert_eq!(
+            received,
+            vec![
+                r#"{"version":1,"command":"ExitSession"}"#,
+                r#"{"version":1,"command":"ExitSession"}"#,
+            ]
+        );
+
+        let mut dispatcher =
+            PowerDispatcher::new(PowerSessionConfig::default(), MockRunner::default());
+        let missing_err = dispatcher
+            .execute_action(PowerAction::Logout, None)
+            .expect_err("Logout without socket must fail");
+        assert!(matches!(missing_err, PowerError::MissingCompositorSocket));
+
+        let slot_err = dispatcher
+            .execute_action(PowerAction::FullPowerMenu, None)
+            .expect_err("FullPowerMenu without configured slot must fail");
+        assert!(matches!(
+            slot_err,
+            PowerError::SlotUnconfigured("full_power_menu")
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hardware_volume_and_brightness_keys_emit_osd_events() {
+        let mut mock = MockRunner::default();
+        mock.push_output(
+            r#"{"version":1,"target":"sink","volume_pct":65,"muted":false,"node_name":null,"node_description":null}"#,
+        );
+        mock.push_output(
+            r#"{"version":1,"target":"source","volume_pct":50,"muted":true,"node_name":null,"node_description":null}"#,
+        );
+        mock.push_output("");
+        mock.push_output("intel_backlight,backlight,400,40%,1000\n");
+        mock.push_output("");
+        mock.push_output("");
+
+        let mut dispatcher = PowerDispatcher::new(PowerSessionConfig::default(), mock);
+
+        let vol = dispatcher
+            .handle_key(HardwareKey::VolumeUp, None)
+            .expect("VolumeUp succeeds");
+        assert_eq!(
+            vol,
+            Some(OsdEvent::Volume {
+                volume_pct: 65,
+                muted: false,
+            })
+        );
+
+        let mic = dispatcher
+            .handle_key(HardwareKey::MicMute, None)
+            .expect("MicMute succeeds");
+        assert_eq!(mic, Some(OsdEvent::MicMute { muted: true }));
+
+        let bright = dispatcher
+            .handle_key(HardwareKey::BrightnessDown, None)
+            .expect("BrightnessDown succeeds");
+        assert_eq!(bright, Some(OsdEvent::Brightness { brightness_pct: 40 }));
+
+        let media = dispatcher
+            .handle_key(HardwareKey::MediaPlayPause, None)
+            .expect("MediaPlayPause succeeds");
+        assert_eq!(
+            media,
+            Some(OsdEvent::Media {
+                action: "play-pause".to_owned(),
+            })
+        );
+
+        let lid = dispatcher
+            .handle_key(HardwareKey::LidClose, None)
+            .expect("LidClose succeeds");
+        assert_eq!(lid, None);
+
+        let runner = dispatcher.into_runner();
+        assert_eq!(
+            runner.calls,
+            vec![
+                (
+                    "run_output".to_owned(),
+                    "tycho-audio-ctl".to_owned(),
+                    vec![
+                        "up".to_owned(),
+                        "5".to_owned(),
+                        "--max".to_owned(),
+                        "150".to_owned(),
+                    ],
+                ),
+                (
+                    "run_output".to_owned(),
+                    "tycho-audio-ctl".to_owned(),
+                    vec!["--source".to_owned(), "toggle-mute".to_owned()],
+                ),
+                (
+                    "run_output".to_owned(),
+                    "brightnessctl".to_owned(),
+                    vec!["set".to_owned(), "5%-".to_owned()],
+                ),
+                (
+                    "run_output".to_owned(),
+                    "brightnessctl".to_owned(),
+                    vec!["-m".to_owned()],
+                ),
+                (
+                    "run_output".to_owned(),
+                    "playerctl".to_owned(),
+                    vec!["play-pause".to_owned()],
+                ),
+                (
+                    "run_output".to_owned(),
+                    "systemctl".to_owned(),
+                    vec!["suspend".to_owned()],
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn action_descriptors_have_canonical_labels_without_sway_or_cosmic() {
+        let descriptors = PowerAction::all_descriptors();
+        let labels: Vec<&str> = descriptors.iter().map(|d| d.label).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Lock Screen",
+                "Suspend",
+                "Log Out",
+                "Reboot",
+                "Shut Down",
+                "Full Power Screen",
+            ]
+        );
+        for desc in descriptors {
+            assert!(!desc.label.to_ascii_lowercase().contains("cosmic"));
+            assert!(!desc.label.to_ascii_lowercase().contains("sway"));
+        }
+    }
+}
