@@ -1457,4 +1457,249 @@ mod tests {
             "unlocked W release must not be intercepted"
         );
     }
+
+    #[test]
+    fn session_lock_unsets_active_click_grab_and_blocks_leaks() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+
+        let mut app = ClientHandle::connect(&mut display);
+        let mut locker = ClientHandle::connect(&mut display);
+        app.roundtrip(&mut display, &mut state);
+        locker.roundtrip(&mut display, &mut state);
+
+        // Bind wl_pointer on both app and locker seats.
+        let app_qh = app.queue.handle();
+        let app_seat = app.state.seat.as_ref().expect("app wl_seat").clone();
+        let _app_pointer = app_seat.get_pointer(&app_qh, ());
+        app.roundtrip(&mut display, &mut state);
+
+        let locker_qh = locker.queue.handle();
+        let locker_seat = locker.state.seat.as_ref().expect("locker wl_seat").clone();
+        let _locker_pointer = locker_seat.get_pointer(&locker_qh, ());
+        locker.roundtrip(&mut display, &mut state);
+
+        let create_shm_buffer = |shm: &wl_shm::WlShm,
+                                 qh: &QueueHandle<TestClient>,
+                                 width: i32,
+                                 height: i32,
+                                 tag: &str| {
+            let stride = width * 4;
+            let buf_size = (stride * height) as usize;
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos();
+            let shm_path = std::env::temp_dir().join(format!(
+                "tycho-session-click-grab-{}-{}-{}.bin",
+                tag,
+                std::process::id(),
+                nanos
+            ));
+            let shm_file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&shm_path)
+                .expect("failed to create shm backing file");
+            shm_file
+                .set_len(buf_size as u64)
+                .expect("failed to size shm backing file");
+            let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, qh, ());
+            let _ = fs::remove_file(&shm_path);
+            let buffer =
+                pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, qh, ());
+            (pool, buffer)
+        };
+
+        // Map an unlocked xdg_toplevel on app.
+        let app_compositor = app
+            .state
+            .compositor
+            .as_ref()
+            .expect("wl_compositor")
+            .clone();
+        let app_shm = app.state.shm.as_ref().expect("wl_shm").clone();
+        let app_wm_base = app.state.wm_base.as_ref().expect("xdg_wm_base").clone();
+        let (_app_pool, app_buffer) = create_shm_buffer(&app_shm, &app_qh, 1200, 800, "app");
+
+        let app_surface = app_compositor.create_surface(&app_qh, ());
+        let app_xdg = app_wm_base.get_xdg_surface(&app_surface, &app_qh, ());
+        let _app_toplevel = app_xdg.get_toplevel(&app_qh, ());
+        app_surface.commit();
+        app.roundtrip(&mut display, &mut state);
+
+        app_surface.attach(Some(&app_buffer), 0, 0);
+        app_surface.commit();
+        app.roundtrip(&mut display, &mut state);
+        state.space.refresh();
+
+        // Move pointer onto app and send an unsuppressed BTN_LEFT press -> ClickGrab active.
+        state.handle_pointer_motion_logical((100.0, 100.0), 1);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 2);
+        app.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            app.state.pointer_enter_count, 1,
+            "app must receive wl_pointer.enter"
+        );
+        assert_eq!(
+            app.state.pointer_buttons,
+            vec![(BTN_LEFT, wl_pointer::ButtonState::Pressed)],
+            "app must receive unsuppressed BTN_LEFT press"
+        );
+        assert!(
+            state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "unsuppressed BTN_LEFT press must activate pointer ClickGrab"
+        );
+
+        // Request ext_session_lock_manager_v1.lock(...) while BTN_LEFT is held.
+        let lock = locker
+            .state
+            .lock_manager
+            .as_ref()
+            .expect("ext_session_lock_manager_v1")
+            .lock(&locker_qh, ());
+        locker.roundtrip(&mut display, &mut state);
+        app.roundtrip(&mut display, &mut state);
+
+        assert!(state.is_session_locked(), "session must be locked");
+        {
+            let pointer = state.seat.get_pointer().expect("seat pointer");
+            assert!(
+                !pointer.is_grabbed(),
+                "session lock must unset active pointer ClickGrab"
+            );
+            assert!(
+                pointer.current_focus().is_none(),
+                "session lock must clear seat pointer focus"
+            );
+        }
+        assert_eq!(
+            app.state.pointer_leave_count, 1,
+            "app must receive wl_pointer.leave on session lock"
+        );
+
+        // While locked, move pointer, release BTN_LEFT, and press/release BTN_LEFT again ->
+        // zero additional button or enter events may leak to app.
+        let app_buttons_before = app.state.pointer_buttons.len();
+        let app_enters_before = app.state.pointer_enter_count;
+
+        state.handle_pointer_motion_logical((140.0, 140.0), 3);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 4);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 5);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 6);
+        app.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            app.state.pointer_buttons.len(),
+            app_buttons_before,
+            "app must receive zero additional wl_pointer.button events while locked"
+        );
+        assert_eq!(
+            app.state.pointer_enter_count, app_enters_before,
+            "app must receive zero new wl_pointer.enter events while locked"
+        );
+
+        // Confirm lock, attach a LockSurface from locker, and move pointer over LockSurface.
+        assert!(
+            state.confirm_pending_session_lock(),
+            "confirm_pending_session_lock must succeed"
+        );
+        locker.roundtrip(&mut display, &mut state);
+
+        let locker_compositor = locker
+            .state
+            .compositor
+            .as_ref()
+            .expect("locker wl_compositor")
+            .clone();
+        let locker_shm = locker.state.shm.as_ref().expect("locker wl_shm").clone();
+        let locker_output = locker
+            .state
+            .output
+            .as_ref()
+            .expect("locker wl_output")
+            .clone();
+        let lock_wl_surface = locker_compositor.create_surface(&locker_qh, ());
+        let _lock_surface = lock.get_lock_surface(&lock_wl_surface, &locker_output, &locker_qh, ());
+        locker.roundtrip(&mut display, &mut state);
+
+        let (lock_w, lock_h) = locker
+            .state
+            .lock_surface_configures
+            .last()
+            .copied()
+            .expect("lock surface must receive configure");
+        let (_lock_pool, lock_buffer) = create_shm_buffer(
+            &locker_shm,
+            &locker_qh,
+            lock_w as i32,
+            lock_h as i32,
+            "lock",
+        );
+        lock_wl_surface.attach(Some(&lock_buffer), 0, 0);
+        lock_wl_surface.commit();
+        locker.roundtrip(&mut display, &mut state);
+
+        let active_lock_id = state
+            .active_lock_surface()
+            .expect("active lock surface must exist")
+            .wl_surface()
+            .id();
+
+        state.handle_pointer_motion_logical((200.0, 200.0), 7);
+        locker.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            locker.state.pointer_enter_count, 1,
+            "locker must receive wl_pointer.enter when pointer moves over LockSurface"
+        );
+        assert_eq!(
+            state
+                .seat
+                .get_pointer()
+                .expect("seat pointer")
+                .current_focus()
+                .map(|s| s.id()),
+            Some(active_lock_id),
+            "pointer focus must move to LockSurface"
+        );
+
+        // Send unsuppressed BTN_LEFT press onto LockSurface -> ClickGrab active, then unlock.
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 8);
+        locker.roundtrip(&mut display, &mut state);
+        assert!(
+            state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "unsuppressed BTN_LEFT press on LockSurface must activate pointer ClickGrab"
+        );
+
+        lock.unlock_and_destroy();
+        locker.roundtrip(&mut display, &mut state);
+        app.roundtrip(&mut display, &mut state);
+
+        assert!(!state.is_session_locked(), "session must be unlocked");
+        {
+            let pointer = state.seat.get_pointer().expect("seat pointer");
+            assert!(
+                !pointer.is_grabbed(),
+                "unlock_and_destroy must unset active pointer ClickGrab on LockSurface"
+            );
+            assert!(
+                pointer.current_focus().is_none(),
+                "unlock_and_destroy must clear seat pointer focus"
+            );
+        }
+        assert_eq!(
+            locker.state.pointer_leave_count, 1,
+            "locker must receive wl_pointer.leave on unlock_and_destroy"
+        );
+    }
 }

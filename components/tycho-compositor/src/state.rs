@@ -454,14 +454,16 @@ impl TychoCompositorState {
         self.input_router.clear_chords();
 
         if let Some(pointer) = self.seat.get_pointer() {
+            let unset_serial = SERIAL_COUNTER.next_serial();
+            pointer.unset_grab(self, unset_serial, 0);
             let location = Point::<f64, Logical>::from(self.input_router.pointer_position());
-            let serial = SERIAL_COUNTER.next_serial();
+            let motion_serial = SERIAL_COUNTER.next_serial();
             pointer.motion(
                 self,
                 None,
                 &MotionEvent {
                     location,
-                    serial,
+                    serial: motion_serial,
                     time: 0,
                 },
             );
