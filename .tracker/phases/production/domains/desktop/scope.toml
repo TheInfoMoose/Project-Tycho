@@ -204,7 +204,7 @@ created_at = "2026-12-07T19:42:35Z"
 [[items.tasks]]
 id = "TASK-0098"
 title = "Integrate input-config (input.conf declarative XKB/repeat/libinput/optional fcitx5 IME config, tycho-input-apply validator + env propagator + non-blocking IME launcher, user service, and --self-test verifier) (FEAT-0009, TASK-0019)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
 
