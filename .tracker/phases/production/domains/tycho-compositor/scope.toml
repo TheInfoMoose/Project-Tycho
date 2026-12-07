@@ -169,3 +169,10 @@ title = "Install Xwayland and /tmp/.X11-unix in test container for STEP 2R"
 status = "closed"
 severity = "high"
 created_at = "2026-12-07T05:08:00Z"
+
+[[items.tasks]]
+id = "TASK-0079"
+title = "Upgrade container Xwayland to >= 23.1 or adapt STEP 2R for xwayland_shell_v1 requirement"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T05:22:22Z"
