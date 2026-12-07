@@ -190,7 +190,7 @@ created_at = "2026-12-07T19:42:35Z"
 [[items.tasks]]
 id = "TASK-0096"
 title = "Add GTK 4 + gtk4-layer-shell popup UI (--menu, ported from sway-power-menu, zero animations, top-right Layer::Top / KeyboardMode::Exclusive, Escape/focus-out/toggle-socket dismissal) to components/power-session/ (FEAT-0016, TASK-0017)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
 
