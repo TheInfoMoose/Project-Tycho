@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0075"
 type = "task"
 title = "Evict dead LockSurface entries and request immediate blackout redraw on locker disconnect across headless, winit, and drm-kms (BUG-0043, FEAT-0024)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-07T04:48:38Z"
-updated_at = "2026-12-07T04:48:38Z"
+updated_at = "2026-12-07T04:59:34Z"
 source_ref = "STEP 2P"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0075@2026-12-07T04:56:43Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "0842ca3"
+summary = "STEP 2P: Evict Dead `LockSurface` & Request Blackout Redraw on Locker Disconnect (`BUG-0043`, `FEAT-0024`) (phased check PASS)"
