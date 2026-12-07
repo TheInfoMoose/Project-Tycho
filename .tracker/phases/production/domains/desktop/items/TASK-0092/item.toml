@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0092"
 type = "task"
 title = "Integrate clipboard (clipboard.conf, tycho-clipboard-daemon over wlr-data-control-v1/ext-data-control-v1, tycho-clipboard-ctl list/pick/copy-id/clear CLI, user service, and --self-test verifier) (FEAT-0003, TASK-0010)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-07T12:16:30Z"
-updated_at = "2026-12-07T12:16:30Z"
+updated_at = "2026-12-07T12:40:31Z"
 source_ref = "STEP 3M"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0092@2026-12-07T12:36:20Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "d325317"
+summary = "STEP 3M: Integrate `clipboard` (`wlr-data-control-v1`/`ext-data-control-v1` Persistence & History Picker) (phased check PASS)"
