@@ -1,0 +1,12 @@
+[Unit]
+Description=Project-Tycho Keyring & SSH Agent Session Init
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tycho-keyring-init
+
+[Install]
+WantedBy=tycho-session.target
