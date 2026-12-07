@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0083"
+type = "task"
+title = "Implement standalone session-entry Rust crate (tycho-session: TYCHO_COMPOSITOR_SOCK readiness handshake, systemd --user/D-Bus env propagation, TOML startup profile IPC launcher) + tycho.desktop & tycho-session.target (FEAT-0020, FEAT-0021, TASK-0007)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-07T06:29:37Z"
+updated_at = "2026-12-07T06:29:37Z"
+source_ref = "STEP 3D"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -109,3 +109,31 @@ title = "Fix XWayland map_window_request deadlock (set_mapped(true) before surfa
 status = "closed"
 severity = "medium"
 created_at = "2026-12-07T04:48:38Z"
+
+[[items.tasks]]
+id = "TASK-0081"
+title = "Expose bound wayland_display in CompositorStateSnapshot (IpcCommand::GetState) across headless, drm-kms, and winit for race-free greeter/session-entry readiness handshakes (FEAT-0020)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-07T06:29:37Z"
+
+[[items.tasks]]
+id = "TASK-0082"
+title = "Implement decoupled greeter (greetd + ReGreet configs, PAM keyring-secrets handoff, tycho-greeter-session launcher, and --self-test verifier) (FEAT-0008)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-07T06:29:37Z"
+
+[[items.tasks]]
+id = "TASK-0083"
+title = "Implement standalone session-entry Rust crate (tycho-session: TYCHO_COMPOSITOR_SOCK readiness handshake, systemd --user/D-Bus env propagation, TOML startup profile IPC launcher) + tycho.desktop & tycho-session.target (FEAT-0020, FEAT-0021, TASK-0007)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-07T06:29:37Z"
+
+[[items.tasks]]
+id = "TASK-0085"
+title = "Implement standalone power-session core Rust crate (tycho-power-session: ExitSession compositor IPC, systemd-logind power actions, hardened 0o600 toggle socket, and hardware volume/brightness/media/lid key dispatcher emitting OsdEvent JSON) (FEAT-0017, advances FEAT-0016, TASK-0017)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-07T06:29:37Z"
