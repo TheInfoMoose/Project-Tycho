@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0087"
+type = "task"
+title = "Fix greeter --dry-run/error-exit/live-socket unlink safety + regression tests (BUG-0053, FEAT-0008) and replace ignored PipeWire node.rules in wireplumber-tycho.conf with valid WirePlumber 0.5 + PipeWire client.conf.d screencast rules (BUG-0054, FEAT-0001)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-07T12:16:30Z"
+updated_at = "2026-12-07T12:16:30Z"
+source_ref = "STEP 3H"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

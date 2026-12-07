@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0088"
+type = "task"
+title = "Poll child.try_wait() during tycho-session start readiness discovery (wait_for_compositor_ready_while) and post-ready liveness check to fail fast on crashes and prevent wrong-compositor attach on SocketInUse (BUG-0055, FEAT-0020, TASK-0007)"
+status = "open"
+severity = "medium"
+scope_ref = "inbox"
+created_at = "2026-12-07T12:16:30Z"
+updated_at = "2026-12-07T12:16:30Z"
+source_ref = "STEP 3I"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

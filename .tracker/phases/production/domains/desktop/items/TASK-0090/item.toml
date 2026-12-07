@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0090"
+type = "task"
+title = "Integrate lock-idle (lock-idle.conf, flock-guarded tycho-lock wrapper over ext-session-lock-v1, tycho-idle-daemon over ext-idle-notify-v1 + logind before-sleep/lock hooks, user service, and --self-test verifier) (FEAT-0012, TASK-0012)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-07T12:16:30Z"
+updated_at = "2026-12-07T12:16:30Z"
+source_ref = "STEP 3K"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
