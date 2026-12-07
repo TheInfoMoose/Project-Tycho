@@ -2,11 +2,11 @@
 id = "BUG-0036"
 type = "bug"
 title = "Preserve zwlr_virtual_pointer_v1 axis timestamp when AxisSource arrives before Axis/AxisDiscrete/AxisStop"
-status = "pending"
+status = "closed"
 severity = "low"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T23:00:50Z"
-updated_at = "2026-12-06T23:01:57Z"
+updated_at = "2026-12-07T01:26:10Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "c011fc9"
+summary = "Preserved zwlr_virtual_pointer_v1 axis timestamp after AxisSource in STEP 2I"

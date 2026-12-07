@@ -32,3 +32,31 @@ title = "Guard map_toplevel and unmap_toplevel FocusChanged IPC broadcasts again
 status = "pending"
 severity = "low"
 created_at = "2026-12-06T18:40:51Z"
+
+[[items.bugs]]
+id = "BUG-0038"
+title = "Resync input_router.modifiers() after zwp_virtual_keyboard_v1.keymap replaces seat XKB state"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T01:26:09Z"
+
+[[items.bugs]]
+id = "BUG-0039"
+title = "Update floating_z_order on ToggleFloating and apply_action focus changes"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T01:26:09Z"
+
+[[items.bugs]]
+id = "BUG-0040"
+title = "Preserve SubsurfaceCachedState::location for bufferless intermediate subsurfaces in software screencopy"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T01:26:09Z"
+
+[[items.tasks]]
+id = "TASK-0065"
+title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T01:26:10Z"

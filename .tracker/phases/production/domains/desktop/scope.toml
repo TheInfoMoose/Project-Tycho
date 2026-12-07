@@ -46,3 +46,10 @@ title = "Decouple immediate copy() from request_redraw(), pass actual render_dam
 status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:46:26Z"
+
+[[items.tasks]]
+id = "TASK-0064"
+title = "Repair Project-Tycho phase-staging infrastructure (phased-step.sh, neon-dispatch, phase.toml, component registry)"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T01:25:28Z"

@@ -2,11 +2,11 @@
 id = "BUG-0031"
 type = "bug"
 title = "Parse zwp_virtual_keyboard_v1 keymap fd and propagate depressed/latched/group modifiers into seat XKB"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T23:00:50Z"
-updated_at = "2026-12-06T23:01:57Z"
+updated_at = "2026-12-07T01:26:10Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "c011fc9"
+summary = "Parsed zwp_virtual_keyboard_v1 XKB keymap fd and propagated depressed/latched/locked/group modifiers in STEP 2I"

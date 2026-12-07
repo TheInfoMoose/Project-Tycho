@@ -2,11 +2,11 @@
 id = "BUG-0028"
 type = "bug"
 title = "Fix dead_code warnings in capture.rs under --no-default-features"
-status = "pending"
+status = "closed"
 severity = "low"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T22:27:45Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-07T01:26:10Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "90d4ae0"
+summary = "Feature-gated Glow-only capture.rs items for --no-default-features in STEP 2F"

@@ -12,65 +12,72 @@ description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nes
 [[items.bugs]]
 id = "BUG-0028"
 title = "Fix dead_code warnings in capture.rs under --no-default-features"
-status = "pending"
+status = "closed"
 severity = "low"
 created_at = "2026-12-06T22:27:45Z"
 
 [[items.bugs]]
 id = "BUG-0029"
 title = "Fix zwlr_screencopy_frame_v1 copy_with_damage DRM VBlank/VT-pause spin-loop and false triggers"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0030"
 title = "Persist KeyboardInteractivity::OnDemand layer focus across refresh_keyboard_focus and layer commits"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0031"
 title = "Parse zwp_virtual_keyboard_v1 keymap fd and propagate depressed/latched/group modifiers into seat XKB"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0032"
 title = "Gate screencopy linux_dmabuf on DMA-BUF support, validate fourcc/imports, and honor TextureMapping::flipped()"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0033"
 title = "Re-apply z-order in sync_active_workspace_space for already-mapped windows and raise floating windows on IPC focus"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0034"
 title = "Track suppressed_pointer_buttons per button during floating_drag to prevent stuck buttons and orphan releases"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0035"
 title = "Fix software screencopy subsurface post-order overwrite, SubsurfaceCachedState::location, and missing xdg_popup compositing"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0036"
 title = "Preserve zwlr_virtual_pointer_v1 axis timestamp when AxisSource arrives before Axis/AxisDiscrete/AxisStop"
-status = "pending"
+status = "closed"
 severity = "low"
 created_at = "2026-12-06T23:00:50Z"
+
+[[items.bugs]]
+id = "BUG-0037"
+title = "Clear on_demand_layer_focus when IPC FocusWindow or window-targeting apply_action targets the already-focused window"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T01:26:09Z"
 
 [[items.features]]
 id = "FEAT-0023"
@@ -89,13 +96,13 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.tasks]]
 id = "TASK-0058"
 title = "Close Phase 2 test blind spots for region screencopy, copy_with_damage, virtual modifiers, OnDemand focus, z-order, and drag buttons"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:00:50Z"
 
 [[items.tasks]]
 id = "TASK-0063"
 title = "Resolve missing IpcCommand::FocusWindow for STEP 2H test"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-07T00:00:05Z"

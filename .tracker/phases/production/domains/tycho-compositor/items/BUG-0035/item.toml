@@ -2,11 +2,11 @@
 id = "BUG-0035"
 type = "bug"
 title = "Fix software screencopy subsurface post-order overwrite, SubsurfaceCachedState::location, and missing xdg_popup compositing"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-06T23:00:50Z"
-updated_at = "2026-12-06T23:01:57Z"
+updated_at = "2026-12-07T01:26:10Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "90d4ae0"
+summary = "Fixed software screencopy back-to-front subsurfaces, view.offset, and xdg_popup compositing in STEP 2F"
