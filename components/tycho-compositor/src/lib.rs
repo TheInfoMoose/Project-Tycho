@@ -8,6 +8,7 @@ pub mod input;
 pub mod ipc;
 pub mod layout_bridge;
 pub mod output_config;
+pub mod session;
 pub mod shell;
 pub mod state;
 pub mod virtual_input;
@@ -30,6 +31,7 @@ pub use output_config::{
     arrange_outputs, CommitDecision, FramePacer, OutputConfigError, OutputProfileConfig,
     ResolvedOutput, MIN_REFRESH_MHZ,
 };
+pub use session::SessionLockStatus;
 pub use state::{
     check_init_headless, init_headless_compositor, ClientState, CompositorInitError,
     HeadlessBootstrap, TychoCompositorState, DEFAULT_REFRESH_MHZ,

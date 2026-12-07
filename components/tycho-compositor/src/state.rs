@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
-use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
+use calloop::{EventLoop, Interest, LoopHandle, Mode as CalloopMode, PostAction};
 use smithay::backend::allocator::{Format as DrmFormat, Fourcc};
 use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::keyboard::{
     xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState,
@@ -31,8 +32,13 @@ use smithay::wayland::compositor::{
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::fractional_scale::{with_fractional_scale, FractionalScaleManagerState};
+use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
-use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::data_device::{set_data_device_focus, DataDeviceState};
+use smithay::wayland::selection::ext_data_control;
+use smithay::wayland::selection::primary_selection::{set_primary_focus, PrimarySelectionState};
+use smithay::wayland::selection::wlr_data_control;
+use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer, WlrLayerShellState};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState, XdgToplevelSurfaceData};
@@ -46,6 +52,7 @@ use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{IpcError, IpcEvent, IpcServer};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
+use crate::session::SessionLockStatus;
 use crate::virtual_input::VirtualInputState;
 
 /// Default virtual output refresh rate in millihertz (`120 Hz`).
@@ -122,6 +129,11 @@ pub struct TychoCompositorState {
     pub seat_state: SeatState<Self>,
     pub seat: Seat<Self>,
     pub data_device_state: DataDeviceState,
+    pub primary_selection_state: PrimarySelectionState,
+    pub wlr_data_control_state: wlr_data_control::DataControlState,
+    pub ext_data_control_state: ext_data_control::DataControlState,
+    pub session_lock_manager_state: SessionLockManagerState,
+    pub idle_notifier_state: Option<IdleNotifierState<Self>>,
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
@@ -150,6 +162,8 @@ pub struct TychoCompositorState {
     floating_z_order: Vec<TileId>,
     on_demand_layer_focus: Option<WlSurface>,
     fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
+    pub(crate) session_lock_status: SessionLockStatus,
+    pub(crate) lock_surfaces: HashMap<String, LockSurface>,
 }
 
 impl TychoCompositorState {
@@ -172,6 +186,19 @@ impl TychoCompositorState {
         seat.add_touch();
 
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
+        let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
+        let wlr_data_control_state = wlr_data_control::DataControlState::new::<Self, _>(
+            &display_handle,
+            Some(&primary_selection_state),
+            |_| true,
+        );
+        let ext_data_control_state = ext_data_control::DataControlState::new::<Self, _>(
+            &display_handle,
+            Some(&primary_selection_state),
+            |_| true,
+        );
+        let session_lock_manager_state =
+            SessionLockManagerState::new::<Self, _>(&display_handle, |_| true);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
@@ -221,6 +248,11 @@ impl TychoCompositorState {
             seat_state,
             seat,
             data_device_state,
+            primary_selection_state,
+            wlr_data_control_state,
+            ext_data_control_state,
+            session_lock_manager_state,
+            idle_notifier_state: None,
             xdg_shell_state,
             xdg_decoration_state,
             layer_shell_state,
@@ -249,6 +281,57 @@ impl TychoCompositorState {
             floating_z_order: Vec::new(),
             on_demand_layer_focus: None,
             fractional_scale_surfaces: HashMap::new(),
+            session_lock_status: SessionLockStatus::Unlocked,
+            lock_surfaces: HashMap::new(),
+        }
+    }
+
+    /// Returns `true` while the session is locking or locked via `ext-session-lock-v1`.
+    pub fn is_session_locked(&self) -> bool {
+        self.session_lock_status.is_locked()
+    }
+
+    pub(crate) fn clear_session_lock_interrupted_state(&mut self) {
+        self.floating_drag = None;
+        self.on_demand_layer_focus = None;
+    }
+
+    /// Returns the live [`LockSurface`] for the primary output when the session is locked.
+    pub fn active_lock_surface(&self) -> Option<&LockSurface> {
+        if !self.is_session_locked() {
+            return None;
+        }
+        self.lock_surfaces
+            .get(&self.output.name())
+            .filter(|surface| surface.alive())
+    }
+
+    /// Confirms a pending `ext-session-lock-v1` lock request by emitting `locked`
+    /// and transitioning from [`SessionLockStatus::Locking`] to [`SessionLockStatus::Locked`].
+    pub fn confirm_pending_session_lock(&mut self) -> bool {
+        if matches!(self.session_lock_status, SessionLockStatus::Locking(_)) {
+            if let SessionLockStatus::Locking(locker) =
+                std::mem::replace(&mut self.session_lock_status, SessionLockStatus::Locked)
+            {
+                locker.lock();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Idempotently attaches an `ext-idle-notify-v1` notifier bound to `loop_handle`.
+    pub fn attach_idle_notifier(&mut self, loop_handle: LoopHandle<'static, Self>) {
+        if self.idle_notifier_state.is_none() {
+            self.idle_notifier_state =
+                Some(IdleNotifierState::new(&self.display_handle, loop_handle));
+        }
+    }
+
+    /// Notifies `ext-idle-notify-v1` listeners of user activity on the compositor seat.
+    pub fn notify_idle_activity(&mut self) {
+        if let Some(notifier) = self.idle_notifier_state.as_mut() {
+            notifier.notify_activity(&self.seat);
         }
     }
 
@@ -386,7 +469,8 @@ impl TychoCompositorState {
         if mapped_on_active_workspace {
             self.on_demand_layer_focus = None;
         }
-        let should_be_activated = self.exclusive_layer_surface().is_none()
+        let should_be_activated = !self.is_session_locked()
+            && self.exclusive_layer_surface().is_none()
             && mapped_on_active_workspace
             && self.workspaces.focused_window() == Some(tile_id);
 
@@ -604,6 +688,30 @@ impl TychoCompositorState {
     /// toplevels so only the active workspace's focused toplevel is activated
     /// (when no exclusive layer surface holds focus).
     pub fn refresh_keyboard_focus(&mut self) {
+        if self.is_session_locked() {
+            for window in self.tile_to_window.values() {
+                if let Some(toplevel) = window.toplevel() {
+                    let changed = toplevel.with_pending_state(|state| {
+                        let was_activated = state.states.contains(xdg_toplevel::State::Activated);
+                        state.states.unset(xdg_toplevel::State::Activated);
+                        was_activated
+                    });
+                    if changed {
+                        toplevel.send_configure();
+                    }
+                }
+            }
+            let target = self
+                .active_lock_surface()
+                .map(|surface| surface.wl_surface().clone());
+            if let Some(keyboard) = self.seat.get_keyboard() {
+                keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
+            }
+            set_data_device_focus(&self.display_handle, &self.seat, None);
+            set_primary_focus(&self.display_handle, &self.seat, None);
+            return;
+        }
+
         if let Some(surface) = self.on_demand_layer_focus.as_ref() {
             let still_valid = {
                 let map = layer_map_for_output(&self.output);
@@ -669,6 +777,10 @@ impl TychoCompositorState {
     /// or IPC, immediately committing instant-snap window geometry and broadcasting
     /// [`IpcEvent::WorkspaceChanged`] / [`IpcEvent::FocusChanged`] to subscribers.
     pub fn apply_action(&mut self, action: CompositorAction) -> Vec<(TileId, u32, PixelRect)> {
+        if self.is_session_locked() {
+            return Vec::new();
+        }
+
         let prev_workspace = self.workspaces.active_workspace();
         let prev_focused = self.workspaces.focused_window();
 
@@ -764,6 +876,7 @@ impl TychoCompositorState {
         key_state: KeyState,
         time_msec: u32,
     ) -> bool {
+        self.notify_idle_activity();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return false;
         };
@@ -785,6 +898,12 @@ impl TychoCompositorState {
                     caps_lock: modifiers.caps_lock,
                     num_lock: modifiers.num_lock,
                 };
+                if state.is_session_locked() {
+                    if let Some(ipc_event) = state.input_router.update_modifiers(mod_state) {
+                        state.broadcast_ipc_event(&ipc_event);
+                    }
+                    return FilterResult::Forward;
+                }
                 let outcome =
                     state
                         .input_router
@@ -831,6 +950,7 @@ impl TychoCompositorState {
         mods_locked: u32,
         group: u32,
     ) {
+        self.notify_idle_activity();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -934,6 +1054,17 @@ impl TychoCompositorState {
         &self,
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.is_session_locked() {
+            return self.active_lock_surface().and_then(|lock_surface| {
+                under_from_surface_tree(
+                    lock_surface.wl_surface(),
+                    pos,
+                    (0, 0),
+                    WindowSurfaceType::ALL,
+                )
+                .map(|(surface, loc)| (surface, loc.to_f64()))
+            });
+        }
         if let Some((surface, loc, _)) =
             self.layer_surface_under_in_layers(pos, &[Layer::Overlay, Layer::Top])
         {
@@ -957,6 +1088,7 @@ impl TychoCompositorState {
     /// window Sticky-drag grab and forwarding [`MotionEvent`] + `frame` through
     /// the seat pointer.
     pub fn handle_pointer_motion_logical(&mut self, pos: (f64, f64), time_msec: u32) {
+        self.notify_idle_activity();
         self.input_router.handle_pointer_motion(pos.0, pos.1);
 
         if let Some(drag) = self.floating_drag {
@@ -1011,9 +1143,27 @@ impl TychoCompositorState {
     /// floating windows, and forwards [`ButtonEvent`] + `frame` through the seat
     /// pointer.
     pub fn handle_pointer_button(&mut self, button_code: u32, state: ButtonState, time_msec: u32) {
+        self.notify_idle_activity();
         let pressed = state == ButtonState::Pressed;
         self.input_router
             .handle_pointer_button(button_code, pressed);
+
+        if self.is_session_locked() {
+            if let Some(pointer) = self.seat.get_pointer() {
+                let serial = SERIAL_COUNTER.next_serial();
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button: button_code,
+                        state,
+                        serial,
+                        time: time_msec,
+                    },
+                );
+                pointer.frame(self);
+            }
+            return;
+        }
 
         let mut suppress_client_button = false;
 
@@ -1109,43 +1259,46 @@ impl TychoCompositorState {
     /// layer surface, marks redraw, and forwards [`DownEvent`] through the seat touch
     /// handle.
     pub fn handle_touch_down(&mut self, slot: TouchSlot, pos: (f64, f64), time_msec: u32) {
+        self.notify_idle_activity();
         let location = Point::<f64, Logical>::from(pos);
-        if let Some((layer_surface, _, interactivity)) =
-            self.layer_surface_under_in_layers(location, &[Layer::Overlay, Layer::Top])
-        {
-            if interactivity == KeyboardInteractivity::OnDemand {
-                self.focus_on_demand_layer_surface(layer_surface);
-            }
-        } else if let Some(window) = self
-            .space
-            .element_under(location)
-            .map(|(window, _)| window.clone())
-        {
-            if let Some(tile_id) = window
-                .toplevel()
-                .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+        if !self.is_session_locked() {
+            if let Some((layer_surface, _, interactivity)) =
+                self.layer_surface_under_in_layers(location, &[Layer::Overlay, Layer::Top])
             {
-                self.on_demand_layer_focus = None;
-                let focus_changed = self.workspaces.focus_window(tile_id);
-                if matches!(
-                    self.workspaces.window_mode(tile_id),
-                    Some(WindowMode::Floating(_))
-                ) {
-                    self.floating_z_order.retain(|&id| id != tile_id);
-                    self.floating_z_order.push(tile_id);
+                if interactivity == KeyboardInteractivity::OnDemand {
+                    self.focus_on_demand_layer_surface(layer_surface);
                 }
-                self.space.raise_element(&window, false);
-                self.reapply_active_workspace_z_order();
-                self.refresh_keyboard_focus();
-                if focus_changed {
-                    self.broadcast_focus_changed();
+            } else if let Some(window) = self
+                .space
+                .element_under(location)
+                .map(|(window, _)| window.clone())
+            {
+                if let Some(tile_id) = window
+                    .toplevel()
+                    .and_then(|toplevel| self.tile_id_for_surface(toplevel))
+                {
+                    self.on_demand_layer_focus = None;
+                    let focus_changed = self.workspaces.focus_window(tile_id);
+                    if matches!(
+                        self.workspaces.window_mode(tile_id),
+                        Some(WindowMode::Floating(_))
+                    ) {
+                        self.floating_z_order.retain(|&id| id != tile_id);
+                        self.floating_z_order.push(tile_id);
+                    }
+                    self.space.raise_element(&window, false);
+                    self.reapply_active_workspace_z_order();
+                    self.refresh_keyboard_focus();
+                    if focus_changed {
+                        self.broadcast_focus_changed();
+                    }
                 }
-            }
-        } else if let Some((layer_surface, _, interactivity)) =
-            self.layer_surface_under_in_layers(location, &[Layer::Bottom, Layer::Background])
-        {
-            if interactivity == KeyboardInteractivity::OnDemand {
-                self.focus_on_demand_layer_surface(layer_surface);
+            } else if let Some((layer_surface, _, interactivity)) =
+                self.layer_surface_under_in_layers(location, &[Layer::Bottom, Layer::Background])
+            {
+                if interactivity == KeyboardInteractivity::OnDemand {
+                    self.focus_on_demand_layer_surface(layer_surface);
+                }
             }
         }
 
@@ -1170,6 +1323,7 @@ impl TychoCompositorState {
     /// Processes a touch-motion update for `slot` at logical `pos` through the
     /// unified seat touch handle.
     pub fn handle_touch_motion(&mut self, slot: TouchSlot, pos: (f64, f64), time_msec: u32) {
+        self.notify_idle_activity();
         let location = Point::<f64, Logical>::from(pos);
         let under = self.surface_under(location);
         if let Some(touch) = self.seat.get_touch() {
@@ -1187,6 +1341,7 @@ impl TychoCompositorState {
 
     /// Processes a touch-up release for `slot` through the unified seat touch handle.
     pub fn handle_touch_up(&mut self, slot: TouchSlot, time_msec: u32) {
+        self.notify_idle_activity();
         if let Some(touch) = self.seat.get_touch() {
             let serial = SERIAL_COUNTER.next_serial();
             touch.up(
@@ -1300,6 +1455,12 @@ impl TychoCompositorState {
         for (tile_id, rect) in deduplicate_commits(dim_commits.into_iter().chain(layer_commits)) {
             self.apply_window_rect(tile_id, rect);
         }
+        if let Some(lock_surface) = self.active_lock_surface() {
+            lock_surface.with_pending_state(|state| {
+                state.size = Some((logical_w, logical_h).into());
+            });
+            lock_surface.send_configure();
+        }
         self.refresh_keyboard_focus();
         self.sync_all_fractional_scales();
         self.request_redraw();
@@ -1352,6 +1513,19 @@ impl TychoCompositorState {
         for layer in layer_map.layers() {
             with_surface_tree_downward(
                 layer.wl_surface(),
+                (),
+                |_, _, _| TraversalAction::DoChildren(()),
+                |_, states, _| {
+                    with_fractional_scale(states, |fractional_scale| {
+                        fractional_scale.set_preferred_scale(scale);
+                    });
+                },
+                |_, _, _| true,
+            );
+        }
+        if let Some(lock_surface) = self.active_lock_surface() {
+            with_surface_tree_downward(
+                lock_surface.wl_surface(),
                 (),
                 |_, _, _| TraversalAction::DoChildren(()),
                 |_, states, _| {
@@ -1517,7 +1691,8 @@ pub fn init_headless_compositor(
     let display_handle = display.handle();
 
     let ipc_server = IpcServer::bind(&ipc_socket_path)?;
-    let state = TychoCompositorState::new(display_handle, width, height, Some(ipc_server));
+    let mut state = TychoCompositorState::new(display_handle, width, height, Some(ipc_server));
+    state.attach_idle_notifier(event_loop.handle());
 
     let listening_socket = ListeningSocketSource::new_auto()?;
     let wayland_socket_name = listening_socket
@@ -1572,15 +1747,15 @@ pub fn check_init_headless(
 }
 
 #[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     fn unique_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -1597,7 +1772,7 @@ mod tests {
 
     #[test]
     fn check_init_headless_bootstrap_succeeds() {
-        let _guard = ENV_LOCK.lock().expect("env mutex poisoned");
+        let _guard = TEST_ENV_LOCK.lock().expect("env mutex poisoned");
         let dir = unique_temp_dir("check-init");
         let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
         std::env::set_var("XDG_RUNTIME_DIR", &dir);
