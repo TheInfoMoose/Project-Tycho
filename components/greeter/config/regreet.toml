@@ -1,0 +1,16 @@
+# Project-Tycho ReGreet (GTK 4) configuration — zero animations.
+# Install target: /etc/greetd/regreet.toml
+
+[GTK]
+gtk_enable_animations = false
+application_prefer_dark_theme = true
+
+[env]
+GDK_BACKEND = "wayland"
+
+[commands]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[sessions]
+wayland_dirs = ["/usr/share/wayland-sessions"]

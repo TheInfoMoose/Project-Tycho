@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho decoupled pre-login greeter session launcher.
+# Starts an isolated tycho-compositor instance for ReGreet, discovers WAYLAND_DISPLAY
+# without scraping compositor logs, runs ReGreet, and tears down cleanly on exit.
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-greeter-session [--dry-run] [--help|-h]
+
+Launches an isolated tycho-compositor instance for the pre-login ReGreet session.
+
+Options:
+  --dry-run   Print resolved compositor command, socket path, and regreet command without executing.
+  -h, --help  Show this help message and exit.
+
+Environment variables:
+  TYCHO_GREETER_COMPOSITOR    Compositor binary (default: tycho-compositor)
+  TYCHO_GREETER_BACKEND       Compositor backend (default: drm)
+  TYCHO_GREETER_REGREET       ReGreet binary (default: regreet)
+  TYCHO_GREETER_CONFIG        ReGreet config path (default: /etc/greetd/regreet.toml)
+  TYCHO_GREETER_SESSION_CLI   Session readiness CLI (default: tycho-session)
+  TYCHO_GREETER_TIMEOUT_SECS  Startup readiness timeout in seconds (default: 10)
+EOF
+}
+
+DRY_RUN=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            echo "tycho-greeter-session: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+TYCHO_GREETER_COMPOSITOR="${TYCHO_GREETER_COMPOSITOR:-tycho-compositor}"
+TYCHO_GREETER_BACKEND="${TYCHO_GREETER_BACKEND:-drm}"
+TYCHO_GREETER_REGREET="${TYCHO_GREETER_REGREET:-regreet}"
+TYCHO_GREETER_CONFIG="${TYCHO_GREETER_CONFIG:-/etc/greetd/regreet.toml}"
+TYCHO_GREETER_SESSION_CLI="${TYCHO_GREETER_SESSION_CLI:-tycho-session}"
+TYCHO_GREETER_TIMEOUT_SECS="${TYCHO_GREETER_TIMEOUT_SECS:-10}"
+
+if ! [[ "$TYCHO_GREETER_TIMEOUT_SECS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "tycho-greeter-session: TYCHO_GREETER_TIMEOUT_SECS must be a positive integer (got: $TYCHO_GREETER_TIMEOUT_SECS)" >&2
+    exit 2
+fi
+
+CREATED_RUNTIME_DIR=""
+COMPOSITOR_PID=""
+GREETER_SOCK=""
+CLEANED_UP=0
+
+cleanup() {
+    if [[ "$CLEANED_UP" -eq 1 ]]; then
+        return 0
+    fi
+    CLEANED_UP=1
+
+    if [[ -n "$COMPOSITOR_PID" ]] && kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+        kill -TERM "$COMPOSITOR_PID" 2>/dev/null || true
+        local waited=0
+        while [[ "$waited" -lt 30 ]]; do
+            if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+                break
+            fi
+            sleep 0.1
+            waited=$((waited + 1))
+        done
+        if kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+            kill -KILL "$COMPOSITOR_PID" 2>/dev/null || true
+        fi
+        wait "$COMPOSITOR_PID" 2>/dev/null || true
+    fi
+
+    if [[ -n "$GREETER_SOCK" ]]; then
+        rm -f -- "$GREETER_SOCK"
+    fi
+
+    if [[ -n "$CREATED_RUNTIME_DIR" && -d "$CREATED_RUNTIME_DIR" ]]; then
+        rmdir -- "$CREATED_RUNTIME_DIR" 2>/dev/null || true
+    fi
+}
+
+trap 'cleanup' EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+    if [[ "$DRY_RUN" -eq 1 || "${TYCHO_GREETER_ALLOW_TMP_RUNTIME:-0}" == "1" ]]; then
+        CREATED_RUNTIME_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tycho-greeter-runtime.XXXXXX")"
+        chmod 0700 "$CREATED_RUNTIME_DIR"
+        export XDG_RUNTIME_DIR="$CREATED_RUNTIME_DIR"
+    else
+        echo "tycho-greeter-session: XDG_RUNTIME_DIR is unset; a writable runtime directory is required" >&2
+        exit 1
+    fi
+fi
+
+if [[ ! -d "$XDG_RUNTIME_DIR" || ! -w "$XDG_RUNTIME_DIR" ]]; then
+    echo "tycho-greeter-session: XDG_RUNTIME_DIR is not a writable directory: $XDG_RUNTIME_DIR" >&2
+    exit 1
+fi
+
+GREETER_SOCK="${XDG_RUNTIME_DIR}/tycho-greeter-compositor.sock"
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'compositor_cmd=%s --backend %s --socket %s\n' \
+        "$TYCHO_GREETER_COMPOSITOR" "$TYCHO_GREETER_BACKEND" "$GREETER_SOCK"
+    printf 'socket_path=%s\n' "$GREETER_SOCK"
+    printf 'regreet_cmd=%s --config %s\n' "$TYCHO_GREETER_REGREET" "$TYCHO_GREETER_CONFIG"
+    exit 0
+fi
+
+# Snapshot pre-existing Wayland sockets so fallback polling only picks a newly created socket.
+declare -A PREEXISTING_SOCKETS=()
+shopt -s nullglob
+for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+    [[ "$sock" == *.lock ]] && continue
+    if [[ -S "$sock" ]]; then
+        PREEXISTING_SOCKETS["$sock"]=1
+    fi
+done
+shopt -u nullglob
+
+# Remove any stale greeter IPC socket before launching compositor.
+if [[ -S "$GREETER_SOCK" ]]; then
+    rm -f -- "$GREETER_SOCK"
+fi
+
+"$TYCHO_GREETER_COMPOSITOR" --backend "$TYCHO_GREETER_BACKEND" --socket "$GREETER_SOCK" &
+COMPOSITOR_PID=$!
+
+DISCOVERED_DISPLAY=""
+
+if [[ -n "$TYCHO_GREETER_SESSION_CLI" ]] && command -v "$TYCHO_GREETER_SESSION_CLI" >/dev/null 2>&1; then
+    timeout_ms=$((TYCHO_GREETER_TIMEOUT_SECS * 1000))
+    if ! raw_display="$("$TYCHO_GREETER_SESSION_CLI" wait-ready --socket "$GREETER_SOCK" --timeout-ms "$timeout_ms")"; then
+        echo "tycho-greeter-session: $TYCHO_GREETER_SESSION_CLI wait-ready failed" >&2
+        exit 1
+    fi
+    raw_display="$(printf '%s' "$raw_display" | tr -d '\r\n')"
+    DISCOVERED_DISPLAY="${raw_display#WAYLAND_DISPLAY=}"
+    if [[ -z "$DISCOVERED_DISPLAY" ]]; then
+        echo "tycho-greeter-session: $TYCHO_GREETER_SESSION_CLI wait-ready returned an empty WAYLAND_DISPLAY" >&2
+        exit 1
+    fi
+    if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+        echo "tycho-greeter-session: compositor exited unexpectedly after readiness check" >&2
+        exit 1
+    fi
+else
+    max_ticks=$((TYCHO_GREETER_TIMEOUT_SECS * 10))
+    tick=0
+    shopt -s nullglob
+    while [[ "$tick" -lt "$max_ticks" ]]; do
+        if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+            shopt -u nullglob
+            echo "tycho-greeter-session: compositor exited before creating a Wayland socket" >&2
+            exit 1
+        fi
+        for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+            [[ "$sock" == *.lock ]] && continue
+            if [[ -S "$sock" && -z "${PREEXISTING_SOCKETS[$sock]+x}" ]]; then
+                DISCOVERED_DISPLAY="$(basename "$sock")"
+                break
+            fi
+        done
+        if [[ -n "$DISCOVERED_DISPLAY" ]]; then
+            break
+        fi
+        sleep 0.1
+        tick=$((tick + 1))
+    done
+    shopt -u nullglob
+
+    if [[ -z "$DISCOVERED_DISPLAY" ]]; then
+        echo "tycho-greeter-session: timed out after ${TYCHO_GREETER_TIMEOUT_SECS}s waiting for Wayland socket in $XDG_RUNTIME_DIR" >&2
+        exit 1
+    fi
+fi
+
+export WAYLAND_DISPLAY="$DISCOVERED_DISPLAY"
+export TYCHO_COMPOSITOR_SOCK="$GREETER_SOCK"
+
+REGREET_RC=0
+"$TYCHO_GREETER_REGREET" --config "$TYCHO_GREETER_CONFIG" || REGREET_RC=$?
+
+cleanup
+exit "$REGREET_RC"

@@ -1,0 +1,9 @@
+# Project-Tycho decoupled pre-login greeter configuration for greetd.
+# Install target: /etc/greetd/config.toml
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/bin/tycho-greeter-session"
+user = "greeter"
