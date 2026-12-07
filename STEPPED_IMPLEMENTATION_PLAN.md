@@ -22,19 +22,18 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 3B):** Close all three Phase 3A review defects (`BUG-0053` greeter `--dry-run`/socket safety -> closes `FEAT-0008`; `BUG-0054` WirePlumber 0.5 + PipeWire screencast rules -> closes `FEAT-0001`; `BUG-0055` `tycho-session start` `child.try_wait()` crash/`SocketInUse` protection -> closes `FEAT-0020`/`TASK-0007`), then integrate the four core Phase 3B security, portal, and clipboard plumbing components around `tycho-compositor` (`portals-polkit` `FEAT-0015`/`TASK-0014`, `lock-idle` `FEAT-0012`/`TASK-0012`, `keyring-secrets` `FEAT-0010`/`TASK-0015`, and `clipboard` `FEAT-0003`/`TASK-0010`), followed by `[USER] 3N` to provision `libgtk4-layer-shell-dev` and offline `gtk4`/`gtk4-layer-shell` Cargo crates (host + Orrery `trixie` agent container) before Phase 3C's `power-session` GTK 4 popup UI (`FEAT-0016`).
+**Phase goal (Phase 3C):** Close all 6 Phase 3B review findings (`BUG-0058`/`BUG-0059` `session-entry` + `greeter` `SO_PEERCRED` peer-PID and live-socket race protection -> closes `FEAT-0020`/`TASK-0007`/`FEAT-0008`; `BUG-0057`/`BUG-0061` `keyring-secrets` non-blocking `oo7-daemon` + stale fallback `ssh-agent` socket recovery -> closes `FEAT-0010`; `BUG-0060` `clipboard` picker error exit propagation -> closes `FEAT-0003`; `BUG-0062` `portals-polkit` `Secret` portal route), build the GTK 4 + `gtk4-layer-shell` `power-session` popup UI (`--menu`, ported from `sway-power-menu`, zero animations -> closes `FEAT-0016`/`TASK-0017`), and integrate three core Wayland plumbing components (`display-wallpaper` `FEAT-0007`/`TASK-0011`, `input-config` `FEAT-0009`/`TASK-0019`, and `desktop-compat` `FEAT-0004`/`FEAT-0005`/`TASK-0018`), leaving only `screenshot-capture` and `removable-media` for Phase 3D before Phase 4 shell chrome.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 3H** | `/goal` | Fix `greeter` `--dry-run`/error-exit/live-socket unlink safety + regression tests (`BUG-0053`, `FEAT-0008`) and replace ignored PipeWire `node.rules` in `wireplumber-tycho.conf` with valid WirePlumber 0.5 + PipeWire `client.conf.d` screencast rules (`BUG-0054`, `FEAT-0001`) | `components/greeter/bin/{tycho-greeter-session,tycho-greeter-verify.sh}`, `components/audio-media/config/{wireplumber-tycho.conf,pipewire-client-tycho.conf}` | — |
-| 2 | **STEP 3I** | `/goal` | Poll `child.try_wait()` during `tycho-session start` readiness discovery (`wait_for_compositor_ready_while`) and post-ready liveness check to fail fast on crashes and prevent wrong-compositor attach on `SocketInUse` (`BUG-0055`, `FEAT-0020`, `TASK-0007`) | `components/session-entry/src/{ipc,main}.rs` | — |
-| 3 | **STEP 3J** | `/goal` | Integrate `portals-polkit` (`tycho-portals.conf` mapping `XDG_CURRENT_DESKTOP=Tycho` to `gtk` + `wlr` screencast/screenshot, `xdg-desktop-portal-wlr` config, `tycho-polkit-agent` launcher + user service, and `--self-test` verifier) (`FEAT-0015`, `TASK-0014`) | `components/portals-polkit/{README.md,config/tycho-portals.conf,config/xdg-desktop-portal-wlr.conf,systemd/tycho-polkit-agent.service,bin/tycho-polkit-agent,bin/tycho-portals-verify.sh}` | — |
-| 4 | **STEP 3K** | `/goal` | Integrate `lock-idle` (`lock-idle.conf`, `flock`-guarded `tycho-lock` wrapper over `ext-session-lock-v1`, `tycho-idle-daemon` over `ext-idle-notify-v1` + `logind` `before-sleep`/`lock` hooks, user service, and `--self-test` verifier) (`FEAT-0012`, `TASK-0012`) | `components/lock-idle/{README.md,config/lock-idle.conf,systemd/tycho-idle.service,bin/tycho-lock,bin/tycho-idle-daemon,bin/tycho-lock-idle-verify.sh}` | — |
-| 5 | **STEP 3L** | `/goal` | Integrate `keyring-secrets` (`keyring.conf`, `tycho-keyring-init` supporting `gnome-keyring`/`oo7` `org.freedesktop.secrets` + `SSH_AUTH_SOCK` systemd/D-Bus propagation, PAM handoff reference, user service, and `--self-test` verifier) (`FEAT-0010`, `TASK-0015`) | `components/keyring-secrets/{README.md,config/keyring.conf,pam/tycho-keyring-handoff.conf,systemd/tycho-keyring.service,bin/tycho-keyring-init,bin/tycho-keyring-verify.sh}` | — |
-| 6 | **STEP 3M** | `/goal` | Integrate `clipboard` (`clipboard.conf`, `tycho-clipboard-daemon` over `wlr-data-control-v1`/`ext-data-control-v1`, `tycho-clipboard-ctl` `list`/`pick`/`copy-id`/`clear` CLI, user service, and `--self-test` verifier) (`FEAT-0003`, `TASK-0010`) | `components/clipboard/{README.md,config/clipboard.conf,systemd/tycho-clipboard.service,bin/tycho-clipboard-daemon,bin/tycho-clipboard-ctl,bin/tycho-clipboard-verify.sh}` | — |
-| 7 | **[USER] 3N** | `USER` | Provision `libgtk4-layer-shell-dev` (`gtk4-layer-shell-0.pc`) on host and in Orrery `trixie` agent container, and pre-fetch `gtk4` + `gtk4-layer-shell` Rust crates into `~/.cargo/registry` for offline Phase 3C/4 builds (`FEAT-0016`) | Host `/usr/local` or container image + `~/.cargo/registry` cache | — |
+| 1 | **STEP 3O** | `/goal` | Harden `session-entry` with pre-spawn live-socket probe, Linux `SO_PEERCRED` peer-PID verification, and `wait-ready --pid <u32>`, and wire `greeter` to pass `--pid` + verify socket ownership (`BUG-0059`, `BUG-0058`, closes `FEAT-0020`, `TASK-0007`, `FEAT-0008`) | `components/session-entry/{Cargo.toml,Cargo.lock,src/ipc.rs,src/main.rs}`, `components/greeter/bin/{tycho-greeter-session,tycho-greeter-verify.sh}` | — |
+| 2 | **STEP 3P** | `/goal` | Fix `keyring-secrets` non-blocking `oo7-daemon` startup + missing-binary error & stale fallback `ssh-agent` socket probe (`BUG-0057`, `BUG-0061`, closes `FEAT-0010`), `clipboard` picker error exit propagation (`BUG-0060`, closes `FEAT-0003`), and `portals-polkit` `Secret` portal routing (`BUG-0062`) | `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}`, `components/clipboard/bin/{tycho-clipboard-ctl,tycho-clipboard-verify.sh}`, `components/portals-polkit/{config/tycho-portals.conf,bin/tycho-portals-verify.sh}` | — |
+| 3 | **STEP 3Q** | `/boost` | Add GTK 4 + `gtk4-layer-shell` popup UI (`--menu`, ported from `sway-power-menu`, zero animations, top-right `Layer::Top` / `KeyboardMode::Exclusive`, `Escape`/focus-out/toggle-socket dismissal) to `components/power-session/` (`FEAT-0016`, `TASK-0017`) | `components/power-session/{Cargo.toml,Cargo.lock,README.md}`, `components/power-session/src/{lib,ui,main}.rs` | — |
+| 4 | **STEP 3R** | `/goal` | Integrate `display-wallpaper` (`display-wallpaper.conf`, multi-aspect `outputs.toml` aligned with `tycho-compositor`, `tycho-wallpaper-daemon` over `wlr-layer-shell` background layer, user service, and `--self-test` verifier) (`FEAT-0007`, `TASK-0011`) | `components/display-wallpaper/{README.md,config/display-wallpaper.conf,config/outputs.toml,systemd/tycho-wallpaper.service,bin/tycho-wallpaper-daemon,bin/tycho-display-wallpaper-verify.sh}` | — |
+| 5 | **STEP 3S** | `/goal` | Integrate `input-config` (`input.conf` declarative XKB/repeat/`libinput`/optional `fcitx5` IME config, `tycho-input-apply` validator + env propagator + non-blocking IME launcher, user service, and `--self-test` verifier) (`FEAT-0009`, `TASK-0019`) | `components/input-config/{README.md,config/input.conf,systemd/tycho-input.service,bin/tycho-input-apply,bin/tycho-input-verify.sh}` | — |
+| 6 | **STEP 3T** | `/goal` | Integrate `desktop-compat` (`desktop-compat.conf` XWayland/DPI/cursor/dark-mode/zero-animation env, `tycho-mimeapps.list`, `60-tycho-fonts.conf`, `tycho-desktop-compat-init`, user service, and `--self-test` verifier) (`FEAT-0004`, `FEAT-0005`, `TASK-0018`) | `components/desktop-compat/{README.md,config/desktop-compat.conf,config/tycho-mimeapps.list,config/60-tycho-fonts.conf,systemd/tycho-desktop-compat.service,bin/tycho-desktop-compat-init,bin/tycho-desktop-compat-verify.sh}` | — |
 
 ### Completed
 
@@ -87,19 +86,22 @@
 | 45 | **STEP 3E** | `COMPLETED (2026-12-07)` | Implement `audio-media` (`PipeWire` + `WirePlumber` `tycho-audio.target` & config drop-in + standalone Rust `tycho-audio-ctl` CLI implementing versioned JSON volume/mute/sink contract) (`FEAT-0001`) | `components/audio-media/{Cargo.toml,Cargo.lock}`, `components/audio-media/src/{lib,main}.rs`, `components/audio-media/{systemd/tycho-audio.target,config/wireplumber-tycho.conf}` |
 | 46 | **STEP 3F** | `COMPLETED (2026-12-07)` | Implement standalone `power-session` core Rust crate (`tycho-power-session`: `ExitSession` compositor IPC, `systemd-logind` power actions, hardened `0o600` toggle socket, and hardware volume/brightness/media/lid key dispatcher emitting `OsdEvent` JSON) (`FEAT-0017`, advances `FEAT-0016`, `TASK-0017`) | `components/power-session/{Cargo.toml,Cargo.lock,README.md}`, `components/power-session/src/{lib,actions,main}.rs` |
 | 47 | **[USER] 3G** | `COMPLETED (2026-12-07)` | Install host `libgtk-4-dev` (`gtk4` 4.14.5) (follow-up `[USER] 3N` tracks `libgtk4-layer-shell-dev` + offline `gtk4`/`gtk4-layer-shell` Cargo crate fetch for host & Orrery `trixie` container) | Host `apt` packages |
+| 48 | **STEP 3H** | `COMPLETED (2026-12-07)` | Fix `greeter` `--dry-run`/error-exit/live-socket unlink safety + regression tests (`BUG-0053`) and replace ignored PipeWire `node.rules` in `wireplumber-tycho.conf` with valid WirePlumber 0.5 + PipeWire `client.conf.d` screencast rules (`BUG-0054`, `FEAT-0001`) | `components/greeter/bin/{tycho-greeter-session,tycho-greeter-verify.sh}`, `components/audio-media/config/{wireplumber-tycho.conf,pipewire-client-tycho.conf}` |
+| 49 | **STEP 3I** | `COMPLETED (2026-12-07)` | Poll `child.try_wait()` during `tycho-session start` readiness discovery (`wait_for_compositor_ready_while`) and post-ready liveness check to fail fast on crashes (`BUG-0055`) | `components/session-entry/src/{ipc,main}.rs` |
+| 50 | **STEP 3J** | `COMPLETED (2026-12-07)` | Integrate `portals-polkit` (`tycho-portals.conf` mapping `XDG_CURRENT_DESKTOP=Tycho` to `gtk` + `wlr` screencast/screenshot, `xdg-desktop-portal-wlr` config, `tycho-polkit-agent` launcher + user service, and `--self-test` verifier) (`FEAT-0015`, `TASK-0014`) | `components/portals-polkit/{README.md,config/tycho-portals.conf,config/xdg-desktop-portal-wlr.conf,systemd/tycho-polkit-agent.service,bin/tycho-polkit-agent,bin/tycho-portals-verify.sh}` |
+| 51 | **STEP 3K** | `COMPLETED (2026-12-07)` | Integrate `lock-idle` (`lock-idle.conf`, `flock`-guarded `tycho-lock` wrapper over `ext-session-lock-v1`, `tycho-idle-daemon` over `ext-idle-notify-v1` + `logind` `before-sleep`/`lock` hooks, user service, and `--self-test` verifier) (`FEAT-0012`, `TASK-0012`) | `components/lock-idle/{README.md,config/lock-idle.conf,systemd/tycho-idle.service,bin/tycho-lock,bin/tycho-idle-daemon,bin/tycho-lock-idle-verify.sh}` |
+| 52 | **STEP 3L** | `COMPLETED (2026-12-07)` | Integrate `keyring-secrets` (`keyring.conf`, `tycho-keyring-init` supporting `gnome-keyring`/`oo7` `org.freedesktop.secrets` + `SSH_AUTH_SOCK` systemd/D-Bus propagation, PAM handoff reference, user service, and `--self-test` verifier) (`TASK-0015`, advances `FEAT-0010`) | `components/keyring-secrets/{README.md,config/keyring.conf,pam/tycho-keyring-handoff.conf,systemd/tycho-keyring.service,bin/tycho-keyring-init,bin/tycho-keyring-verify.sh}` |
+| 53 | **STEP 3M** | `COMPLETED (2026-12-07)` | Integrate `clipboard` (`clipboard.conf`, `tycho-clipboard-daemon` over `wlr-data-control-v1`/`ext-data-control-v1`, `tycho-clipboard-ctl` `list`/`pick`/`copy-id`/`clear` CLI, user service, and `--self-test` verifier) (`TASK-0010`, advances `FEAT-0003`) | `components/clipboard/{README.md,config/clipboard.conf,systemd/tycho-clipboard.service,bin/tycho-clipboard-daemon,bin/tycho-clipboard-ctl,bin/tycho-clipboard-verify.sh}` |
+| 54 | **[USER] 3N** | `COMPLETED (2026-12-07)` | Provision `libgtk4-layer-shell-dev` (`gtk4-layer-shell-0` 1.0.4) and pre-fetch `gtk4` (`0.9.7`/`0.10.3`/`0.11.5`) + `gtk4-layer-shell` (`0.5.0`/`0.7.1`/`0.9.0`) Rust crates into `~/.cargo/registry` for offline Phase 3C/4 builds (`FEAT-0016`) | Host `/usr/local` / container image + `~/.cargo/registry` cache |
 
 ### Future phases
 
-- **Phase 3C — Power-Session GTK 4 UI & Remaining Wayland Desktop Plumbing (`Neon Medium` / `Neon High`):**
-  - **Goal:** Complete the `power-session` GTK 4 `gtk4-layer-shell` popup UI (after `[USER] 3N` provisions `libgtk4-layer-shell-dev` and offline crates) and wire the remaining Phase 3 Wayland desktop plumbing components (`display-wallpaper`, `input-config`, `desktop-compat`, `screenshot-capture`, `removable-media`) around `tycho-compositor`.
-  - **Done looks like:** GTK 4 power popup launches over `gtk4-layer-shell` (`FEAT-0016`), and multi-aspect wallpaper/output profiles, XKB/`libinput` config handoff, XWayland/GTK/Qt/MIME defaults, `zwlr_screencopy_manager_v1` screenshot & PipeWire recording workflows, and headless `udisks2` USB automount/ejection all work cleanly on `amd64` and `arm64`.
+- **Phase 3D — Capture & Removable Media Plumbing (`Neon Medium` / `Neon High`):**
+  - **Goal:** Complete the final two Phase 3 desktop plumbing components (`screenshot-capture` and `removable-media`) around `tycho-compositor` and resolve any Phase 3C review findings before entering Phase 4 shell chrome.
+  - **Done looks like:** `zwlr_screencopy_manager_v1` + `grim`/`slurp` screenshot and PipeWire screen recording workflows hand off cleanly to `clipboard` (`FEAT-0019`, `TASK-0016`), and headless `udisks2` + Polkit USB/external drive automount and safe ejection work cleanly on `amd64` and `arm64` (`FEAT-0018`, `TASK-0021`).
   - **Step titles:**
-    1. Add GTK 4 + `gtk4-layer-shell` popup UI (`--menu`, ported from `sway-power-menu`, zero animations) to `components/power-session/` (`FEAT-0016`, `TASK-0017`)
-    2. Integrate `display-wallpaper` (`wlr-layer-shell` background layer + multi-aspect output profiles) (`FEAT-0007`, `TASK-0011`)
-    3. Integrate `input-config` (XKB keymap, repeat rate, `libinput` pointer accel/sensitivity, optional `fcitx5` IME) (`FEAT-0009`, `TASK-0019`)
-    4. Integrate `desktop-compat` (XWayland DPI/GLAMOR, cursor/GTK/Qt dark-mode portal, font stack, `xdg-mime` defaults) (`FEAT-0004`, `FEAT-0005`, `TASK-0018`)
-    5. Integrate `screenshot-capture` (`zwlr_screencopy_manager_v1` + `grim`/`slurp` + PipeWire screen recording + `clipboard` handoff) (`FEAT-0019`, `TASK-0016`)
-    6. Integrate `removable-media` (headless `udisks2` + Polkit USB/external drive automount & safe ejection) (`FEAT-0018`, `TASK-0021`)
+    1. Integrate `screenshot-capture` (`zwlr_screencopy_manager_v1` + `grim`/`slurp` + PipeWire screen recording + `clipboard` handoff) (`FEAT-0019`, `TASK-0016`)
+    2. Integrate `removable-media` (headless `udisks2` + Polkit USB/external drive automount & safe ejection) (`FEAT-0018`, `TASK-0021`)
 
 - **Phase 4 — Modular Shell Chrome (GTK 4 First), `tycho-control` & `NovOS` Packaging (`Neon Medium` / `Neon High`):**
   - **Goal:** Build/integrate the modular shell widgets (GTK 4 first, slot-swappable), `tycho-control` declarative slot registry & config compiler, and optional `tui-suite` companion slots for declarative consumption by `NovOS`.
@@ -3409,6 +3411,501 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && components/clipboard/bin/tycho-clipboard-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/clipboard/systemd/tycho-clipboard.service && grep -qE '^TYCHO_CLIPBOARD_MAX_ITEMS=' components/clipboard/config/clipboard.conf
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 3O: Harden `session-entry` & `greeter` Live-Socket Ownership and `SO_PEERCRED` Readiness Handshake
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3O: Add pre-spawn live-socket rejection, Linux `SO_PEERCRED` peer-PID verification, and `wait-ready --pid <u32>` to `session-entry`, and wire `greeter` to pass `--pid "$COMPOSITOR_PID"` and verify socket ownership before setting `OWNED_GREETER_SOCK=1` (`BUG-0059`, `BUG-0058`, closes `FEAT-0020`, `TASK-0007`, `FEAT-0008`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/session-entry/Cargo.toml
+  - components/session-entry/Cargo.lock
+  - components/session-entry/src/ipc.rs
+  - components/session-entry/src/main.rs
+  - components/greeter/bin/tycho-greeter-session
+  - components/greeter/bin/tycho-greeter-verify.sh
+READ_ONLY_REFS:
+  - .phased/reviews/phase-3B.md:14-21,109-124 (Findings F2 & F3 root cause and fix sketch)
+  - components/tycho-compositor/Cargo.lock (offline cached libc = "0.2" version 0.2.191)
+  - components/session-entry/src/ipc.rs:91-218 (IpcClientError, send_request_with_timeout, wait_for_compositor_ready_while)
+  - components/session-entry/src/main.rs:205-229,356-388 (wait-ready CLI and run_start)
+  - components/greeter/bin/tycho-greeter-session:126-209 (pre-launch checks, wait-ready call, OWNED_GREETER_SOCK)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT create a root Cargo.toml or add any crate not already cached offline in ~/.cargo/registry (only libc = "0.2" is permitted). Do NOT use Python in any script. Do not modify `.rocket/*`, `.tracker/*`, `components/tycho-compositor/*`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Guarantee that neither `tycho-session start` nor `tycho-greeter-session` can attach to, execute startup/regreet actions against, or unlink a pre-existing live compositor's Unix socket during the startup race window, and ensure `tycho-session wait-ready --pid <u32>` fails fast if the spawned compositor exits immediately.
+
+Contract & Behavior:
+  1. **Offline-cached `libc` dependency (`components/session-entry/Cargo.toml`, `Cargo.lock`):**
+     - Add `libc = "0.2"` to `[dependencies]` (using the already-cached `libc 0.2.x` in `~/.cargo/registry`; zero network access).
+  2. **Pre-spawn live-socket probe & `SO_PEERCRED` peer-PID verification (`components/session-entry/src/ipc.rs`):**
+     - Add `IpcClientError::SocketInUse(PathBuf)` (message noting the socket path is already in use or non-socket conflict) and `IpcClientError::PeerPidMismatch { expected: u32, actual: u32 }`.
+     - Add public `pub fn ensure_socket_not_in_use(socket_path: &Path) -> Result<(), IpcClientError>`:
+       - Uses `fs::symlink_metadata(socket_path)`.
+       - `NotFound` -> `Ok(())`.
+       - Symlink or non-socket (`!meta.file_type().is_socket()`) -> `Err(IpcClientError::SocketInUse(socket_path.to_path_buf()))` without unlinking.
+       - Unix socket -> probes `UnixStream::connect(socket_path)`: `Ok(_)` -> `Err(IpcClientError::SocketInUse(socket_path.to_path_buf()))`; `Err(ConnectionRefused)` -> `Ok(())` (stale socket); other `io::Error` -> `Err(IpcClientError::Io(err))`.
+     - Add public `pub fn wait_for_compositor_ready_for_pid<F>(socket_path: &Path, expected_pid: Option<u32>, timeout: Duration, poll_interval: Duration, check_alive: F) -> Result<String, IpcClientError>` where `F: FnMut() -> Result<(), String>`:
+       - Keeps existing `wait_for_compositor_ready_while` and `wait_for_compositor_ready` signatures intact by delegating to `wait_for_compositor_ready_for_pid(..., None, ...)`.
+       - On Linux, after `UnixStream::connect(socket_path)`, when `expected_pid` is `Some(expected)`, queries `libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, ...)` to extract `libc::ucred.pid`.
+       - If the peer PID does not equal `expected`, do NOT send/accept `GetState` from that foreign peer; treat the attempt as not-yet-ready so the loop immediately re-checks `check_alive()` and continues polling until either the expected PID binds or `check_alive()` fails (`CompositorExited`) or `timeout` elapses.
+     - Add public helper `pub fn is_process_alive(pid: u32) -> Result<(), String>` using `libc::kill(pid as libc::pid_t, 0)` (returning `Ok(())` on `0` or `EPERM`, `Err(...)` on `ESRCH` or invalid PID `0`/overflow).
+  3. **`tycho-session` `start` & `wait-ready --pid` wiring (`components/session-entry/src/main.rs`):**
+     - Extend `CliCommand::WaitReady` with `pid: Option<u32>` parsed via optional `--pid <u32>` (reject `0` or non-integer values with error; document in `print_usage`).
+     - In `CliCommand::WaitReady`, when `pid` is `Some(target_pid)`, call `wait_for_compositor_ready_for_pid(&socket, Some(target_pid), Duration::from_millis(timeout_ms), READY_POLL_INTERVAL, || is_process_alive(target_pid))`. When `pid` is `None`, preserve existing `wait_for_compositor_ready` behavior.
+     - In `run_start`: call `ensure_socket_not_in_use(&opts.socket)` BEFORE `Command::new(&opts.compositor).spawn()` (so a live pre-existing socket or symlink/non-socket aborts immediately without spawning a child or touching `tycho-session.target`), then pass `Some(child.id())` to `wait_for_compositor_ready_for_pid`.
+  4. **Greeter readiness & ownership hardening (`components/greeter/bin/tycho-greeter-session`):**
+     - Record pre-existing `$GREETER_SOCK` identity (`stat -c '%d:%i'`) before launching `$TYCHO_GREETER_COMPOSITOR` if `-S "$GREETER_SOCK"`.
+     - On the primary `TYCHO_GREETER_SESSION_CLI` path, invoke `"$TYCHO_GREETER_SESSION_CLI" wait-ready --socket "$GREETER_SOCK" --pid "$COMPOSITOR_PID" --timeout-ms "$timeout_ms"`.
+     - Only set `OWNED_GREETER_SOCK=1` after readiness succeeds AND:
+       - on the `wait-ready --pid` path, `wait-ready` succeeded (proving `SO_PEERCRED` peer PID == `$COMPOSITOR_PID`) and `kill -0 "$COMPOSITOR_PID"` holds;
+       - on the fallback path (no `tycho-session`), `$GREETER_SOCK` either did not exist pre-launch or has a different `dev:ino` than the pre-existing socket.
+     - Never unlink `$GREETER_SOCK` in `cleanup()` when `OWNED_GREETER_SOCK=0`.
+  5. **Verifier & unit tests (`components/greeter/bin/tycho-greeter-verify.sh`, `components/session-entry/src/{ipc,main}.rs`):**
+     - Extend `tycho-greeter-verify.sh --self-test` to cover the `TYCHO_GREETER_SESSION_CLI` (`wait-ready --pid`) path:
+       - Mock `TYCHO_GREETER_SESSION_CLI` test verifying `--socket`, `--pid "$COMPOSITOR_PID"`, and `--timeout-ms` flags are passed and live socket is preserved on non-zero exit.
+       - Real `tycho-session` binary test (auto-detecting `../../components/session-entry/target/debug/tycho-session` or `$TYCHO_GREETER_TEST_SESSION_CLI` when executable) with a pre-existing live mock Unix IPC server replying valid `GetState` JSON (`wayland_display: "wayland-99"`) plus a delayed-exit (150ms) failing compositor: must fail non-zero, must NOT launch `regreet`, and must leave the pre-existing live socket intact on disk; plus an immediate-crash compositor with `TYCHO_GREETER_TIMEOUT_SECS=10` failing in `< 3s`.
+
+Must still work:
+  - All existing `tycho-session` unit tests and `tycho-greeter-verify.sh --self-test` checks (config/PAM/dry-run/regular-file/symlink/fallback mock compositor lifecycle).
+  - `tycho-session wait-ready --socket <PATH>` without `--pid` remains backwards-compatible.
+  - `rktb --path . audit --strict` exits `0`.
+
+Drops: none
+
+Tests:
+  - `wait_for_compositor_ready_for_pid_rejects_foreign_peer_and_succeeds_for_matching_pid`: binds a real `UnixListener` in the test process replying `GetState` (`wayland-4`), verifies `Some(std::process::id())` returns `Ok("wayland-4")`, and verifies a different expected PID with a real delayed-exit child (`sh -c "sleep 0.1; exit 1"`) rejects the foreign peer via `SO_PEERCRED` and returns `Err(IpcClientError::CompositorExited(_))` in `< 2s`.
+  - `run_start_rejects_preexisting_live_socket_without_spawning_or_unlinking`: binds a real `UnixListener` serving `GetState`, invokes `run_start` with `no_systemd: true` and a marker-creating script as `compositor` -> returns `Err` mentioning socket in use, leaves the live socket intact, and never runs the compositor script.
+  - `greeter_verify_wait_ready_pid_and_live_socket_preservation`: run `components/greeter/bin/tycho-greeter-verify.sh --self-test` (with `components/session-entry/target/debug/tycho-session` built) -> exits `0`, proving real `tycho-session wait-ready --pid` rejects the pre-existing live socket without unlinking it and fails fast on immediate compositor crash.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/session-entry && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo build) && components/greeter/bin/tycho-greeter-verify.sh --self-test && grep -qE 'pub fn wait_for_compositor_ready_for_pid' components/session-entry/src/ipc.rs && grep -qE 'pub fn ensure_socket_not_in_use' components/session-entry/src/ipc.rs && grep -qE 'SO_PEERCRED' components/session-entry/src/ipc.rs && grep -qE 'fn wait_for_compositor_ready_for_pid_rejects_foreign_peer_and_succeeds_for_matching_pid' components/session-entry/src/ipc.rs && grep -qE 'fn run_start_rejects_preexisting_live_socket_without_spawning_or_unlinking' components/session-entry/src/main.rs && grep -qE -- '--pid' components/greeter/bin/tycho-greeter-session
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3P: Fix `keyring-secrets`, `clipboard`, and `portals-polkit` Phase 3B Review Defects
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3P: Fix non-blocking `oo7-daemon` startup, missing-binary errors, and stale fallback `ssh-agent` socket recovery in `keyring-secrets` (`BUG-0057`, `BUG-0061`, closes `FEAT-0010`), picker error exit propagation in `clipboard` (`BUG-0060`, closes `FEAT-0003`), and `org.freedesktop.impl.portal.Secret` routing in `portals-polkit` (`BUG-0062`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/keyring-secrets/bin/tycho-keyring-init
+  - components/keyring-secrets/bin/tycho-keyring-verify.sh
+  - components/clipboard/bin/tycho-clipboard-ctl
+  - components/clipboard/bin/tycho-clipboard-verify.sh
+  - components/portals-polkit/config/tycho-portals.conf
+  - components/portals-polkit/bin/tycho-portals-verify.sh
+READ_ONLY_REFS:
+  - .phased/reviews/phase-3B.md:10-13,22-29,34-37,101-108,125-140,149-156 (Findings F1, F4, F5, F7)
+  - components/keyring-secrets/bin/tycho-keyring-init:209-277 (ensure_fallback_ssh_agent, oo7 launch, propagation)
+  - components/clipboard/bin/tycho-clipboard-ctl:260-280 (pick exit status handling)
+  - components/portals-polkit/config/tycho-portals.conf:1-13 (portal [preferred] table)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT use Python (`python`/`python3`) or `eval` in any script. Do not modify `.rocket/*`, `.tracker/*`, `components/lock-idle/*`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Eliminate the `oo7-daemon` `Type=oneshot` hang and silent missing-binary success, recover cleanly from stale fallback `ssh-agent` sockets, propagate missing/crashing clipboard picker errors instead of masking them as cancellation, and route `org.freedesktop.impl.portal.Secret` under `XDG_CURRENT_DESKTOP=Tycho`.
+
+Contract & Behavior:
+  1. **`keyring-secrets` non-blocking `oo7-daemon` & missing-binary handling (`components/keyring-secrets/bin/tycho-keyring-init`):**
+     - In live `oo7` mode:
+       - Verify `"$OO7_BIN"` is executable (`[[ -x "$OO7_BIN" ]]`) or resolvable via `command -v "$OO7_BIN"`; if missing/non-executable, print a clear diagnostic naming `$OO7_BIN` to stderr and exit `1` (do NOT silently succeed).
+       - Launch `"$OO7_BIN"` non-blockingly with closed inherited stdio (`"$OO7_BIN" </dev/null >/dev/null 2>&1 &`), record its PID (`oo7_pid=$!`), and perform a short bounded startup check (e.g., `0.1s` sleep then `kill -0 "$oo7_pid"`): if it already exited non-zero (`wait "$oo7_pid"` returns non-zero), print a clear error to stderr and exit with that non-zero status; if still running (foreground daemon) or exited `0` (activation helper), proceed immediately to `ensure_fallback_ssh_agent`, systemd/D-Bus propagation, and `--print-env` without hanging command substitution or `Type=oneshot`.
+  2. **`keyring-secrets` stale fallback `ssh-agent` socket recovery (`components/keyring-secrets/bin/tycho-keyring-init`):**
+     - In `ensure_fallback_ssh_agent`:
+       - Refuse pre-existing symlinks (`[[ -L "$fallback_sock" ]]`) or non-socket files (`[[ -e "$fallback_sock" && ! -S "$fallback_sock" ]]`) with a clear stderr error and exit `1` without unlinking them.
+       - When `[[ -S "$fallback_sock" ]]` is true, probe socket liveness with `${TYCHO_SSH_ADD_BIN:-ssh-add}` (`SSH_AUTH_SOCK="$fallback_sock" "$SSH_ADD_BIN" -l >/dev/null 2>&1`):
+         - Exit `0` (keys present) or `1` (agent reachable, no keys): reuse the live socket without spawning a new `ssh-agent`.
+         - Any other non-zero exit (including `2` for `ECONNREFUSED`/stale socket): remove the stale socket (`rm -f -- "$fallback_sock"`) and spawn `"$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null`.
+  3. **`keyring-secrets` verifier coverage (`components/keyring-secrets/bin/tycho-keyring-verify.sh`):**
+     - Update the `oo7` test to run a **foreground-blocking** mock `oo7-daemon` (writes its PID to a file and `exec sleep 60`, cleaned up in `cleanup_verify_tmp`), verifying `tycho-keyring-init --print-env` returns promptly (`< 3s`) without hanging, invokes `ensure_fallback_ssh_agent`, and propagates `SSH_AUTH_SOCK`.
+     - Add tests verifying: (a) missing `TYCHO_OO7_BIN` exits non-zero (`1`); (b) immediately crashing mock `oo7-daemon` (`exit 1`) fails non-zero; (c) stale Unix socket at `${XDG_RUNTIME_DIR}/${TYCHO_SSH_AGENT_SOCK_NAME}` is unlinked and replaced by `mock-ssh-agent -a`; (d) live socket (`mock-ssh-add` returning `1`) is reused without spawning `mock-ssh-agent`; (e) pre-existing regular file/symlink at fallback socket path fails non-zero without deleting it.
+  4. **`clipboard` picker error propagation (`components/clipboard/bin/tycho-clipboard-ctl`, `tycho-clipboard-verify.sh`):**
+     - In `pick`: evaluate `picker_rc` before returning `0` on empty stdout:
+       - If `picker_rc` is `0` or `1` AND `selected` is empty: clean user cancel -> `exit 0` without modifying the clipboard.
+       - If `picker_rc` is `> 1` (e.g. `127` missing binary, `126` non-executable, `2` invalid flags, `>128` signal crash) OR (`picker_rc` is `1` and `selected` is non-empty): do NOT modify the clipboard and `exit "$picker_rc"`.
+     - In `tycho-clipboard-verify.sh --self-test`: add assertions verifying `TYCHO_CLIPBOARD_PICKER_CMD="/nonexistent/picker-bin"` exits `127` (non-zero) leaving clipboard untouched, and a mock picker exiting `2` with empty stdout exits `2` leaving clipboard untouched, while existing clean-cancel (`exit 1` with empty stdout -> `exit 0`) still passes.
+  5. **`portals-polkit` `Secret` portal route (`components/portals-polkit/config/tycho-portals.conf`, `tycho-portals-verify.sh`):**
+     - Add `org.freedesktop.impl.portal.Secret=gnome-keyring;oo7-portal` under `[preferred]` in `components/portals-polkit/config/tycho-portals.conf`.
+     - Assert `^org\.freedesktop\.impl\.portal\.Secret=gnome-keyring;oo7-portal$` in `components/portals-polkit/bin/tycho-portals-verify.sh`.
+
+Must still work:
+  - Existing `gnome-keyring` mode, `--dry-run`, `--no-systemd`, `tycho-clipboard-daemon`, `tycho-clipboard-ctl` `list`/`copy-id`/`clear`/cancel/select, and `tycho-polkit-agent` self-tests.
+  - `rktb --path . audit --strict` exits `0`.
+
+Drops: none
+
+Tests:
+  - `keyring_oo7_nonblocking_and_stale_socket_self_test`: run `components/keyring-secrets/bin/tycho-keyring-verify.sh --self-test` -> exits `0`, proving foreground-blocking `oo7-daemon` returns promptly, missing/crashing `oo7-daemon` fails non-zero, stale fallback `ssh-agent` socket is recovered, live socket is reused, and regular files/symlinks are refused untouched.
+  - `clipboard_picker_error_propagation_self_test`: run `components/clipboard/bin/tycho-clipboard-verify.sh --self-test` -> exits `0`, proving missing picker (`127`) and failing picker (`2`) propagate non-zero while clean cancel (`1` + empty stdout) still exits `0`.
+  - `portals_secret_route_self_test`: run `components/portals-polkit/bin/tycho-portals-verify.sh --self-test` -> exits `0`, validating `org.freedesktop.impl.portal.Secret=gnome-keyring;oo7-portal`.
+
+[POST_GATE]
+rktb --path . audit --strict && components/keyring-secrets/bin/tycho-keyring-verify.sh --self-test && components/clipboard/bin/tycho-clipboard-verify.sh --self-test && components/portals-polkit/bin/tycho-portals-verify.sh --self-test && grep -qE '^org\.freedesktop\.impl\.portal\.Secret=gnome-keyring;oo7-portal$' components/portals-polkit/config/tycho-portals.conf && grep -qE 'TYCHO_SSH_ADD_BIN' components/keyring-secrets/bin/tycho-keyring-init && grep -qE 'picker_rc' components/clipboard/bin/tycho-clipboard-ctl
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3Q: Add GTK 4 + `gtk4-layer-shell` Power Popup UI (`--menu`) to `power-session`
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 3Q: Port the `sway-power-menu` popup UI to GTK 4 + `gtk4-layer-shell` (`--menu`, zero animations, top-right `Layer::Top` / `KeyboardMode::Exclusive`, `Escape`/focus-out/toggle-socket dismissal) inside `components/power-session/` (`FEAT-0016`, `TASK-0017`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/power-session/Cargo.toml
+  - components/power-session/Cargo.lock
+  - components/power-session/README.md
+  - components/power-session/src/lib.rs
+  - components/power-session/src/ui.rs (NEW)
+  - components/power-session/src/main.rs
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:28,57,116,130 (D6 sway-power-menu GTK 3 -> GTK 4 port, zero animations, layer-shell contract)
+  - components/power-session/src/actions.rs:23-120 (PowerAction, PowerActionDescriptor, PowerDispatcher)
+  - components/power-session/src/lib.rs:100-248 (PowerSessionConfig, ToggleGuard, acquire_or_toggle)
+  - components/power-session/src/main.rs:11-242 (CliMode, CliOptions, DryRunActionRunner, main)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT create a root Cargo.toml or add any crate not already cached offline in ~/.cargo/registry (`gtk4 = "0.9"` and `gtk4-layer-shell = "0.5"` are pre-cached and match host `gtk4` 4.14.5 + `gtk4-layer-shell-0` 1.0.4). Do NOT hardcode `/home/...`, `sway`, `swaymsg`, or `COSMIC` labels/paths. Do not modify `.rocket/*`, `.tracker/*`, `components/power-session/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+pkg-config --exists gtk4 gtk4-layer-shell-0
+
+[MUTATION_SPEC]
+Goal: Deliver the GTK 4 + `gtk4-layer-shell` power popup menu (`tycho-power-session --menu`) adapted from `sway-power-menu` with instant zero-animation rendering, hardened single-instance toggle socket behavior, keyboard/focus-out dismissal, and direct `PowerDispatcher` integration (`tycho-compositor` `ExitSession` IPC + `systemd-logind` + `lock-idle` slot), verifiable headlessly by `cargo test --workspace`.
+
+Contract & Behavior:
+  1. **Offline GTK 4 dependencies & feature flag (`components/power-session/Cargo.toml`, `Cargo.lock`):**
+     - Add `[features]` with `default = ["gtk4-ui"]` and `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]`.
+     - Add optional dependencies `gtk4 = { version = "0.9", optional = true }` and `gtk4-layer-shell = { version = "0.5", optional = true }` (matching pre-cached `gtk4 0.9.7` + `gtk4-layer-shell 0.5.0` and `gtk4-layer-shell-0` 1.0.4).
+     - Ensure both default features and `--no-default-features` compile cleanly with zero warnings under `-D warnings`.
+  2. **Top-down UI container tree & layout constants (`components/power-session/src/ui.rs`):**
+     - Expose pure-Rust layout/model types unconditionally (independent of `gtk4-ui` so headless unit tests exercise all layout, bounds, key, and CSS invariants without a live display):
+       - Constants: `MENU_NAMESPACE = "tycho-power-session"`, `MIN_MENU_WIDTH_PX = 230`, `MAX_MENU_WIDTH_PX = 360`, `MENU_MARGIN_TOP_PX = 4`, `MENU_MARGIN_RIGHT_PX = 6`, `FOCUS_OUT_GRACE_MS = 200`, `POWER_MENU_CSS: &str`.
+       - `pub enum MenuEntry { Action(PowerActionDescriptor), Separator }`
+       - `pub fn build_menu_items(config: &PowerSessionConfig) -> Vec<MenuEntry>`: emits `[Lock, Suspend, Logout, Separator, Reboot, Shutdown]` when `config.full_power_menu_command.is_none()`, and appends `[Separator, FullPowerMenu]` when `config.full_power_menu_command.is_some()`.
+       - `pub fn default_toggle_socket_path() -> PathBuf`: resolves `${XDG_RUNTIME_DIR}/tycho-power-session.sock`, falling back to `std::env::temp_dir().join(format!("tycho-power-session-{}.sock", uid_or_pid))`.
+       - `pub enum MenuKey { Escape, Return, Space, Up, Down, Other }` and `pub enum MenuDisposition { Close, ActivateFocused, NavigateNext, NavigatePrev, Ignore }`, with `pub fn handle_menu_key(key: MenuKey) -> MenuDisposition` and `pub fn should_close_on_focus_loss(elapsed: Duration) -> bool` (returns `true` strictly when `elapsed > Duration::from_millis(FOCUS_OUT_GRACE_MS)`).
+       - `pub fn format_menu_dry_run_summary(config: &PowerSessionConfig, toggle_socket: &Path, compositor_socket: Option<&Path>) -> String`: deterministic multi-line dry-run summary listing layer (`top`), anchors (`top|right`), width bounds (`230..360`), toggle socket path, compositor socket, and ordered menu entry IDs/labels.
+     - **GTK 4 container tree (compiled under `#[cfg(feature = "gtk4-ui")]` inside `pub fn run_power_menu(config: PowerSessionConfig, compositor_socket: Option<PathBuf>, toggle_socket: PathBuf, dry_run: bool) -> Result<(), PowerError>`):**
+       - `gtk4::Window` (title `"Power"`, `decorated = false`, `resizable = false`, layer-shell `init_layer_shell()`, `Layer::Top`, namespace `MENU_NAMESPACE`, anchors `Edge::Top | Edge::Right`, margins `top = 4`, `right = 6`, `KeyboardMode::Exclusive`).
+       - Explicitly disable GTK animations at runtime (`if let Some(settings) = gtk4::Settings::default() { settings.set_gtk_enable_animations(false); }`) and load `POWER_MENU_CSS` via `gtk4::CssProvider` (`transition: none; animation: none;`, dark theme frame `.tycho-power-frame`, `.power-item`, `.power-item.danger`).
+       - `root: gtk4::Box` (`Orientation::Vertical`, spacing `4`, css class `tycho-power-frame`, margins `6`, `width_request = MIN_MENU_WIDTH_PX`, `hexpand = false`).
+       - `inner: gtk4::Box` (`Orientation::Vertical`, spacing `3`, margins `6`).
+       - For each `MenuEntry`:
+         - `MenuEntry::Separator` -> `gtk4::Separator::new(Orientation::Horizontal)`.
+         - `MenuEntry::Action(desc)` -> `gtk4::Button` (css `power-item`, plus `danger` if `desc.danger`, `has_frame = false`) containing horizontal `gtk4::Box` (spacing `10`) with `gtk4::Image::from_icon_name(desc.icon_name)` (`pixel_size = 16`) and `gtk4::Label::new(Some(desc.label))` (`xalign = 0.0`, `hexpand = true`, `ellipsize = pango::EllipsizeMode::End`, `max_width_chars = 28` so long labels never overflow the `230..360px` popup width).
+       - Wire `acquire_or_toggle(&toggle_socket, ...)`: if another instance already holds the socket, signal it and exit `0` immediately without opening a second window; in the active instance, the toggle callback schedules clean window close on `gtk4::glib::MainContext::default().invoke(...)`.
+       - Wire `gtk4::EventControllerKey` on the window: `Escape` closes the window cleanly (`Propagation::Stop`); wire `connect_is_active_notify` with `should_close_on_focus_loss(opened_at.elapsed())` to dismiss on focus loss after 200ms.
+       - Clicking any item dispatches the corresponding `PowerAction` via `PowerDispatcher` (`DryRunActionRunner` if `dry_run`, else `SystemActionRunner`) and closes the window cleanly (logging any `PowerError` to stderr without panicking).
+     - When compiled with `--no-default-features`, `run_power_menu` returns an informative `PowerError::SlotUnconfigured("gtk4-ui")` error.
+  3. **CLI wiring (`components/power-session/src/main.rs`, `src/lib.rs`, `README.md`):**
+     - Export `pub mod ui;` from `src/lib.rs`.
+     - Add `--menu` (`CliMode::Menu`) and optional `--toggle-socket <PATH>` to `main.rs`.
+     - When `--menu --dry-run` is passed, print `format_menu_dry_run_summary(...)` to stdout and exit `0` WITHOUT requiring a Wayland display or touching the toggle socket.
+     - Update `components/power-session/README.md` to document `--menu`, `--toggle-socket`, `gtk4-ui` feature, zero-animation layer-shell contract, and `sway-power-menu` adaptations.
+
+Must still work:
+  - Existing `--action`, `--key`, `--list-actions`, `--socket`, `--config`, `--dry-run` CLI modes and all existing `actions` / `toggle_socket` / `OsdEnvelope` unit tests.
+  - Both default (`gtk4-ui`) and `--no-default-features` builds pass `cargo clippy --all-targets -- -D warnings`.
+  - `rktb --path . audit --strict` exits `0`.
+
+Drops: none
+
+Tests:
+  - `menu_layout_and_key_disposition_tests`: verifies `build_menu_items` with `full_power_menu_command = None` (5 actions + 1 separator) and `Some(...)` (6 actions + 2 separators), verifies `MIN_MENU_WIDTH_PX == 230` and `MAX_MENU_WIDTH_PX == 360`, verifies `POWER_MENU_CSS` contains `transition: none` and `animation: none` and zero `sway`/`COSMIC` strings, verifies `handle_menu_key(MenuKey::Escape) == MenuDisposition::Close`, verifies `should_close_on_focus_loss` respects the 200ms grace period, and verifies `format_menu_dry_run_summary` handles a long custom toggle path cleanly.
+  - `parse_menu_cli_flags_and_dry_run_summary`: verifies `--menu`, `--menu --toggle-socket /tmp/test.sock --dry-run`, and mutual exclusion with `--action`/`--key` in `main.rs`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/power-session && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub fn build_menu_items' components/power-session/src/ui.rs && grep -qE 'pub fn run_power_menu' components/power-session/src/ui.rs && grep -qE 'fn menu_layout_and_key_disposition_tests' components/power-session/src/ui.rs && grep -qE 'fn parse_menu_cli_flags_and_dry_run_summary' components/power-session/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3R: Integrate `display-wallpaper` (`wlr-layer-shell` Background & Multi-Aspect Output Profiles)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3R: Implement `display-wallpaper` declarative config, multi-aspect `outputs.toml` profile template aligned with `tycho-compositor::output_config::OutputProfileConfig`, `tycho-wallpaper-daemon` (`wlr-layer-shell` background layer), systemd user unit, README, and `--self-test` verifier (`FEAT-0007`, `TASK-0011`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/display-wallpaper/README.md (NEW)
+  - components/display-wallpaper/config/display-wallpaper.conf (NEW)
+  - components/display-wallpaper/config/outputs.toml (NEW)
+  - components/display-wallpaper/systemd/tycho-wallpaper.service (NEW)
+  - components/display-wallpaper/bin/tycho-wallpaper-daemon (NEW)
+  - components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:63,98,116 (display-wallpaper role, zwlr_layer_shell_v1 background layer, zero animations)
+  - .rocket/components/display-wallpaper.toml:1-35 (component metadata and FEAT-0007/TASK-0011)
+  - components/tycho-compositor/src/output_config.rs:14-64 (OutputProfileConfig fields: connector, physical_px, refresh_mhz, scale, position)
+  - components/session-entry/systemd/tycho-session.target:1-5 (session target binding convention)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT use Python (`python`/`python3`) or `eval` in any script. Do NOT hardcode `/home/...`, `swaymsg`, or `COSMIC` commands. Do not modify `.rocket/*`, `.tracker/*`, `components/display-wallpaper/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver declarative multi-aspect HiDPI output profile templates (`32:9`, `21:9`, `16:9`/`16:10`) and a zero-animation `wlr-layer-shell` background wallpaper daemon slot (`swaybg` default, swappable via config) bound cleanly to `tycho-session.target`, verified offline by `--self-test`.
+
+Contract & Behavior:
+  1. **Declarative wallpaper configuration (`components/display-wallpaper/config/display-wallpaper.conf`):**
+     - Install target documented in header comments: `/etc/tycho/display-wallpaper.conf` (overridable by `$XDG_CONFIG_HOME/tycho/display-wallpaper.conf`, `~/.config/tycho/display-wallpaper.conf`, `TYCHO_DISPLAY_WALLPAPER_CONFIG`, and explicit env vars).
+     - Defines defaults:
+       - `TYCHO_WALLPAPER_BIN="swaybg"`
+       - `TYCHO_WALLPAPER_OUTPUT="*"`
+       - `TYCHO_WALLPAPER_MODE="fill"` (allowed: `stretch` | `fill` | `fit` | `center` | `tile` | `solid_color`)
+       - `TYCHO_WALLPAPER_COLOR="#1a1d24"` (6-digit hex `^#[0-9A-Fa-f]{6}$`)
+       - `TYCHO_WALLPAPER_IMAGE=""` (empty defaults to solid color; when set, must be a readable file in live mode)
+       - `TYCHO_OUTPUT_PROFILES_FILE="/etc/tycho/outputs.toml"`
+  2. **Multi-aspect HiDPI output profile template (`components/display-wallpaper/config/outputs.toml`):**
+     - Install target documented in header comments: `/etc/tycho/outputs.toml` (user overrides via `~/.config/tycho/outputs.toml` / `tycho-control` `user.d/`).
+     - Defines canonical commented/active `[[outputs]]` examples matching `tycho-compositor::output_config::OutputProfileConfig` (`connector`, `physical_px`, `refresh_mhz`, `scale`, optional `position`) covering all three Project-Tycho aspect profiles: `32:9` (`5120x1440` primary), `21:9` (`3440x1440`), and `16:9` (`2560x1440` / `1920x1080`).
+  3. **Wallpaper daemon launcher (`components/display-wallpaper/bin/tycho-wallpaper-daemon`, executable `chmod +x`):**
+     - Supports `--dry-run`, `--help`/`-h`, and rejects unknown flags with exit `2`.
+     - Parses `KEY=VALUE` config lines safely (allowlisted keys only; no `eval` or arbitrary `source`).
+     - Validates `TYCHO_WALLPAPER_MODE` against `stretch|fill|fit|center|tile|solid_color`, `TYCHO_WALLPAPER_COLOR` against `^#[0-9A-Fa-f]{6}$`, and non-empty `TYCHO_WALLPAPER_BIN` and `TYCHO_WALLPAPER_OUTPUT`, exiting `2` on invalid values.
+     - Resolves `swaybg`-compatible argv:
+       - If `TYCHO_WALLPAPER_IMAGE` is empty or `TYCHO_WALLPAPER_MODE == "solid_color"`: `("$TYCHO_WALLPAPER_BIN" -o "$TYCHO_WALLPAPER_OUTPUT" -c "$TYCHO_WALLPAPER_COLOR")`.
+       - Otherwise: `("$TYCHO_WALLPAPER_BIN" -o "$TYCHO_WALLPAPER_OUTPUT" -i "$TYCHO_WALLPAPER_IMAGE" -m "$TYCHO_WALLPAPER_MODE" -c "$TYCHO_WALLPAPER_COLOR")`.
+     - In `--dry-run` mode: prints `wallpaper_cmd=<resolved argv>` and `output_profiles=<TYCHO_OUTPUT_PROFILES_FILE>` and exits `0` without spawning or checking live display sockets.
+     - In live mode: if an image path is used (`TYCHO_WALLPAPER_IMAGE` non-empty and mode != `solid_color`) and the image file is missing or unreadable, print a clear error to stderr and exit `1`; verify `"$TYCHO_WALLPAPER_BIN"` is executable/found (exit `1` with stderr if missing); then replace the shell via `exec "${WALLPAPER_ARGV[@]}"`.
+  4. **Systemd user service (`components/display-wallpaper/systemd/tycho-wallpaper.service`):**
+     - `[Unit]` with `Description=Project-Tycho Wayland Background Wallpaper Daemon`, `PartOf=tycho-session.target`, `After=tycho-session.target`.
+     - `[Service]` with `Type=simple`, `ExecStart=/usr/bin/tycho-wallpaper-daemon`, `Restart=on-failure`, `RestartSec=2`.
+     - `[Install]` with `WantedBy=tycho-session.target`.
+  5. **Self-test verifier (`components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh`, executable `chmod +x`) & `components/display-wallpaper/README.md`:**
+     - `--self-test` validates `display-wallpaper.conf`, `outputs.toml` (including `32:9` `5120`, `21:9` `3440`, `16:9` `1920`/`2560`, `physical_px`, `refresh_mhz`, `scale`), `tycho-wallpaper.service`, `bash -n` and zero-eval/zero-python checks, `--dry-run` in solid-color and image modes, exit `2` on invalid mode/hex color/unknown flag, exit `1` on missing image file or missing wallpaper binary, and live mock `swaybg` `exec` argv capture (including image paths containing spaces).
+     - `README.md` documents `wlr-layer-shell` background layer, multi-aspect `outputs.toml` schema alignment with `tycho-compositor`, slot overrides, install paths, and `--self-test`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - No other component directories are modified.
+
+Drops: none
+
+Tests:
+  - `display_wallpaper_self_test`: run `components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh --self-test` -> exits `0`, verifying configs, `outputs.toml`, systemd unit, `--dry-run`, invalid input exit `2`, missing image/binary exit `1`, and mock `swaybg` `exec` argv with spaced paths.
+
+[POST_GATE]
+rktb --path . audit --strict && components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/display-wallpaper/systemd/tycho-wallpaper.service && grep -qE '5120' components/display-wallpaper/config/outputs.toml
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3S: Integrate `input-config` (Declarative XKB, Repeat Rate, `libinput`, and Optional `fcitx5` IME)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3S: Implement `input-config` declarative configuration (`input.conf`), `tycho-input-apply` validator/env-propagator/optional non-blocking `fcitx5` launcher, systemd user unit, README, and `--self-test` verifier (`FEAT-0009`, `TASK-0019`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/input-config/README.md (NEW)
+  - components/input-config/config/input.conf (NEW)
+  - components/input-config/systemd/tycho-input.service (NEW)
+  - components/input-config/bin/tycho-input-apply (NEW)
+  - components/input-config/bin/tycho-input-verify.sh (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:64,90,114 (input-config role: XKB, repeat rate, libinput accel/sensitivity, optional fcitx5 IME)
+  - .rocket/components/input-config.toml:1-39 (component metadata and FEAT-0009/TASK-0019)
+  - components/session-entry/systemd/tycho-session.target:1-5 (session target binding convention)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT use Python (`python`/`python3`) or `eval` in any script. Do NOT hardcode `/home/...`, `swaymsg`, or `COSMIC` commands. Do not modify `.rocket/*`, `.tracker/*`, `components/input-config/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide a single declarative input configuration contract for XKB layout/variant/options, keyboard repeat timing, `libinput` pointer/touchpad parameters, and optional `fcitx5` Wayland IME activation, propagating validated session environment variables cleanly to `systemd --user` and D-Bus.
+
+Contract & Behavior:
+  1. **Declarative configuration (`components/input-config/config/input.conf`):**
+     - Install target documented in header comments: `/etc/tycho/input.conf` (overridable by `$XDG_CONFIG_HOME/tycho/input.conf`, `~/.config/tycho/input.conf`, `TYCHO_INPUT_CONFIG`, and explicit env vars).
+     - Defines defaults:
+       - `TYCHO_XKB_RULES="evdev"`
+       - `TYCHO_XKB_MODEL="pc105"`
+       - `TYCHO_XKB_LAYOUT="us"`
+       - `TYCHO_XKB_VARIANT=""`
+       - `TYCHO_XKB_OPTIONS=""`
+       - `TYCHO_KB_REPEAT_DELAY_MS="300"`
+       - `TYCHO_KB_REPEAT_RATE="30"`
+       - `TYCHO_POINTER_ACCEL_PROFILE="flat"` (`flat` | `adaptive`)
+       - `TYCHO_POINTER_ACCEL_SPEED="0.0"` (decimal in `[-1.0, 1.0]`)
+       - `TYCHO_POINTER_NATURAL_SCROLL="0"` (`0` | `1`)
+       - `TYCHO_TOUCHPAD_TAP_TO_CLICK="1"` (`0` | `1`)
+       - `TYCHO_IME_ENABLE="0"` (`0` | `1`)
+       - `TYCHO_IME_BACKEND="fcitx5"` (`fcitx5` | `none`)
+  2. **Input session applier (`components/input-config/bin/tycho-input-apply`, executable `chmod +x`):**
+     - Supports `--dry-run`, `--no-systemd`, `--print-env`, `--help`/`-h`, and rejects unknown flags with exit `2`.
+     - Parses allowlisted `KEY=VALUE` lines safely (no `eval` or arbitrary `source`).
+     - Strictly validates inputs (exiting `2` with actionable stderr on invalid values):
+       - `TYCHO_XKB_LAYOUT` non-empty;
+       - `TYCHO_KB_REPEAT_DELAY_MS` and `TYCHO_KB_REPEAT_RATE` positive integers (`^[1-9][0-9]*$`);
+       - `TYCHO_POINTER_ACCEL_PROFILE` in `flat|adaptive`;
+       - `TYCHO_POINTER_ACCEL_SPEED` finite decimal matching `^-?[0-9]+(\.[0-9]+)?$` within `-1.0 <= v <= 1.0` (verified with `awk`, zero Python);
+       - `TYCHO_POINTER_NATURAL_SCROLL`, `TYCHO_TOUCHPAD_TAP_TO_CLICK`, and `TYCHO_IME_ENABLE` in `0|1`;
+       - `TYCHO_IME_BACKEND` in `fcitx5|none`.
+     - Builds exported session environment variables:
+       - Always sets `XKB_DEFAULT_RULES`, `XKB_DEFAULT_MODEL`, `XKB_DEFAULT_LAYOUT` (and `XKB_DEFAULT_VARIANT` / `XKB_DEFAULT_OPTIONS` when non-empty).
+       - Always sets `TYCHO_KB_REPEAT_DELAY_MS`, `TYCHO_KB_REPEAT_RATE`, `TYCHO_POINTER_ACCEL_PROFILE`, `TYCHO_POINTER_ACCEL_SPEED`, `TYCHO_POINTER_NATURAL_SCROLL`, `TYCHO_TOUCHPAD_TAP_TO_CLICK`.
+       - When `TYCHO_IME_ENABLE=1` and `TYCHO_IME_BACKEND=fcitx5`: also sets `QT_IM_MODULE=fcitx`, `XMODIFIERS=@im=fcitx`, `SDL_IM_MODULE=fcitx` (documenting Wayland GTK 4 native `zwp_text_input_v3` rather than forcing `GTK_IM_MODULE`).
+     - In `--dry-run` mode: prints resolved `KEY=VALUE` lines and `ime_cmd=<cmd or none>` and exits `0` without launching IME daemons or calling `systemctl`/`dbus-update-activation-environment`.
+     - In live mode:
+       - Unless `--no-systemd` or `TYCHO_INPUT_NO_SYSTEMD=1`, propagates exported keys via `${TYCHO_SYSTEMCTL_BIN:-systemctl} --user import-environment <KEYS...>` and `${TYCHO_DBUS_UPDATE_BIN:-dbus-update-activation-environment} --systemd <KEY=VAL...>`.
+       - When `TYCHO_IME_ENABLE=1` and `TYCHO_IME_BACKEND=fcitx5`: verifies `${TYCHO_FCITX5_BIN:-fcitx5}` is executable/resolvable (exit `1` with clear stderr if missing), spawns `"$FCITX5_BIN" -d </dev/null >/dev/null 2>&1 &`, performs a bounded startup check (`0.1s`, propagating non-zero early exit without hanging `Type=oneshot` or stdout capture).
+       - When `--print-env` is given, prints each resolved `KEY=VALUE` line to stdout.
+  3. **Systemd user service (`components/input-config/systemd/tycho-input.service`):**
+     - `[Unit]` with `Description=Project-Tycho Input & Keymap Configuration Init`, `PartOf=tycho-session.target`, `After=tycho-session.target`.
+     - `[Service]` with `Type=oneshot`, `RemainAfterExit=yes`, `ExecStart=/usr/bin/tycho-input-apply`.
+     - `[Install]` with `WantedBy=tycho-session.target`.
+  4. **Self-test verifier (`components/input-config/bin/tycho-input-verify.sh`, executable `chmod +x`) & `components/input-config/README.md`:**
+     - `--self-test` validates `input.conf`, `tycho-input.service`, `bash -n`, zero-eval/zero-python checks, `--dry-run` (default IME off and IME on), exit `2` for out-of-range `TYCHO_POINTER_ACCEL_SPEED` (`1.5`, `-1.5`), invalid profile, invalid repeat rate (`0`), and unknown flag, mock `systemctl`/`dbus-update-activation-environment` live propagation, and foreground-blocking mock `fcitx5` non-blocking activation (`< 3s`) plus missing `fcitx5` exit `1`.
+     - `README.md` documents XKB, `libinput`, optional `fcitx5` Wayland IME behavior, `tycho-control` config integration, install paths, and `--self-test`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - No other component directories are modified.
+
+Drops: none
+
+Tests:
+  - `input_config_self_test`: run `components/input-config/bin/tycho-input-verify.sh --self-test` -> exits `0`, verifying config/service invariants, validation rejections, env propagation, and non-blocking `fcitx5` activation + missing-binary error.
+
+[POST_GATE]
+rktb --path . audit --strict && components/input-config/bin/tycho-input-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/input-config/systemd/tycho-input.service && grep -qE '^TYCHO_POINTER_ACCEL_PROFILE="flat"$' components/input-config/config/input.conf
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3T: Integrate `desktop-compat` (XWayland DPI/GLAMOR, Dark-Mode/Cursor/Font Stack & `xdg-mime` Defaults)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3T: Implement `desktop-compat` declarative config, `tycho-mimeapps.list`, `60-tycho-fonts.conf`, `tycho-desktop-compat-init` session env & portal settings applier, systemd user unit, README, and `--self-test` verifier (`FEAT-0004`, `FEAT-0005`, `TASK-0018`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/desktop-compat/README.md (NEW)
+  - components/desktop-compat/config/desktop-compat.conf (NEW)
+  - components/desktop-compat/config/tycho-mimeapps.list (NEW)
+  - components/desktop-compat/config/60-tycho-fonts.conf (NEW)
+  - components/desktop-compat/systemd/tycho-desktop-compat.service (NEW)
+  - components/desktop-compat/bin/tycho-desktop-compat-init (NEW)
+  - components/desktop-compat/bin/tycho-desktop-compat-verify.sh (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:65,91,104 (desktop-compat role: XWayland + GLAMOR, cursor/GTK/Qt dark-mode, zero animations, fonts, xdg-mime)
+  - .rocket/components/desktop-compat.toml:1-52 (component metadata and FEAT-0004/FEAT-0005/TASK-0018)
+  - components/session-entry/systemd/tycho-session.target:1-5 (session target binding convention)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT use Python (`python`/`python3`) or `eval` in any script. Do NOT hardcode `/home/...`, `sway`, or `COSMIC` app IDs/paths. Do not modify `.rocket/*`, `.tracker/*`, `components/desktop-compat/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide unified graphical and gaming compatibility across Wayland-native GTK/Qt/SDL/Electron/Firefox apps and optional XWayland + GLAMOR clients (`Steam`/`Proton`/legacy X11), enforcing Tycho's dark-mode preference, zero-animation GTK setting, cursor sizing, fontconfig fallbacks, and `XDG_CURRENT_DESKTOP=Tycho` MIME defaults.
+
+Contract & Behavior:
+  1. **Declarative configuration (`components/desktop-compat/config/desktop-compat.conf`):**
+     - Install target documented in header comments: `/etc/tycho/desktop-compat.conf` (overridable by `$XDG_CONFIG_HOME/tycho/desktop-compat.conf`, `~/.config/tycho/desktop-compat.conf`, `TYCHO_DESKTOP_COMPAT_CONFIG`, and explicit env vars).
+     - Defines defaults:
+       - `TYCHO_XWAYLAND_ENABLE="1"` (`0` | `1`)
+       - `TYCHO_XWAYLAND_DPI="96"` (positive integer; `96` at 1x, `192` at 2x)
+       - `TYCHO_CURSOR_THEME="Adwaita"`
+       - `TYCHO_CURSOR_SIZE="24"` (positive integer)
+       - `TYCHO_COLOR_SCHEME="prefer-dark"` (`prefer-dark` | `prefer-light` | `default`)
+       - `TYCHO_GTK_THEME="Adwaita-dark"`
+       - `TYCHO_QT_QPA_PLATFORMTHEME="gtk3"`
+       - `TYCHO_ENABLE_ANIMATIONS="0"` (`0` | `1`)
+  2. **Desktop-scoped MIME defaults (`components/desktop-compat/config/tycho-mimeapps.list`):**
+     - Install target documented in header comments: `/etc/xdg/tycho-mimeapps.list` (automatically matched by `xdg-mime` / GLib / Qt when `XDG_CURRENT_DESKTOP=Tycho`; user overrides live in `~/.config/mimeapps.list`).
+     - Contains `[Default Applications]` with clean, slot-overridable standard XDG `.desktop` entries for `text/html`, `x-scheme-handler/http`, `x-scheme-handler/https`, `inode/directory`, `application/pdf`, `image/png`, `image/jpeg`, and `text/plain` (zero hardcoded user paths or Sway/COSMIC IDs).
+  3. **Fontconfig defaults (`components/desktop-compat/config/60-tycho-fonts.conf`):**
+     - Install target documented in header comments: `/etc/fonts/conf.d/60-tycho-fonts.conf`.
+     - Valid XML `<fontconfig>` snippet defining clean `sans-serif`, `serif`, and `monospace` `<alias>` preference stacks (`Noto Sans`/`DejaVu Sans`, `Noto Serif`/`DejaVu Serif`, `JetBrains Mono`/`DejaVu Sans Mono`) and crisp RGB/slight hinting defaults.
+  4. **Compatibility initializer (`components/desktop-compat/bin/tycho-desktop-compat-init`, executable `chmod +x`):**
+     - Supports `--dry-run`, `--no-systemd`, `--no-gsettings`, `--print-env`, `--help`/`-h`, and rejects unknown flags with exit `2`.
+     - Parses allowlisted `KEY=VALUE` lines safely (no `eval` or arbitrary `source`).
+     - Validates `TYCHO_XWAYLAND_ENABLE` and `TYCHO_ENABLE_ANIMATIONS` in `0|1`, `TYCHO_XWAYLAND_DPI` and `TYCHO_CURSOR_SIZE` as positive integers (`^[1-9][0-9]*$`), `TYCHO_COLOR_SCHEME` in `prefer-dark|prefer-light|default`, and non-empty `TYCHO_CURSOR_THEME`, exiting `2` on invalid values.
+     - Computes exported toolkit/Wayland/XWayland environment variables:
+       - `XCURSOR_THEME`, `XCURSOR_SIZE`
+       - `QT_QPA_PLATFORM=wayland;xcb` (and `QT_QPA_PLATFORMTHEME` when non-empty)
+       - `SDL_VIDEODRIVER=wayland`, `MOZ_ENABLE_WAYLAND=1`, `ELECTRON_OZONE_PLATFORM_HINT=auto`
+       - `GTK_THEME` (when `TYCHO_GTK_THEME` is non-empty)
+       - `TYCHO_XWAYLAND_ENABLE`, `TYCHO_XWAYLAND_DPI`
+     - In `--dry-run` mode: prints resolved `KEY=VALUE` lines and planned `gsettings` commands (when `--no-gsettings` is not set) and exits `0` without calling `gsettings`, `systemctl`, or `dbus-update-activation-environment`.
+     - In live mode:
+       - Unless `--no-gsettings` or `TYCHO_DESKTOP_COMPAT_NO_GSETTINGS=1`: if `${TYCHO_GSETTINGS_BIN:-gsettings}` is executable/resolvable, applies `org.gnome.desktop.interface` keys `color-scheme`, `cursor-theme`, `cursor-size`, `gtk-theme` (if non-empty), and `enable-animations` (`false` when `TYCHO_ENABLE_ANIMATIONS=0`, `true` when `1`).
+       - Unless `--no-systemd` or `TYCHO_DESKTOP_COMPAT_NO_SYSTEMD=1`: propagates exported keys via `${TYCHO_SYSTEMCTL_BIN:-systemctl} --user import-environment <KEYS...>` and `${TYCHO_DBUS_UPDATE_BIN:-dbus-update-activation-environment} --systemd <KEY=VAL...>`.
+       - When `--print-env` is given, prints each resolved `KEY=VALUE` line to stdout.
+  5. **Systemd user service (`components/desktop-compat/systemd/tycho-desktop-compat.service`):**
+     - `[Unit]` with `Description=Project-Tycho XWayland, Theming & MIME Compatibility Init`, `PartOf=tycho-session.target`, `After=tycho-session.target`.
+     - `[Service]` with `Type=oneshot`, `RemainAfterExit=yes`, `ExecStart=/usr/bin/tycho-desktop-compat-init`.
+     - `[Install]` with `WantedBy=tycho-session.target`.
+  6. **Self-test verifier (`components/desktop-compat/bin/tycho-desktop-compat-verify.sh`, executable `chmod +x`) & `components/desktop-compat/README.md`:**
+     - `--self-test` validates `desktop-compat.conf`, `tycho-mimeapps.list`, `60-tycho-fonts.conf` (structural XML checks plus `xmllint --noout` if installed), `tycho-desktop-compat.service`, `bash -n`, zero-eval/zero-python checks, `--dry-run`, exit `2` on invalid color scheme/DPI/cursor size/unknown flag, and live mock `gsettings` + `systemctl` + `dbus-update-activation-environment` invocations verifying `color-scheme prefer-dark`, `enable-animations false`, `XCURSOR_SIZE=24`, and `QT_QPA_PLATFORM=wayland;xcb`.
+     - `README.md` documents XWayland + GLAMOR (`tycho-compositor --xwayland`), HiDPI `Xft/DPI`, GTK/Qt/SDL/Electron Wayland env vars, dark-mode & zero-animation portal settings, fontconfig, `tycho-mimeapps.list`, install paths, and `--self-test`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - No other component directories are modified.
+
+Drops: none
+
+Tests:
+  - `desktop_compat_self_test`: run `components/desktop-compat/bin/tycho-desktop-compat-verify.sh --self-test` -> exits `0`, verifying configs, MIME list, fontconfig XML, systemd unit, `--dry-run`, validation rejections, and mock `gsettings`/`systemctl`/`dbus-update-activation-environment` calls.
+
+[POST_GATE]
+rktb --path . audit --strict && components/desktop-compat/bin/tycho-desktop-compat-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/desktop-compat/systemd/tycho-desktop-compat.service && grep -qE '^\[Default Applications\]$' components/desktop-compat/config/tycho-mimeapps.list && grep -qE '<fontconfig>' components/desktop-compat/config/60-tycho-fonts.conf
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

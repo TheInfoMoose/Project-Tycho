@@ -1,31 +1,27 @@
 # Written by phased-step.sh new-phase from the plan's Up Next table.
 # Regenerated every phase; edits here are lost.
-phase = "3B"
+phase = "3C"
 
 [[queue]]
-step = "3H"
-item = "TASK-0087"
+step = "3O"
+item = "TASK-0094"
 
 [[queue]]
-step = "3I"
-item = "TASK-0088"
+step = "3P"
+item = "TASK-0095"
 
 [[queue]]
-step = "3J"
-item = "TASK-0089"
+step = "3Q"
+item = "TASK-0096"
 
 [[queue]]
-step = "3K"
-item = "TASK-0090"
+step = "3R"
+item = "TASK-0097"
 
 [[queue]]
-step = "3L"
-item = "TASK-0091"
+step = "3S"
+item = "TASK-0098"
 
 [[queue]]
-step = "3M"
-item = "TASK-0092"
-
-[[queue]]
-user = "3N"
-title = "Provision libgtk4-layer-shell-dev (gtk4-layer-shell-0.pc) on host and in Orrery trixie agent container, and pre-fetch gtk4 + gtk4-layer-shell Rust crates into ~/.cargo/registry for offline Phase 3C/4 builds (FEAT-0016)"
+step = "3T"
+item = "TASK-0099"
