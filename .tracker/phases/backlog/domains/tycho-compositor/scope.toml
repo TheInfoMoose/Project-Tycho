@@ -54,9 +54,30 @@ status = "pending"
 severity = "low"
 created_at = "2026-12-07T01:26:09Z"
 
+[[items.bugs]]
+id = "BUG-0046"
+title = "Call notify_idle_activity() when zwlr_virtual_pointer_v1 dispatches axis frames"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T04:33:08Z"
+
+[[items.bugs]]
+id = "BUG-0047"
+title = "Defer DRM confirm_pending_session_lock() until DrmEvent::VBlank after blackout flip"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T04:33:09Z"
+
 [[items.tasks]]
 id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
 status = "pending"
 severity = "low"
 created_at = "2026-12-07T01:26:10Z"
+
+[[items.tasks]]
+id = "TASK-0073"
+title = "Log/expose XWayland DISPLAY number, guard duplicate spawn_xwayland, and wire X11<->Wayland selection bridge"
+status = "pending"
+severity = "low"
+created_at = "2026-12-07T04:33:08Z"

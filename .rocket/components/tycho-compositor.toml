@@ -44,7 +44,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "FEAT-0023"
 title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "FEAT-0024"
@@ -99,9 +99,44 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0037"
 title = "Clear on_demand_layer_focus when IPC FocusWindow or window-targeting apply_action targets the already-focused window"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0041"
+title = "Fix XWayland map_window_request <-> surface_associated deadlock so managed X11 windows map"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0042"
+title = "Clear seat pointer focus, active touch contacts, and suppressed input state on ext-session-lock-v1 lock"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0043"
+title = "Evict dead LockSurface entries and request blackout redraw when locker client disconnects"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0044"
+title = "Invoke Window::on_commit() for override-redirect X11 windows and preserve their top z-order"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0045"
+title = "Sync floating X11 configure_request geometry into WorkspaceSet (clamping >= 1) and clean up X11 state on disconnect"
 status = "pending"
 
 [[external_tasks]]
 external_id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0072"
+title = "Add XWayland lifecycle tests covering managed window mapping, floating configure, override-redirect, and disconnect"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0073"
+title = "Log/expose XWayland DISPLAY number, guard duplicate spawn_xwayland, and wire X11<->Wayland selection bridge"
 status = "pending"

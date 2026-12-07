@@ -2,11 +2,11 @@
 id = "BUG-0037"
 type = "bug"
 title = "Clear on_demand_layer_focus when IPC FocusWindow or window-targeting apply_action targets the already-focused window"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T01:26:09Z"
-updated_at = "2026-12-07T01:26:10Z"
+updated_at = "2026-12-07T04:34:39Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "b6b8f41"
+summary = "Fixed in STEP 2L (13e7e006): focus_window_requested + apply_action/poll_ipc clear on_demand_layer_focus; verified by ipc_same_window_focus_and_action_clear_on_demand_layer_focus."

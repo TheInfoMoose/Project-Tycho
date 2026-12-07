@@ -75,14 +75,49 @@ created_at = "2026-12-06T23:00:50Z"
 [[items.bugs]]
 id = "BUG-0037"
 title = "Clear on_demand_layer_focus when IPC FocusWindow or window-targeting apply_action targets the already-focused window"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T01:26:09Z"
+
+[[items.bugs]]
+id = "BUG-0041"
+title = "Fix XWayland map_window_request <-> surface_associated deadlock so managed X11 windows map"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T04:33:01Z"
+
+[[items.bugs]]
+id = "BUG-0042"
+title = "Clear seat pointer focus, active touch contacts, and suppressed input state on ext-session-lock-v1 lock"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T04:33:03Z"
+
+[[items.bugs]]
+id = "BUG-0043"
+title = "Evict dead LockSurface entries and request blackout redraw when locker client disconnects"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T04:33:04Z"
+
+[[items.bugs]]
+id = "BUG-0044"
+title = "Invoke Window::on_commit() for override-redirect X11 windows and preserve their top z-order"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T04:33:05Z"
+
+[[items.bugs]]
+id = "BUG-0045"
+title = "Sync floating X11 configure_request geometry into WorkspaceSet (clamping >= 1) and clean up X11 state on disconnect"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T04:33:06Z"
 
 [[items.features]]
 id = "FEAT-0023"
 title = "Minimal Smithay DRM/KMS + nested winit backend, xdg-shell, wlr-layer-shell, tycho-tiler instant-snap integration, and Unix-socket IPC"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
@@ -113,3 +148,10 @@ title = "Pre-cache smithay/xwayland transitive crates (encoding_rs, scopeguard) 
 status = "closed"
 severity = "high"
 created_at = "2026-12-07T03:20:07Z"
+
+[[items.tasks]]
+id = "TASK-0072"
+title = "Add XWayland lifecycle tests covering managed window mapping, floating configure, override-redirect, and disconnect"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T04:33:07Z"

@@ -27,7 +27,7 @@ external_id = "FEAT-0006"
 
 [[external_tasks]]
 external_id = "STEPS-desktop"
-title = "Completed 16 implementation steps"
+title = "Completed 21 implementation steps"
 status = "complete"
 
 [[external_tasks]]
@@ -63,9 +63,4 @@ status = "pending"
 [[external_tasks]]
 external_id = "TASK-0045"
 title = "Replace hardcoded /srv/devshare/Project-Tycho path in README.md with relative ."
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0064"
-title = "Repair Project-Tycho phase-staging infrastructure (phased-step.sh, neon-dispatch, phase.toml, component registry)"
 status = "pending"
