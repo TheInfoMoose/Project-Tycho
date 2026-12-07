@@ -146,14 +146,21 @@ if [[ -e "$GREETER_SOCK" && ! -S "$GREETER_SOCK" ]]; then
     exit 1
 fi
 
+PREEXISTING_GREETER_SOCK_ID=""
+if [[ -S "$GREETER_SOCK" ]]; then
+    PREEXISTING_GREETER_SOCK_ID="$(stat -c '%d:%i' -- "$GREETER_SOCK" 2>/dev/null || true)"
+fi
+
 "$TYCHO_GREETER_COMPOSITOR" --backend "$TYCHO_GREETER_BACKEND" --socket "$GREETER_SOCK" &
 COMPOSITOR_PID=$!
 
 DISCOVERED_DISPLAY=""
+USED_WAIT_READY_PID=0
 
 if [[ -n "$TYCHO_GREETER_SESSION_CLI" ]] && command -v "$TYCHO_GREETER_SESSION_CLI" >/dev/null 2>&1; then
+    USED_WAIT_READY_PID=1
     timeout_ms=$((TYCHO_GREETER_TIMEOUT_SECS * 1000))
-    if ! raw_display="$("$TYCHO_GREETER_SESSION_CLI" wait-ready --socket "$GREETER_SOCK" --timeout-ms "$timeout_ms")"; then
+    if ! raw_display="$("$TYCHO_GREETER_SESSION_CLI" wait-ready --socket "$GREETER_SOCK" --pid "$COMPOSITOR_PID" --timeout-ms "$timeout_ms")"; then
         echo "tycho-greeter-session: $TYCHO_GREETER_SESSION_CLI wait-ready failed" >&2
         exit 1
     fi
@@ -202,7 +209,19 @@ if ! kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
     echo "tycho-greeter-session: compositor exited unexpectedly after readiness check" >&2
     exit 1
 fi
-OWNED_GREETER_SOCK=1
+
+if [[ "$USED_WAIT_READY_PID" -eq 1 ]]; then
+    OWNED_GREETER_SOCK=1
+elif [[ -z "$PREEXISTING_GREETER_SOCK_ID" ]]; then
+    if [[ -S "$GREETER_SOCK" && ! -L "$GREETER_SOCK" ]]; then
+        OWNED_GREETER_SOCK=1
+    fi
+elif [[ -S "$GREETER_SOCK" && ! -L "$GREETER_SOCK" ]]; then
+    current_greeter_sock_id="$(stat -c '%d:%i' -- "$GREETER_SOCK" 2>/dev/null || true)"
+    if [[ -n "$current_greeter_sock_id" && "$current_greeter_sock_id" != "$PREEXISTING_GREETER_SOCK_ID" ]]; then
+        OWNED_GREETER_SOCK=1
+    fi
+fi
 
 export WAYLAND_DISPLAY="$DISCOVERED_DISPLAY"
 export TYCHO_COMPOSITOR_SOCK="$GREETER_SOCK"

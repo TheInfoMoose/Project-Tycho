@@ -1,6 +1,8 @@
+use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -101,14 +103,112 @@ pub enum IpcClientError {
     Timeout,
     #[error("compositor exited before becoming ready: {0}")]
     CompositorExited(String),
+    #[error("IPC socket path `{0}` is already in use or is not a Unix socket")]
+    SocketInUse(PathBuf),
+    #[error("IPC peer PID mismatch: expected {expected}, got {actual}")]
+    PeerPidMismatch { expected: u32, actual: u32 },
 }
 
-fn send_request_with_timeout(
+/// Checks that `socket_path` is not currently held by a live listener or occupied by a
+/// symlink/non-socket entry, without unlinking anything on disk.
+///
+/// Returns `Ok(())` if the path does not exist or is a stale Unix socket (`ConnectionRefused`).
+pub fn ensure_socket_not_in_use(socket_path: &Path) -> Result<(), IpcClientError> {
+    let meta = match fs::symlink_metadata(socket_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(IpcClientError::Io(err)),
+    };
+
+    if !meta.file_type().is_socket() {
+        return Err(IpcClientError::SocketInUse(socket_path.to_path_buf()));
+    }
+
+    match UnixStream::connect(socket_path) {
+        Ok(_) => Err(IpcClientError::SocketInUse(socket_path.to_path_buf())),
+        Err(err) if err.kind() == ErrorKind::ConnectionRefused => Ok(()),
+        Err(err) => Err(IpcClientError::Io(err)),
+    }
+}
+
+/// Checks whether a process with the given `pid` is currently alive using `kill(pid, 0)`.
+///
+/// Returns `Ok(())` if the process exists (including when `EPERM` indicates insufficient
+/// permissions to signal it), or `Err(...)` if `pid` is invalid (`0`/overflow) or no longer exists.
+pub fn is_process_alive(pid: u32) -> Result<(), String> {
+    if pid == 0 {
+        return Err("invalid PID 0".to_string());
+    }
+    let raw_pid =
+        libc::pid_t::try_from(pid).map_err(|_| format!("invalid PID {pid}: out of pid_t range"))?;
+
+    // SAFETY: `kill(pid, 0)` performs existence/permission checking only and sends no signal.
+    let rc = unsafe { libc::kill(raw_pid, 0) };
+    if rc == 0 {
+        return Ok(());
+    }
+
+    let err = io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::EPERM) => Ok(()),
+        Some(libc::ESRCH) => Err(format!("process {pid} is no longer running")),
+        _ => Err(format!("failed to inspect process {pid}: {err}")),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn peer_pid(stream: &UnixStream) -> Result<u32, IpcClientError> {
+    use std::mem::size_of;
+    use std::os::fd::AsRawFd;
+
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+
+    // SAFETY: `cred` is a valid mutable `libc::ucred` buffer of size `len`, and `stream` owns a
+    // valid open Unix domain socket file descriptor.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast::<libc::c_void>(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(IpcClientError::Io(io::Error::last_os_error()));
+    }
+    if len != size_of::<libc::ucred>() as libc::socklen_t || cred.pid <= 0 {
+        return Err(IpcClientError::Io(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("SO_PEERCRED returned invalid peer PID {}", cred.pid),
+        )));
+    }
+    Ok(cred.pid as u32)
+}
+
+fn send_request_with_timeout_and_pid(
     socket_path: &Path,
     command: IpcCommand,
     io_timeout: Duration,
+    expected_pid: Option<u32>,
 ) -> Result<IpcResponse, IpcClientError> {
     let mut stream = UnixStream::connect(socket_path)?;
+
+    #[cfg(target_os = "linux")]
+    if let Some(expected) = expected_pid {
+        let actual = peer_pid(&stream)?;
+        if actual != expected {
+            return Err(IpcClientError::PeerPidMismatch { expected, actual });
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = expected_pid;
+
     stream.set_read_timeout(Some(io_timeout))?;
     stream.set_write_timeout(Some(io_timeout))?;
 
@@ -144,6 +244,14 @@ fn send_request_with_timeout(
     Ok(serde_json::from_str(frame)?)
 }
 
+fn send_request_with_timeout(
+    socket_path: &Path,
+    command: IpcCommand,
+    io_timeout: Duration,
+) -> Result<IpcResponse, IpcClientError> {
+    send_request_with_timeout_and_pid(socket_path, command, io_timeout, None)
+}
+
 /// Sends a single newline-delimited JSON v1 request to `socket_path` and parses the response.
 pub fn send_request(
     socket_path: &Path,
@@ -153,12 +261,14 @@ pub fn send_request(
 }
 
 /// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string,
-/// invoking `check_alive` before each poll attempt and once more after readiness is observed.
+/// optionally requiring the Unix socket peer PID (`SO_PEERCRED` on Linux) to match `expected_pid`.
 ///
-/// Returns `Err(IpcClientError::CompositorExited(_))` immediately if `check_alive` fails, or
-/// `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
-pub fn wait_for_compositor_ready_while<F>(
+/// Invokes `check_alive` before each poll attempt, after any peer-PID mismatch, and once more
+/// after readiness is observed. Returns `Err(IpcClientError::CompositorExited(_))` immediately if
+/// `check_alive` fails, or `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness.
+pub fn wait_for_compositor_ready_for_pid<F>(
     socket_path: &Path,
+    expected_pid: Option<u32>,
     timeout: Duration,
     poll_interval: Duration,
     mut check_alive: F,
@@ -179,20 +289,32 @@ where
             .min(DEFAULT_IO_TIMEOUT)
             .max(Duration::from_millis(1));
 
-        if let Ok(IpcResponse::Ok {
-            payload: IpcPayload::State(snapshot),
-            ..
-        }) = send_request_with_timeout(socket_path, IpcCommand::GetState, io_timeout)
-        {
-            if let Some(display) = snapshot.wayland_display {
-                let trimmed = display.trim();
-                if !trimmed.is_empty() {
-                    if let Err(reason) = check_alive() {
-                        return Err(IpcClientError::CompositorExited(reason));
+        match send_request_with_timeout_and_pid(
+            socket_path,
+            IpcCommand::GetState,
+            io_timeout,
+            expected_pid,
+        ) {
+            Ok(IpcResponse::Ok {
+                payload: IpcPayload::State(snapshot),
+                ..
+            }) => {
+                if let Some(display) = snapshot.wayland_display {
+                    let trimmed = display.trim();
+                    if !trimmed.is_empty() {
+                        if let Err(reason) = check_alive() {
+                            return Err(IpcClientError::CompositorExited(reason));
+                        }
+                        return Ok(trimmed.to_string());
                     }
-                    return Ok(trimmed.to_string());
                 }
             }
+            Err(IpcClientError::PeerPidMismatch { .. }) => {
+                if let Err(reason) = check_alive() {
+                    return Err(IpcClientError::CompositorExited(reason));
+                }
+            }
+            _ => {}
         }
 
         let after = Instant::now();
@@ -206,6 +328,23 @@ where
     }
 }
 
+/// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string,
+/// invoking `check_alive` before each poll attempt and once more after readiness is observed.
+///
+/// Returns `Err(IpcClientError::CompositorExited(_))` immediately if `check_alive` fails, or
+/// `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
+pub fn wait_for_compositor_ready_while<F>(
+    socket_path: &Path,
+    timeout: Duration,
+    poll_interval: Duration,
+    check_alive: F,
+) -> Result<String, IpcClientError>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    wait_for_compositor_ready_for_pid(socket_path, None, timeout, poll_interval, check_alive)
+}
+
 /// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string.
 ///
 /// Returns `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
@@ -214,7 +353,7 @@ pub fn wait_for_compositor_ready(
     timeout: Duration,
     poll_interval: Duration,
 ) -> Result<String, IpcClientError> {
-    wait_for_compositor_ready_while(socket_path, timeout, poll_interval, || Ok(()))
+    wait_for_compositor_ready_for_pid(socket_path, None, timeout, poll_interval, || Ok(()))
 }
 
 #[cfg(test)]
@@ -407,5 +546,177 @@ mod tests {
 
         server.join().expect("mock IPC server thread panicked");
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn wait_for_compositor_ready_for_pid_rejects_foreign_peer_and_succeeds_for_matching_pid() {
+        use std::process::Command;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let temp_dir = unique_temp_dir("ipc-peercred");
+        let sock_path = temp_dir.join("compositor.sock");
+        let listener = UnixListener::bind(&sock_path).expect("failed to bind mock Unix socket");
+        listener
+            .set_nonblocking(true)
+            .expect("failed to set nonblocking listener");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                        let mut reader =
+                            BufReader::new(stream.try_clone().expect("clone stream failed"));
+                        let mut line = String::new();
+                        let Ok(n) = reader.read_line(&mut line) else {
+                            continue;
+                        };
+                        if n == 0 {
+                            // Client dropped connection immediately on SO_PEERCRED mismatch.
+                            continue;
+                        }
+                        let req: IpcRequest =
+                            serde_json::from_str(line.trim()).expect("invalid IpcRequest JSON");
+                        assert_eq!(req.version, IPC_PROTOCOL_VERSION);
+                        assert_eq!(req.command, IpcCommand::GetState);
+
+                        let resp = IpcResponse::Ok {
+                            version: IPC_PROTOCOL_VERSION,
+                            payload: IpcPayload::State(CompositorStateSnapshot {
+                                active_workspace: 1,
+                                workspace_count: 9,
+                                focused_window: None,
+                                focused_app_id: None,
+                                output_width: 5120,
+                                output_height: 1440,
+                                caps_lock: false,
+                                num_lock: false,
+                                locked: false,
+                                wayland_display: Some("wayland-4".to_string()),
+                            }),
+                        };
+                        let mut encoded =
+                            serde_json::to_vec(&resp).expect("serialize response failed");
+                        encoded.push(b'\n');
+                        let _ = stream.write_all(&encoded);
+                        let _ = stream.flush();
+                    }
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(err) => panic!("mock IPC server accept failed: {err}"),
+                }
+            }
+        });
+
+        // 1. Matching PID (this test process) succeeds and reads wayland-4.
+        let display = wait_for_compositor_ready_for_pid(
+            &sock_path,
+            Some(std::process::id()),
+            Duration::from_secs(2),
+            Duration::from_millis(10),
+            || Ok(()),
+        )
+        .expect("expected readiness to succeed for matching peer PID");
+        assert_eq!(display, "wayland-4");
+
+        // 2. Foreign expected PID (delayed-exit child) must NOT accept GetState from this process's
+        //    listener; once the child exits, wait_for_compositor_ready_for_pid fails with
+        //    CompositorExited in < 2s.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 0.1; exit 1"])
+            .spawn()
+            .expect("failed to spawn delayed-exit child");
+        let child_pid = child.id();
+
+        let started = Instant::now();
+        let err = wait_for_compositor_ready_for_pid(
+            &sock_path,
+            Some(child_pid),
+            Duration::from_secs(5),
+            Duration::from_millis(15),
+            || match child.try_wait() {
+                Ok(None) => Ok(()),
+                Ok(Some(status)) => Err(format!("exited with status {status}")),
+                Err(err) => Err(format!("failed to inspect child: {err}")),
+            },
+        )
+        .expect_err("expected foreign peer listener to be rejected until child exited");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "expected failure in <2s, took {elapsed:?}"
+        );
+        assert!(
+            matches!(err, IpcClientError::CompositorExited(_)),
+            "expected CompositorExited, got {err:?}"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        server.join().expect("mock IPC server thread panicked");
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn ensure_socket_not_in_use_handles_missing_stale_live_and_non_socket() {
+        use std::os::unix::fs::symlink;
+
+        let temp_dir = unique_temp_dir("ipc-socket-probe");
+
+        // Missing path -> Ok(())
+        let missing = temp_dir.join("missing.sock");
+        ensure_socket_not_in_use(&missing).expect("missing socket path should be allowed");
+
+        // Regular file -> SocketInUse without unlinking
+        let reg_file = temp_dir.join("regular.sock");
+        fs::write(&reg_file, "sentinel").expect("failed to write regular file");
+        let reg_err = ensure_socket_not_in_use(&reg_file)
+            .expect_err("regular file must be rejected as SocketInUse");
+        assert!(matches!(reg_err, IpcClientError::SocketInUse(_)));
+        assert!(reg_file.exists(), "regular file must not be unlinked");
+
+        // Symlink -> SocketInUse without unlinking
+        let sym_path = temp_dir.join("symlink.sock");
+        symlink(&reg_file, &sym_path).expect("failed to create symlink");
+        let sym_err = ensure_socket_not_in_use(&sym_path).expect_err("symlink must be rejected");
+        assert!(matches!(sym_err, IpcClientError::SocketInUse(_)));
+        assert!(
+            fs::symlink_metadata(&sym_path)
+                .expect("symlink metadata")
+                .file_type()
+                .is_symlink(),
+            "symlink must not be unlinked"
+        );
+
+        // Live Unix socket -> SocketInUse without unlinking
+        let live_path = temp_dir.join("live.sock");
+        let listener = UnixListener::bind(&live_path).expect("failed to bind live socket");
+        let live_err =
+            ensure_socket_not_in_use(&live_path).expect_err("live socket must be rejected");
+        assert!(matches!(live_err, IpcClientError::SocketInUse(_)));
+        assert!(live_path.exists(), "live socket must not be unlinked");
+
+        // Dropping listener leaves a stale socket -> Ok(())
+        drop(listener);
+        ensure_socket_not_in_use(&live_path).expect("stale socket should be allowed");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn is_process_alive_validates_self_zero_and_exited_child() {
+        use std::process::Command;
+
+        assert!(is_process_alive(std::process::id()).is_ok());
+        assert!(is_process_alive(0).is_err());
+
+        let mut child = Command::new("true").spawn().expect("failed to spawn true");
+        let pid = child.id();
+        let _ = child.wait();
+        assert!(is_process_alive(pid).is_err());
     }
 }

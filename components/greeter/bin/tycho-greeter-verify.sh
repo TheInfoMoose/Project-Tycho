@@ -39,7 +39,7 @@ require_pattern() {
 }
 
 run_self_test() {
-    echo "[1/6] Checking required config and PAM files..."
+    echo "[1/7] Checking required config and PAM files..."
     require_file "$GREETD_CONF"
     require_file "$REGREET_CONF"
     require_file "$PAM_CONF"
@@ -75,11 +75,11 @@ run_self_test() {
     require_pattern "$PAM_CONF" '^session[[:space:]]+.*pam_systemd\.so' 'session pam_systemd.so'
     require_pattern "$PAM_CONF" '^-session[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so[[:space:]]+auto_start' 'optional session pam_gnome_keyring.so auto_start'
 
-    echo "[2/6] Checking bash syntax..."
+    echo "[2/7] Checking bash syntax..."
     bash -n "$SESSION_BIN"
     bash -n "$VERIFY_BIN"
 
-    echo "[3/6] Verifying tycho-greeter-session --dry-run..."
+    echo "[3/7] Verifying tycho-greeter-session --dry-run..."
     local dry_out
     dry_out="$(env -u XDG_RUNTIME_DIR "$SESSION_BIN" --dry-run)"
     grep -Fq 'compositor_cmd=tycho-compositor --backend drm --socket ' <<<"$dry_out" \
@@ -91,7 +91,7 @@ run_self_test() {
     grep -Fq 'regreet_cmd=regreet --config /etc/greetd/regreet.toml' <<<"$dry_out" \
         || fail "dry-run missing regreet_cmd: $dry_out"
 
-    echo "[4/6] Verifying greeter socket safety (--dry-run, regular file, symlink, live socket)..."
+    echo "[4/7] Verifying greeter socket safety (--dry-run, regular file, symlink, live socket)..."
     local test_tmp
     test_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tycho-greeter-verify.XXXXXX")"
     local live_listener_pid=""
@@ -217,7 +217,199 @@ EOF
     wait "$live_listener_pid" 2>/dev/null || true
     live_listener_pid=""
 
-    echo "[5/6] Running end-to-end mock compositor + mock regreet lifecycle test..."
+    echo "[5/7] Verifying TYCHO_GREETER_SESSION_CLI wait-ready --pid and SO_PEERCRED live-socket protection..."
+    # 5a. Mock TYCHO_GREETER_SESSION_CLI verifying --socket, --pid "$COMPOSITOR_PID", --timeout-ms,
+    #     and live socket preservation on non-zero exit.
+    local mock_cli_runtime="$test_tmp/mock-cli-runtime"
+    mkdir -p "$mock_cli_runtime"
+    chmod 0700 "$mock_cli_runtime"
+    local mock_cli_sock="$mock_cli_runtime/tycho-greeter-compositor.sock"
+    perl -MIO::Socket::UNIX -e '
+        my $path = shift @ARGV;
+        my $srv = IO::Socket::UNIX->new(
+            Type   => SOCK_STREAM,
+            Local  => $path,
+            Listen => 5,
+        ) or die "bind $path failed: $!";
+        $SIG{TERM} = sub { unlink $path; exit 0; };
+        $SIG{INT}  = sub { unlink $path; exit 0; };
+        while (1) { select(undef, undef, undef, 1); }
+    ' "$mock_cli_sock" &
+    live_listener_pid=$!
+
+    wait_ticks=0
+    while [[ ! -S "$mock_cli_sock" && "$wait_ticks" -lt 50 ]]; do
+        sleep 0.05
+        wait_ticks=$((wait_ticks + 1))
+    done
+    [[ -S "$mock_cli_sock" ]] || fail "failed to bind mock-cli test Unix socket at $mock_cli_sock"
+
+    local mock_cli_comp="$test_tmp/mock-cli-compositor"
+    local mock_cli_comp_pid_file="$test_tmp/mock-cli-comp.pid"
+    cat >"$mock_cli_comp" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "\$$" >"$mock_cli_comp_pid_file"
+sleep 0.5
+exit 1
+EOF
+    chmod +x "$mock_cli_comp"
+
+    local mock_session_cli="$test_tmp/mock-tycho-session"
+    local mock_cli_args_file="$test_tmp/mock-cli.args"
+    cat >"$mock_session_cli" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "\$*" >"$mock_cli_args_file"
+exit 1
+EOF
+    chmod +x "$mock_session_cli"
+
+    local mock_cli_regreet_marker="$test_tmp/mock-cli-regreet.ran"
+    local mock_cli_regreet="$test_tmp/mock-cli-regreet"
+    cat >"$mock_cli_regreet" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+touch "$mock_cli_regreet_marker"
+exit 0
+EOF
+    chmod +x "$mock_cli_regreet"
+
+    if XDG_RUNTIME_DIR="$mock_cli_runtime" \
+        TYCHO_GREETER_COMPOSITOR="$mock_cli_comp" \
+        TYCHO_GREETER_BACKEND="headless" \
+        TYCHO_GREETER_REGREET="$mock_cli_regreet" \
+        TYCHO_GREETER_CONFIG="$REGREET_CONF" \
+        TYCHO_GREETER_SESSION_CLI="$mock_session_cli" \
+        TYCHO_GREETER_TIMEOUT_SECS="2" \
+        "$SESSION_BIN" >/dev/null 2>&1; then
+        fail "greeter unexpectedly succeeded when mock wait-ready exited non-zero"
+    fi
+
+    [[ -f "$mock_cli_comp_pid_file" ]] || fail "mock-cli compositor did not record its PID"
+    local expected_mock_cli_args="wait-ready --socket ${mock_cli_sock} --pid $(cat "$mock_cli_comp_pid_file") --timeout-ms 2000"
+    [[ "$(cat "$mock_cli_args_file")" == "$expected_mock_cli_args" ]] \
+        || fail "unexpected wait-ready args: got '$(cat "$mock_cli_args_file")', expected '$expected_mock_cli_args'"
+    [[ ! -e "$mock_cli_regreet_marker" ]] \
+        || fail "regreet was launched despite wait-ready failure"
+    [[ -S "$mock_cli_sock" && ! -L "$mock_cli_sock" ]] \
+        || fail "mock wait-ready failure deleted pre-existing live socket at $mock_cli_sock"
+    kill -0 "$live_listener_pid" 2>/dev/null \
+        || fail "mock-cli pre-existing Unix socket listener died unexpectedly"
+    kill -TERM "$live_listener_pid" 2>/dev/null || true
+    wait "$live_listener_pid" 2>/dev/null || true
+    live_listener_pid=""
+
+    # 5b. Real tycho-session binary test (auto-detected from session-entry target or env override).
+    local real_session_cli=""
+    if [[ -n "${TYCHO_GREETER_TEST_SESSION_CLI:-}" && -x "${TYCHO_GREETER_TEST_SESSION_CLI}" ]]; then
+        real_session_cli="$TYCHO_GREETER_TEST_SESSION_CLI"
+    elif [[ -x "$GREETER_DIR/../session-entry/target/debug/tycho-session" ]]; then
+        real_session_cli="$GREETER_DIR/../session-entry/target/debug/tycho-session"
+    elif [[ -n "${CARGO_TARGET_DIR:-}" && -x "${CARGO_TARGET_DIR}/debug/tycho-session" ]]; then
+        real_session_cli="${CARGO_TARGET_DIR}/debug/tycho-session"
+    fi
+
+    if [[ -n "$real_session_cli" ]]; then
+        # 5b-i. Pre-existing live IPC server replying valid GetState (wayland-99) + delayed-exit
+        #       failing compositor (150ms): must fail non-zero, must NOT launch regreet, and must
+        #       leave the pre-existing live socket intact on disk.
+        local real_live_runtime="$test_tmp/real-live-runtime"
+        mkdir -p "$real_live_runtime"
+        chmod 0700 "$real_live_runtime"
+        local real_live_sock="$real_live_runtime/tycho-greeter-compositor.sock"
+        perl -MIO::Socket::UNIX -e '
+            my $path = shift @ARGV;
+            my $srv = IO::Socket::UNIX->new(
+                Type   => SOCK_STREAM,
+                Local  => $path,
+                Listen => 16,
+            ) or die "bind $path failed: $!";
+            $SIG{TERM} = sub { unlink $path; exit 0; };
+            $SIG{INT}  = sub { unlink $path; exit 0; };
+            my $resp = q({"Ok":{"version":1,"payload":{"State":{"active_workspace":1,"workspace_count":9,"focused_window":null,"focused_app_id":null,"output_width":5120,"output_height":1440,"caps_lock":false,"num_lock":false,"locked":false,"wayland_display":"wayland-99"}}}}) . "\n";
+            while (my $client = $srv->accept()) {
+                my $line = <$client>;
+                if (defined $line && length $line) {
+                    print $client $resp;
+                }
+                close $client;
+            }
+        ' "$real_live_sock" &
+        live_listener_pid=$!
+
+        wait_ticks=0
+        while [[ ! -S "$real_live_sock" && "$wait_ticks" -lt 50 ]]; do
+            sleep 0.05
+            wait_ticks=$((wait_ticks + 1))
+        done
+        [[ -S "$real_live_sock" ]] || fail "failed to bind real-cli live IPC socket at $real_live_sock"
+
+        local delayed_fail_comp="$test_tmp/delayed-fail-compositor"
+        cat >"$delayed_fail_comp" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+sleep 0.15
+exit 1
+EOF
+        chmod +x "$delayed_fail_comp"
+
+        local real_regreet_marker="$test_tmp/real-regreet.ran"
+        local real_mock_regreet="$test_tmp/real-mock-regreet"
+        cat >"$real_mock_regreet" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+touch "$real_regreet_marker"
+exit 0
+EOF
+        chmod +x "$real_mock_regreet"
+
+        if XDG_RUNTIME_DIR="$real_live_runtime" \
+            TYCHO_GREETER_COMPOSITOR="$delayed_fail_comp" \
+            TYCHO_GREETER_BACKEND="headless" \
+            TYCHO_GREETER_REGREET="$real_mock_regreet" \
+            TYCHO_GREETER_CONFIG="$REGREET_CONF" \
+            TYCHO_GREETER_SESSION_CLI="$real_session_cli" \
+            TYCHO_GREETER_TIMEOUT_SECS="5" \
+            "$SESSION_BIN" >/dev/null 2>&1; then
+            fail "real tycho-session wait-ready --pid unexpectedly accepted pre-existing foreign IPC socket"
+        fi
+        [[ ! -e "$real_regreet_marker" ]] \
+            || fail "regreet was launched against pre-existing foreign compositor socket"
+        [[ -S "$real_live_sock" && ! -L "$real_live_sock" ]] \
+            || fail "real tycho-session path deleted pre-existing live socket at $real_live_sock"
+        kill -0 "$live_listener_pid" 2>/dev/null \
+            || fail "real-cli pre-existing IPC server died unexpectedly"
+        kill -TERM "$live_listener_pid" 2>/dev/null || true
+        wait "$live_listener_pid" 2>/dev/null || true
+        live_listener_pid=""
+
+        # 5b-ii. Immediate-crash compositor with TYCHO_GREETER_TIMEOUT_SECS=10 must fail in < 3s.
+        local crash_runtime="$test_tmp/crash-runtime"
+        mkdir -p "$crash_runtime"
+        chmod 0700 "$crash_runtime"
+        local crash_start_ms crash_end_ms crash_elapsed_ms
+        crash_start_ms="$(date +%s%3N)"
+        if XDG_RUNTIME_DIR="$crash_runtime" \
+            TYCHO_GREETER_COMPOSITOR="$failing_compositor" \
+            TYCHO_GREETER_BACKEND="headless" \
+            TYCHO_GREETER_REGREET="$real_mock_regreet" \
+            TYCHO_GREETER_CONFIG="$REGREET_CONF" \
+            TYCHO_GREETER_SESSION_CLI="$real_session_cli" \
+            TYCHO_GREETER_TIMEOUT_SECS="10" \
+            "$SESSION_BIN" >/dev/null 2>&1; then
+            fail "real tycho-session wait-ready --pid unexpectedly succeeded on immediate compositor crash"
+        fi
+        crash_end_ms="$(date +%s%3N)"
+        crash_elapsed_ms=$((crash_end_ms - crash_start_ms))
+        if [[ "$crash_elapsed_ms" -ge 3000 ]]; then
+            fail "immediate compositor crash with wait-ready --pid took ${crash_elapsed_ms}ms (expected < 3000ms)"
+        fi
+    else
+        echo "  (note: real tycho-session binary not found; skipped real SO_PEERCRED subtest)"
+    fi
+
+    echo "[6/7] Running end-to-end mock compositor + mock regreet lifecycle test..."
     local runtime_dir="$test_tmp/runtime"
     mkdir -p "$runtime_dir"
     chmod 0700 "$runtime_dir"
@@ -299,7 +491,7 @@ EOF
     TYCHO_GREETER_TIMEOUT_SECS="5" \
         "$SESSION_BIN"
 
-    echo "[6/6] Verifying mock invocation records and clean teardown..."
+    echo "[7/7] Verifying mock invocation records and clean teardown..."
     [[ -f "$comp_pid_file" ]] || fail "mock compositor did not record its PID"
     local comp_pid
     comp_pid="$(cat "$comp_pid_file")"
