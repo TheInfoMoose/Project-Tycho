@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho idle/DPMS/before-sleep daemon wrapper
+# (ext-idle-notify-v1 + systemd-logind PrepareForSleep/Lock hooks).
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-idle-daemon [--dry-run] [--help|-h]
+
+Builds the swayidle -w command from lock-idle.conf and environment overrides,
+wiring lock, before-sleep, idle lock timeout, optional DPMS off/on hooks, and
+suspend timeout.
+
+Options:
+  --dry-run   Print idle_cmd=... and exit 0 without executing or touching
+              runtime files.
+  -h, --help  Show this help message and exit.
+
+Configuration precedence (lowest to highest):
+  1. Built-in defaults
+  2. /etc/tycho/lock-idle.conf
+  3. ${XDG_CONFIG_HOME:-~/.config}/tycho/lock-idle.conf
+     (or solely $TYCHO_LOCK_IDLE_CONFIG when set)
+  4. Process environment variables
+EOF
+}
+
+DRY_RUN=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            echo "tycho-idle-daemon: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Capture explicit process environment overrides before loading config files.
+ENV_HAS_IDLE_BIN="${TYCHO_IDLE_BIN+1}"
+ENV_IDLE_BIN="${TYCHO_IDLE_BIN-}"
+ENV_HAS_LOCK_CMD="${TYCHO_LOCK_CMD+1}"
+ENV_LOCK_CMD="${TYCHO_LOCK_CMD-}"
+ENV_HAS_LOCK_TIMEOUT="${TYCHO_LOCK_TIMEOUT_SECS+1}"
+ENV_LOCK_TIMEOUT="${TYCHO_LOCK_TIMEOUT_SECS-}"
+ENV_HAS_DPMS_TIMEOUT="${TYCHO_DPMS_TIMEOUT_SECS+1}"
+ENV_DPMS_TIMEOUT="${TYCHO_DPMS_TIMEOUT_SECS-}"
+ENV_HAS_SUSPEND_TIMEOUT="${TYCHO_SUSPEND_TIMEOUT_SECS+1}"
+ENV_SUSPEND_TIMEOUT="${TYCHO_SUSPEND_TIMEOUT_SECS-}"
+ENV_HAS_DPMS_OFF="${TYCHO_DPMS_OFF_CMD+1}"
+ENV_DPMS_OFF="${TYCHO_DPMS_OFF_CMD-}"
+ENV_HAS_DPMS_ON="${TYCHO_DPMS_ON_CMD+1}"
+ENV_DPMS_ON="${TYCHO_DPMS_ON_CMD-}"
+
+# Built-in defaults matching config/lock-idle.conf.
+TYCHO_IDLE_BIN="swayidle"
+TYCHO_LOCK_CMD="/usr/bin/tycho-lock"
+TYCHO_LOCK_TIMEOUT_SECS="300"
+TYCHO_DPMS_TIMEOUT_SECS="420"
+TYCHO_SUSPEND_TIMEOUT_SECS="900"
+TYCHO_DPMS_OFF_CMD=""
+TYCHO_DPMS_ON_CMD=""
+
+load_config_file() {
+    local cfg_path="$1"
+    local line key raw_val
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            raw_val="${BASH_REMATCH[2]}"
+            raw_val="${raw_val%"${raw_val##*[![:blank:]]}"}"
+            if [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == '"' && "${raw_val: -1}" == '"' ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            elif [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == "'" && "${raw_val: -1}" == "'" ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            fi
+
+            case "$key" in
+                TYCHO_IDLE_BIN)
+                    TYCHO_IDLE_BIN="$raw_val"
+                    ;;
+                TYCHO_LOCK_CMD)
+                    TYCHO_LOCK_CMD="$raw_val"
+                    ;;
+                TYCHO_LOCK_TIMEOUT_SECS)
+                    TYCHO_LOCK_TIMEOUT_SECS="$raw_val"
+                    ;;
+                TYCHO_DPMS_TIMEOUT_SECS)
+                    TYCHO_DPMS_TIMEOUT_SECS="$raw_val"
+                    ;;
+                TYCHO_SUSPEND_TIMEOUT_SECS)
+                    TYCHO_SUSPEND_TIMEOUT_SECS="$raw_val"
+                    ;;
+                TYCHO_DPMS_OFF_CMD)
+                    TYCHO_DPMS_OFF_CMD="$raw_val"
+                    ;;
+                TYCHO_DPMS_ON_CMD)
+                    TYCHO_DPMS_ON_CMD="$raw_val"
+                    ;;
+                *)
+                    # Ignore unrelated or non-allowlisted keys safely.
+                    ;;
+            esac
+        fi
+    done <"$cfg_path"
+}
+
+if [[ -n "${TYCHO_LOCK_IDLE_CONFIG:-}" ]]; then
+    if [[ ! -f "$TYCHO_LOCK_IDLE_CONFIG" || ! -r "$TYCHO_LOCK_IDLE_CONFIG" ]]; then
+        echo "tycho-idle-daemon: config file not readable: $TYCHO_LOCK_IDLE_CONFIG" >&2
+        exit 2
+    fi
+    load_config_file "$TYCHO_LOCK_IDLE_CONFIG"
+else
+    if [[ -f "/etc/tycho/lock-idle.conf" && -r "/etc/tycho/lock-idle.conf" ]]; then
+        load_config_file "/etc/tycho/lock-idle.conf"
+    fi
+    USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    if [[ -n "$USER_CFG_DIR" && -f "$USER_CFG_DIR/tycho/lock-idle.conf" && -r "$USER_CFG_DIR/tycho/lock-idle.conf" ]]; then
+        load_config_file "$USER_CFG_DIR/tycho/lock-idle.conf"
+    fi
+fi
+
+# Re-apply explicit process environment overrides.
+if [[ -n "$ENV_HAS_IDLE_BIN" ]]; then
+    TYCHO_IDLE_BIN="$ENV_IDLE_BIN"
+fi
+if [[ -n "$ENV_HAS_LOCK_CMD" ]]; then
+    TYCHO_LOCK_CMD="$ENV_LOCK_CMD"
+fi
+if [[ -n "$ENV_HAS_LOCK_TIMEOUT" ]]; then
+    TYCHO_LOCK_TIMEOUT_SECS="$ENV_LOCK_TIMEOUT"
+fi
+if [[ -n "$ENV_HAS_DPMS_TIMEOUT" ]]; then
+    TYCHO_DPMS_TIMEOUT_SECS="$ENV_DPMS_TIMEOUT"
+fi
+if [[ -n "$ENV_HAS_SUSPEND_TIMEOUT" ]]; then
+    TYCHO_SUSPEND_TIMEOUT_SECS="$ENV_SUSPEND_TIMEOUT"
+fi
+if [[ -n "$ENV_HAS_DPMS_OFF" ]]; then
+    TYCHO_DPMS_OFF_CMD="$ENV_DPMS_OFF"
+fi
+if [[ -n "$ENV_HAS_DPMS_ON" ]]; then
+    TYCHO_DPMS_ON_CMD="$ENV_DPMS_ON"
+fi
+
+if [[ -z "$TYCHO_IDLE_BIN" ]]; then
+    echo "tycho-idle-daemon: TYCHO_IDLE_BIN must not be empty" >&2
+    exit 2
+fi
+if [[ -z "$TYCHO_LOCK_CMD" ]]; then
+    echo "tycho-idle-daemon: TYCHO_LOCK_CMD must not be empty" >&2
+    exit 2
+fi
+
+validate_nonneg_int() {
+    local name="$1"
+    local val="$2"
+    if [[ ! "$val" =~ ^[0-9]+$ ]]; then
+        echo "tycho-idle-daemon: $name must be a non-negative integer, got: '$val'" >&2
+        exit 2
+    fi
+}
+
+validate_nonneg_int "TYCHO_LOCK_TIMEOUT_SECS" "$TYCHO_LOCK_TIMEOUT_SECS"
+validate_nonneg_int "TYCHO_DPMS_TIMEOUT_SECS" "$TYCHO_DPMS_TIMEOUT_SECS"
+validate_nonneg_int "TYCHO_SUSPEND_TIMEOUT_SECS" "$TYCHO_SUSPEND_TIMEOUT_SECS"
+
+IDLE_ARGS=(
+    "lock" "$TYCHO_LOCK_CMD"
+    "before-sleep" "$TYCHO_LOCK_CMD"
+)
+
+if (( 10#$TYCHO_LOCK_TIMEOUT_SECS > 0 )); then
+    IDLE_ARGS+=("timeout" "$TYCHO_LOCK_TIMEOUT_SECS" "$TYCHO_LOCK_CMD")
+fi
+
+if (( 10#$TYCHO_DPMS_TIMEOUT_SECS > 0 )) && [[ -n "$TYCHO_DPMS_OFF_CMD" ]]; then
+    IDLE_ARGS+=("timeout" "$TYCHO_DPMS_TIMEOUT_SECS" "$TYCHO_DPMS_OFF_CMD")
+    if [[ -n "$TYCHO_DPMS_ON_CMD" ]]; then
+        IDLE_ARGS+=("resume" "$TYCHO_DPMS_ON_CMD")
+    fi
+fi
+
+if (( 10#$TYCHO_SUSPEND_TIMEOUT_SECS > 0 )); then
+    IDLE_ARGS+=("timeout" "$TYCHO_SUSPEND_TIMEOUT_SECS" "systemctl suspend")
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'idle_cmd=%s -w' "$TYCHO_IDLE_BIN"
+    for arg in "${IDLE_ARGS[@]}"; do
+        if [[ "$arg" =~ [[:space:]] ]]; then
+            printf ' "%s"' "$arg"
+        else
+            printf ' %s' "$arg"
+        fi
+    done
+    printf '\n'
+    exit 0
+fi
+
+exec "$TYCHO_IDLE_BIN" -w "${IDLE_ARGS[@]}"

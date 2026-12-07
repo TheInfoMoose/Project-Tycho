@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho race-free screen locker wrapper (ext-session-lock-v1).
+# Prevents duplicate concurrent locker instances via non-blocking flock(1)
+# on ${XDG_RUNTIME_DIR:-/tmp}/tycho-lock.lock.
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-lock [--dry-run] [--help|-h]
+
+Launches the configured ext-session-lock-v1 screen locker with flock-based
+deduplication so concurrent lock triggers never spawn duplicate lockers.
+
+Options:
+  --dry-run   Print lock_cmd=<bin> [args...] and exit 0 without executing or
+              creating/deleting any files in $XDG_RUNTIME_DIR.
+  -h, --help  Show this help message and exit.
+
+Configuration precedence (lowest to highest):
+  1. Built-in defaults
+  2. /etc/tycho/lock-idle.conf
+  3. ${XDG_CONFIG_HOME:-~/.config}/tycho/lock-idle.conf
+     (or solely $TYCHO_LOCK_IDLE_CONFIG when set)
+  4. Process environment variables (TYCHO_LOCK_BIN, TYCHO_LOCK_ARGS)
+EOF
+}
+
+DRY_RUN=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            echo "tycho-lock: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+# Capture explicit process environment overrides before loading config files.
+ENV_HAS_LOCK_BIN="${TYCHO_LOCK_BIN+1}"
+ENV_LOCK_BIN="${TYCHO_LOCK_BIN-}"
+ENV_HAS_LOCK_ARGS="${TYCHO_LOCK_ARGS+1}"
+ENV_LOCK_ARGS="${TYCHO_LOCK_ARGS-}"
+
+# Built-in defaults matching config/lock-idle.conf.
+TYCHO_LOCK_BIN="swaylock"
+TYCHO_LOCK_ARGS="-f"
+
+load_config_file() {
+    local cfg_path="$1"
+    local line key raw_val
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            raw_val="${BASH_REMATCH[2]}"
+            # Trim trailing horizontal whitespace before unquoting.
+            raw_val="${raw_val%"${raw_val##*[![:blank:]]}"}"
+            if [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == '"' && "${raw_val: -1}" == '"' ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            elif [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == "'" && "${raw_val: -1}" == "'" ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            fi
+
+            case "$key" in
+                TYCHO_LOCK_BIN)
+                    TYCHO_LOCK_BIN="$raw_val"
+                    ;;
+                TYCHO_LOCK_ARGS)
+                    TYCHO_LOCK_ARGS="$raw_val"
+                    ;;
+                *)
+                    # Ignore unrelated or non-allowlisted keys safely.
+                    ;;
+            esac
+        fi
+    done <"$cfg_path"
+}
+
+if [[ -n "${TYCHO_LOCK_IDLE_CONFIG:-}" ]]; then
+    if [[ ! -f "$TYCHO_LOCK_IDLE_CONFIG" || ! -r "$TYCHO_LOCK_IDLE_CONFIG" ]]; then
+        echo "tycho-lock: config file not readable: $TYCHO_LOCK_IDLE_CONFIG" >&2
+        exit 2
+    fi
+    load_config_file "$TYCHO_LOCK_IDLE_CONFIG"
+else
+    if [[ -f "/etc/tycho/lock-idle.conf" && -r "/etc/tycho/lock-idle.conf" ]]; then
+        load_config_file "/etc/tycho/lock-idle.conf"
+    fi
+    USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    if [[ -n "$USER_CFG_DIR" && -f "$USER_CFG_DIR/tycho/lock-idle.conf" && -r "$USER_CFG_DIR/tycho/lock-idle.conf" ]]; then
+        load_config_file "$USER_CFG_DIR/tycho/lock-idle.conf"
+    fi
+fi
+
+# Re-apply explicit process environment overrides.
+if [[ -n "$ENV_HAS_LOCK_BIN" ]]; then
+    TYCHO_LOCK_BIN="$ENV_LOCK_BIN"
+fi
+if [[ -n "$ENV_HAS_LOCK_ARGS" ]]; then
+    TYCHO_LOCK_ARGS="$ENV_LOCK_ARGS"
+fi
+
+if [[ -z "$TYCHO_LOCK_BIN" ]]; then
+    echo "tycho-lock: TYCHO_LOCK_BIN must not be empty" >&2
+    exit 2
+fi
+
+# Safely split TYCHO_LOCK_ARGS on whitespace without eval or globbing.
+LOCK_ARGS=()
+if [[ -n "$TYCHO_LOCK_ARGS" ]]; then
+    IFS=$' \t' read -r -a LOCK_ARGS <<<"$TYCHO_LOCK_ARGS"
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    if [[ ${#LOCK_ARGS[@]} -gt 0 ]]; then
+        printf 'lock_cmd=%s' "$TYCHO_LOCK_BIN"
+        for arg in "${LOCK_ARGS[@]}"; do
+            printf ' %s' "$arg"
+        done
+        printf '\n'
+    else
+        printf 'lock_cmd=%s\n' "$TYCHO_LOCK_BIN"
+    fi
+    exit 0
+fi
+
+LOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+if [[ ! -d "$LOCK_DIR" ]]; then
+    mkdir -p "$LOCK_DIR"
+fi
+LOCK_FILE="${LOCK_DIR}/tycho-lock.lock"
+
+exec 9>>"$LOCK_FILE"
+if ! flock -n 9; then
+    exit 0
+fi
+
+"$TYCHO_LOCK_BIN" "${LOCK_ARGS[@]}"

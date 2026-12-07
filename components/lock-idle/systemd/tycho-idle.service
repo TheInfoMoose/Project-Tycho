@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho Idle & Session Lock Daemon
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-idle-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=tycho-session.target
