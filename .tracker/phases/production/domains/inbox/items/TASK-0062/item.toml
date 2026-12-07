@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0062"
 type = "task"
 title = "Parse and install zwp_virtual_keyboard_v1 XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + InputRouter, preserve zwlr_virtual_pointer_v1 axis timestamp after AxisSource, and close remaining Phase 2 test blind spots (BUG-0031, BUG-0036, TASK-0058)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-06T23:46:26Z"
-updated_at = "2026-12-07T00:03:37Z"
+updated_at = "2026-12-07T00:21:58Z"
 source_ref = "STEP 2I"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 5
 iteration_count = 1
+last_timer_session = "TASK-0062@2026-12-07T00:16:44Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "c011fc9"
+summary = "STEP 2I: Virtual Keyboard XKB Keymap/Modifier Propagation & Virtual Pointer Axis Timestamp (`BUG-0031`, `BUG-0036`, `TASK-0058`) (phased check PASS)"

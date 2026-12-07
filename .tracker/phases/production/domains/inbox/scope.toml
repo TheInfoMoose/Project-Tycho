@@ -25,6 +25,6 @@ created_at = "2026-12-06T23:46:26Z"
 [[items.tasks]]
 id = "TASK-0062"
 title = "Parse and install zwp_virtual_keyboard_v1 XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + InputRouter, preserve zwlr_virtual_pointer_v1 axis timestamp after AxisSource, and close remaining Phase 2 test blind spots (BUG-0031, BUG-0036, TASK-0058)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T23:46:26Z"
