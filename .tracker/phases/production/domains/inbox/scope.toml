@@ -46,6 +46,6 @@ created_at = "2026-12-07T06:29:37Z"
 [[items.tasks]]
 id = "TASK-0088"
 title = "Poll child.try_wait() during tycho-session start readiness discovery (wait_for_compositor_ready_while) and post-ready liveness check to fail fast on crashes and prevent wrong-compositor attach on SocketInUse (BUG-0055, FEAT-0020, TASK-0007)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T12:16:30Z"
