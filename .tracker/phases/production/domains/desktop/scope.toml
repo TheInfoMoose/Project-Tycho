@@ -134,6 +134,6 @@ created_at = "2026-12-07T06:29:37Z"
 [[items.tasks]]
 id = "TASK-0085"
 title = "Implement standalone power-session core Rust crate (tycho-power-session: ExitSession compositor IPC, systemd-logind power actions, hardened 0o600 toggle socket, and hardware volume/brightness/media/lid key dispatcher emitting OsdEvent JSON) (FEAT-0017, advances FEAT-0016, TASK-0017)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T06:29:37Z"
