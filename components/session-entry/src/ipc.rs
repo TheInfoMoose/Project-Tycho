@@ -99,6 +99,8 @@ pub enum IpcClientError {
     FrameTooLarge,
     #[error("timed out waiting for compositor Wayland display readiness")]
     Timeout,
+    #[error("compositor exited before becoming ready: {0}")]
+    CompositorExited(String),
 }
 
 fn send_request_with_timeout(
@@ -150,17 +152,27 @@ pub fn send_request(
     send_request_with_timeout(socket_path, command, DEFAULT_IO_TIMEOUT)
 }
 
-/// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string.
+/// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string,
+/// invoking `check_alive` before each poll attempt and once more after readiness is observed.
 ///
-/// Returns `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
-pub fn wait_for_compositor_ready(
+/// Returns `Err(IpcClientError::CompositorExited(_))` immediately if `check_alive` fails, or
+/// `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
+pub fn wait_for_compositor_ready_while<F>(
     socket_path: &Path,
     timeout: Duration,
     poll_interval: Duration,
-) -> Result<String, IpcClientError> {
+    mut check_alive: F,
+) -> Result<String, IpcClientError>
+where
+    F: FnMut() -> Result<(), String>,
+{
     let deadline = Instant::now() + timeout;
 
     loop {
+        if let Err(reason) = check_alive() {
+            return Err(IpcClientError::CompositorExited(reason));
+        }
+
         let now = Instant::now();
         let remaining = deadline.saturating_duration_since(now);
         let io_timeout = remaining
@@ -175,6 +187,9 @@ pub fn wait_for_compositor_ready(
             if let Some(display) = snapshot.wayland_display {
                 let trimmed = display.trim();
                 if !trimmed.is_empty() {
+                    if let Err(reason) = check_alive() {
+                        return Err(IpcClientError::CompositorExited(reason));
+                    }
                     return Ok(trimmed.to_string());
                 }
             }
@@ -189,6 +204,17 @@ pub fn wait_for_compositor_ready(
             thread::sleep(sleep_dur);
         }
     }
+}
+
+/// Polls `IpcCommand::GetState` until `wayland_display` is reported as a non-empty string.
+///
+/// Returns `Err(IpcClientError::Timeout)` if `timeout` elapses before readiness is observed.
+pub fn wait_for_compositor_ready(
+    socket_path: &Path,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> Result<String, IpcClientError> {
+    wait_for_compositor_ready_while(socket_path, timeout, poll_interval, || Ok(()))
 }
 
 #[cfg(test)]
@@ -278,6 +304,108 @@ mod tests {
         .expect_err("expected timeout when socket never appears");
         assert!(matches!(err, IpcClientError::Timeout));
 
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn wait_for_compositor_ready_while_aborts_immediately_when_process_exits() {
+        let temp_dir = unique_temp_dir("ipc-exited");
+        let missing_sock_path = temp_dir.join("missing.sock");
+
+        let started = Instant::now();
+        let err = wait_for_compositor_ready_while(
+            &missing_sock_path,
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            || Err("exited with status 1".to_string()),
+        )
+        .expect_err("expected immediate CompositorExited error");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected fast abort (<1s), took {elapsed:?}"
+        );
+        match err {
+            IpcClientError::CompositorExited(msg) => {
+                assert!(
+                    msg.contains("exited with status 1"),
+                    "unexpected exit message: {msg}"
+                );
+            }
+            other => panic!("expected CompositorExited, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn wait_for_compositor_ready_while_rejects_preexisting_socket_when_child_died() {
+        let temp_dir = unique_temp_dir("ipc-preexisting");
+        let sock_path = temp_dir.join("compositor.sock");
+        let listener = UnixListener::bind(&sock_path).expect("failed to bind mock Unix socket");
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("failed to accept IPC client");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone stream failed"));
+            let mut line = String::new();
+            reader
+                .read_line(&mut line)
+                .expect("failed to read IPC request");
+            let req: IpcRequest =
+                serde_json::from_str(line.trim()).expect("invalid IpcRequest JSON");
+            assert_eq!(req.version, IPC_PROTOCOL_VERSION);
+            assert_eq!(req.command, IpcCommand::GetState);
+
+            let resp = IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::State(CompositorStateSnapshot {
+                    active_workspace: 1,
+                    workspace_count: 9,
+                    focused_window: None,
+                    focused_app_id: None,
+                    output_width: 5120,
+                    output_height: 1440,
+                    caps_lock: false,
+                    num_lock: false,
+                    locked: false,
+                    wayland_display: Some("wayland-9".to_string()),
+                }),
+            };
+            let mut encoded = serde_json::to_vec(&resp).expect("serialize response failed");
+            encoded.push(b'\n');
+            stream.write_all(&encoded).expect("write response failed");
+            stream.flush().expect("flush response failed");
+        });
+
+        let mut checks = 0usize;
+        let err = wait_for_compositor_ready_while(
+            &sock_path,
+            Duration::from_secs(2),
+            Duration::from_millis(10),
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    Err("exited with status 2".to_string())
+                }
+            },
+        )
+        .expect_err("expected post-ready liveness check to reject preexisting socket");
+
+        assert_eq!(checks, 2);
+        match err {
+            IpcClientError::CompositorExited(msg) => {
+                assert!(
+                    msg.contains("exited with status 2"),
+                    "unexpected exit message: {msg}"
+                );
+            }
+            other => panic!("expected CompositorExited, got {other:?}"),
+        }
+
+        server.join().expect("mock IPC server thread panicked");
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

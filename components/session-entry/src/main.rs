@@ -5,7 +5,8 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use tycho_session::ipc::{
-    send_request, wait_for_compositor_ready, IpcCommand, IpcPayload, IpcResponse, IPC_SOCKET_ENV,
+    send_request, wait_for_compositor_ready, wait_for_compositor_ready_while, IpcClientError,
+    IpcCommand, IpcPayload, IpcResponse, IPC_SOCKET_ENV,
 };
 use tycho_session::{
     execute_startup_profile, parse_startup_profile, propagate_session_env, start_session_target,
@@ -357,12 +358,24 @@ fn run_start(opts: &StartOptions) -> Result<(), String> {
         .spawn()
         .map_err(|err| format!("failed to launch compositor `{}`: {err}", opts.compositor))?;
 
-    let wayland_display = match wait_for_compositor_ready(
+    let wayland_display = match wait_for_compositor_ready_while(
         &opts.socket,
         Duration::from_millis(opts.timeout_ms),
         READY_POLL_INTERVAL,
+        || match child.try_wait() {
+            Ok(None) => Ok(()),
+            Ok(Some(status)) => Err(format!("exited with status {status}")),
+            Err(err) => Err(format!("failed to inspect compositor status: {err}")),
+        },
     ) {
         Ok(display) => display,
+        Err(IpcClientError::CompositorExited(reason)) => {
+            return Err(format!(
+                "compositor `{}` exited before becoming ready on `{}`: {reason}",
+                opts.compositor,
+                opts.socket.display()
+            ));
+        }
         Err(err) => {
             let _ = child.kill();
             let _ = child.wait();
@@ -529,5 +542,51 @@ fn main() -> ExitCode {
             eprintln!("tycho-session: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn run_start_fails_fast_when_compositor_exits_immediately() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-session-start-failfast-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("failed to create temp dir");
+        let socket = temp_dir.join("compositor.sock");
+
+        let opts = StartOptions {
+            backend: Backend::Headless,
+            socket,
+            profile: None,
+            compositor: "false".to_string(),
+            xwayland: false,
+            no_systemd: true,
+            dry_run: false,
+            timeout_ms: 10_000,
+        };
+
+        let started = Instant::now();
+        let err = run_start(&opts).expect_err("expected run_start to fail when compositor exits");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "expected fast failure (<1s), took {elapsed:?}"
+        );
+        assert!(
+            err.contains("exited with status"),
+            "expected exit status in error message, got: {err}"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
