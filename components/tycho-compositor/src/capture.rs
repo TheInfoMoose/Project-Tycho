@@ -530,11 +530,15 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
     }
 
     for window in state.space.elements() {
-        if let (Some(loc), Some(toplevel)) =
-            (state.space.element_location(window), window.toplevel())
-        {
+        let Some(loc) = state.space.element_location(window) else {
+            continue;
+        };
+        let surface = window.toplevel().map(|t| t.wl_surface().clone());
+        #[cfg(feature = "xwayland")]
+        let surface = surface.or_else(|| window.x11_surface().and_then(|x| x.wl_surface()));
+        if let Some(surface) = surface {
             let geom_loc = window.geometry().loc;
-            push_surface_with_popups(&mut surfaces, toplevel.wl_surface(), loc - geom_loc, loc);
+            push_surface_with_popups(&mut surfaces, &surface, loc - geom_loc, loc);
         }
     }
 

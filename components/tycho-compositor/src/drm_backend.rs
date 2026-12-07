@@ -19,6 +19,7 @@ pub struct DrmModeCandidate {
 pub struct DrmBackendConfig {
     pub output_profiles: Vec<OutputProfileConfig>,
     pub ipc_socket_path: Option<PathBuf>,
+    pub enable_xwayland: bool,
 }
 
 /// Structured errors returned by the DRM/KMS TTY backend.
@@ -50,6 +51,8 @@ pub enum DrmBackendError {
     CompositorInit(#[from] CompositorInitError),
     #[error("DRM event loop failed: {0}")]
     EventLoop(String),
+    #[error("XWayland initialization failed: {0}")]
+    XWayland(String),
 }
 
 /// Resolves the Unix-domain IPC socket path for the DRM/KMS backend:
@@ -953,6 +956,19 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         chosen_h,
         chosen_refresh_mhz,
     );
+
+    if config.enable_xwayland {
+        #[cfg(feature = "xwayland")]
+        bootstrap
+            .state
+            .spawn_xwayland(bootstrap.event_loop.handle())
+            .map_err(DrmBackendError::XWayland)?;
+        #[cfg(not(feature = "xwayland"))]
+        return Err(DrmBackendError::XWayland(
+            "XWayland support is not compiled in (rebuild tycho-compositor with `--features xwayland`)"
+                .to_string(),
+        ));
+    }
 
     let wayland_loop_fd = bootstrap
         .event_loop
@@ -1926,6 +1942,7 @@ mod tests {
                 position: None,
             }],
             ipc_socket_path: None,
+            enable_xwayland: false,
         };
         let err = run_drm_compositor(bad_config)
             .expect_err("invalid output profile scale must fail before libseat session init");

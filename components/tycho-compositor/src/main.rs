@@ -23,6 +23,7 @@ struct CliArgs {
     height: u32,
     socket: PathBuf,
     check_init: bool,
+    enable_xwayland: bool,
 }
 
 fn default_backend() -> Backend {
@@ -44,21 +45,26 @@ fn default_ipc_socket_path() -> PathBuf {
     env::temp_dir().join(format!("tycho-compositor-{}.sock", std::process::id()))
 }
 
-fn parse_args() -> Result<Option<CliArgs>, String> {
+fn parse_args_from<I, S>(iter: I) -> Result<Option<CliArgs>, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let mut backend = default_backend();
     let mut width = DEFAULT_OUTPUT_WIDTH;
     let mut height = DEFAULT_OUTPUT_HEIGHT;
     let mut socket = default_ipc_socket_path();
     let mut check_init = false;
+    let mut enable_xwayland = false;
 
-    let mut args = env::args().skip(1);
+    let mut args = iter.into_iter();
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        match arg.as_ref() {
             "--backend" => {
                 let value = args
                     .next()
                     .ok_or_else(|| "--backend requires a value (headless|winit|drm)".to_string())?;
-                backend = match value.as_str() {
+                backend = match value.as_ref() {
                     "headless" => Backend::Headless,
                     "winit" => Backend::Winit,
                     "drm" => Backend::Drm,
@@ -73,6 +79,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                 let value = args
                     .next()
                     .ok_or_else(|| "--width requires a positive integer".to_string())?;
+                let value = value.as_ref();
                 width = value
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --width `{value}`"))?;
@@ -84,6 +91,7 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                 let value = args
                     .next()
                     .ok_or_else(|| "--height requires a positive integer".to_string())?;
+                let value = value.as_ref();
                 height = value
                     .parse::<u32>()
                     .map_err(|_| format!("invalid --height `{value}`"))?;
@@ -95,14 +103,17 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
                 let value = args
                     .next()
                     .ok_or_else(|| "--socket requires a path".to_string())?;
-                socket = PathBuf::from(value);
+                socket = PathBuf::from(value.as_ref());
             }
             "--check-init" => {
                 check_init = true;
             }
+            "--xwayland" => {
+                enable_xwayland = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: tycho-compositor [--backend <headless|winit|drm>] [--width <u32>] [--height <u32>] [--socket <PATH>] [--check-init]"
+                    "Usage: tycho-compositor [--backend <headless|winit|drm>] [--width <u32>] [--height <u32>] [--socket <PATH>] [--check-init] [--xwayland]"
                 );
                 return Ok(None);
             }
@@ -118,12 +129,29 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
         height,
         socket,
         check_init,
+        enable_xwayland,
     }))
+}
+
+fn parse_args() -> Result<Option<CliArgs>, String> {
+    parse_args_from(env::args().skip(1))
 }
 
 fn run_headless(args: &CliArgs) -> Result<(), String> {
     let mut bootstrap = init_headless_compositor(args.width, args.height, args.socket.clone())
         .map_err(|err| err.to_string())?;
+
+    if args.enable_xwayland {
+        #[cfg(feature = "xwayland")]
+        bootstrap
+            .state
+            .spawn_xwayland(bootstrap.event_loop.handle())?;
+        #[cfg(not(feature = "xwayland"))]
+        return Err(
+            "XWayland support is not compiled in (rebuild tycho-compositor with `--features xwayland`)"
+                .to_string(),
+        );
+    }
 
     info!(
         WAYLAND_DISPLAY = %bootstrap.wayland_socket_name,
@@ -248,6 +276,16 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
             },
         )
         .map_err(|err| format!("failed to register Wayland display source: {err}"))?;
+
+    if args.enable_xwayland {
+        #[cfg(feature = "xwayland")]
+        state.spawn_xwayland(event_loop.handle())?;
+        #[cfg(not(feature = "xwayland"))]
+        return Err(
+            "XWayland support is not compiled in (rebuild tycho-compositor with `--features xwayland`)"
+                .to_string(),
+        );
+    }
 
     event_loop
         .handle()
@@ -459,6 +497,7 @@ fn main() -> ExitCode {
         Backend::Drm => run_drm_compositor(DrmBackendConfig {
             output_profiles: Vec::new(),
             ipc_socket_path: Some(args.socket.clone()),
+            enable_xwayland: args.enable_xwayland,
         })
         .map_err(|err| err.to_string()),
     };
@@ -469,5 +508,37 @@ fn main() -> ExitCode {
             error!("{msg}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_args_accepts_xwayland_flag_and_defaults_false() {
+        let headless = parse_args_from(["--backend", "headless"])
+            .expect("headless args should parse")
+            .expect("headless args should return Some");
+        assert!(!headless.enable_xwayland);
+
+        let winit = parse_args_from([
+            "--backend",
+            "winit",
+            "--xwayland",
+            "--width",
+            "1920",
+            "--height",
+            "1080",
+        ])
+        .expect("winit args with --xwayland should parse")
+        .expect("winit args with --xwayland should return Some");
+        assert!(winit.enable_xwayland);
+        assert_eq!(winit.width, 1920);
+        assert_eq!(winit.height, 1080);
+
+        assert!(parse_args_from(["--help"])
+            .expect("--help should parse")
+            .is_none());
     }
 }
