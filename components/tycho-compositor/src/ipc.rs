@@ -39,6 +39,7 @@ pub enum IpcCommand {
     GetWorkspaces,
     GetOutputs,
     SwitchWorkspace { index: u32 },
+    FocusWindow { window_id: u64 },
     ResizeActive { edge: Edge, direction: Direction },
     MoveActive { direction: Direction },
     EdgeJumpActive { direction: Direction },
@@ -462,6 +463,28 @@ impl IpcServer {
                     }
                     Err(err) => (bridge_error_response(err), Vec::new(), false),
                 }
+            }
+            IpcCommand::FocusWindow { window_id } => {
+                let tile_id = TileId(window_id);
+                if workspaces.window_workspace(tile_id) != Some(workspaces.active_workspace()) {
+                    return (
+                        bridge_error_response(BridgeError::WindowNotFound(window_id)),
+                        Vec::new(),
+                        false,
+                    );
+                }
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                let _ = workspaces.focus_window(tile_id);
+                let events = mutation_events(workspaces, prev_workspace, prev_focused, &[]);
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    events,
+                    false,
+                )
             }
             IpcCommand::ResizeActive { edge, direction } => {
                 let prev_workspace = workspaces.active_workspace();

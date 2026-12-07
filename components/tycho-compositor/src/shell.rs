@@ -1558,4 +1558,311 @@ mod tests {
             client.preferred_scales
         );
     }
+
+    #[test]
+    fn on_demand_layer_focus_persists_across_layer_commits_until_cleared() {
+        use smithay::backend::input::ButtonState;
+        use smithay::desktop::layer_map_for_output;
+        use smithay::wayland::shell::wlr_layer::Layer;
+        use wayland_protocols::xdg::shell::client::xdg_toplevel::State as ClientToplevelState;
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+
+        use crate::input::BTN_LEFT;
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert in-process client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<ProtocolTestClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+
+        let mut client = ProtocolTestClient::default();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be advertised");
+        let shm = client.shm.clone().expect("wl_shm must be advertised");
+        let wm_base = client
+            .wm_base
+            .clone()
+            .expect("xdg_wm_base must be advertised");
+        let layer_shell = client
+            .layer_shell
+            .clone()
+            .expect("zwlr_layer_shell_v1 must be advertised");
+
+        // Map a Space xdg_toplevel.
+        let win_surface = compositor.create_surface(&qh, ());
+        let win_xdg = wm_base.get_xdg_surface(&win_surface, &qh, 1u32);
+        let win_toplevel = win_xdg.get_toplevel(&qh, 1u32);
+        win_toplevel.set_app_id("org.example.window".to_string());
+        win_surface.commit();
+
+        // Map an OnDemand Top layer surface in the top-left 200x100 corner.
+        let layer_wl = compositor.create_surface(&qh, ());
+        let layer_surf = layer_shell.get_layer_surface(
+            &layer_wl,
+            None,
+            zwlr_layer_shell_v1::Layer::Top,
+            "tycho-ondemand".to_string(),
+            &qh,
+            (),
+        );
+        layer_surf
+            .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
+        layer_surf.set_size(200, 100);
+        layer_surf
+            .set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
+        layer_wl.commit();
+
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let win_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .cloned()
+            .expect("toplevel must receive initial configure");
+        let _win_buf = attach_shm_buffer(
+            &shm,
+            &win_surface,
+            win_cfg.width.max(1),
+            win_cfg.height.max(1),
+            &qh,
+            "ondemand-win",
+        );
+        let _layer_buf = attach_shm_buffer(&shm, &layer_wl, 200, 100, &qh, "ondemand-layer");
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let toplevel_server_surface = state
+            .space
+            .elements()
+            .next()
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()))
+            .expect("Space must contain the mapped toplevel");
+        let layer_server_surface = {
+            let map = layer_map_for_output(&state.output);
+            let surface = map
+                .layers_on(Layer::Top)
+                .next()
+                .expect("Top layer must be mapped")
+                .wl_surface()
+                .clone();
+            surface
+        };
+
+        let keyboard = state.seat.get_keyboard().expect("seat must have keyboard");
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&toplevel_server_surface),
+            "initial keyboard focus must be the Space toplevel"
+        );
+
+        // 1. Click the OnDemand layer surface -> keyboard focus moves to layer, toplevel deactivated.
+        state.handle_pointer_motion_logical((50.0, 50.0), 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 12);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&layer_server_surface),
+            "clicking OnDemand layer must focus the layer surface"
+        );
+        let latest_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel configure after layer focus");
+        assert!(
+            !latest_cfg
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "Space toplevel must be deactivated while OnDemand layer holds focus"
+        );
+
+        // 2. Subsequent wl_surface.commit() on the OnDemand layer must NOT clear focus.
+        layer_wl.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&layer_server_surface),
+            "OnDemand layer focus must persist across subsequent layer commits"
+        );
+
+        // 3. Click the Space toplevel -> focus returns to toplevel (Activated).
+        state.handle_pointer_motion_logical((500.0, 500.0), 20);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 21);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 22);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&toplevel_server_surface),
+            "clicking Space toplevel must return keyboard focus to the toplevel"
+        );
+        let latest_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel configure after clicking Space window");
+        assert!(
+            latest_cfg
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "Space toplevel must be Activated after clicking it"
+        );
+
+        // 4. Click OnDemand layer again, then change interactivity to None + commit -> focus returns.
+        state.handle_pointer_motion_logical((50.0, 50.0), 30);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 31);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 32);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&layer_server_surface),
+            "re-clicking OnDemand layer must focus it again"
+        );
+
+        layer_surf.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
+        layer_wl.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&toplevel_server_surface),
+            "changing layer interactivity to None + commit must restore toplevel focus"
+        );
+        let latest_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel configure after interactivity None");
+        assert!(
+            latest_cfg
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "Space toplevel must be Activated once OnDemand layer drops interactivity"
+        );
+
+        // 5. Re-enable OnDemand, focus layer, then destroy it -> focus returns to toplevel.
+        layer_surf
+            .set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
+        layer_wl.commit();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.handle_pointer_motion_logical((50.0, 50.0), 40);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 41);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 42);
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&layer_server_surface),
+            "OnDemand layer must regain focus when clicked again"
+        );
+
+        layer_surf.destroy();
+        layer_wl.destroy();
+        sync_roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            keyboard.current_focus().as_ref(),
+            Some(&toplevel_server_surface),
+            "destroying OnDemand layer must restore keyboard focus to toplevel"
+        );
+        let latest_cfg = client
+            .toplevel_configures
+            .get(&1)
+            .and_then(|v| v.last())
+            .expect("toplevel configure after layer destroy");
+        assert!(
+            latest_cfg
+                .states
+                .contains(&(ClientToplevelState::Activated as u32)),
+            "Space toplevel must be Activated after OnDemand layer is destroyed"
+        );
+    }
 }

@@ -143,8 +143,10 @@ pub struct TychoCompositorState {
     surface_to_tile: HashMap<ObjectId, TileId>,
     tile_to_window: HashMap<TileId, Window>,
     floating_drag: Option<FloatingDragState>,
+    suppressed_pointer_buttons: HashSet<u32>,
     intercepted_keycodes: HashSet<Keycode>,
     floating_z_order: Vec<TileId>,
+    on_demand_layer_focus: Option<WlSurface>,
     fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
 }
 
@@ -240,8 +242,10 @@ impl TychoCompositorState {
             surface_to_tile: HashMap::new(),
             tile_to_window: HashMap::new(),
             floating_drag: None,
+            suppressed_pointer_buttons: HashSet::new(),
             intercepted_keycodes: HashSet::new(),
             floating_z_order: Vec::new(),
+            on_demand_layer_focus: None,
             fractional_scale_surfaces: HashMap::new(),
         }
     }
@@ -375,9 +379,13 @@ impl TychoCompositorState {
             self.workspaces.window_mode(tile_id),
             Some(WindowMode::Fullscreen { .. })
         );
+        let mapped_on_active_workspace =
+            self.workspaces.window_workspace(tile_id) == Some(self.workspaces.active_workspace());
+        if mapped_on_active_workspace {
+            self.on_demand_layer_focus = None;
+        }
         let should_be_activated = self.exclusive_layer_surface().is_none()
-            && self.workspaces.window_workspace(tile_id)
-                == Some(self.workspaces.active_workspace())
+            && mapped_on_active_workspace
             && self.workspaces.focused_window() == Some(tile_id);
 
         surface.with_pending_state(|state| {
@@ -536,6 +544,7 @@ impl TychoCompositorState {
             self.space
                 .map_element(window, Point::<i32, Logical>::from((rect.x, rect.y)), false);
         }
+        self.reapply_active_workspace_z_order();
     }
 
     /// Updates [`WorkspaceSet`] usable area and immediately commits instant-snap
@@ -593,15 +602,35 @@ impl TychoCompositorState {
     /// toplevels so only the active workspace's focused toplevel is activated
     /// (when no exclusive layer surface holds focus).
     pub fn refresh_keyboard_focus(&mut self) {
+        if let Some(surface) = self.on_demand_layer_focus.as_ref() {
+            let still_valid = {
+                let map = layer_map_for_output(&self.output);
+                map.layer_for_surface(surface, WindowSurfaceType::ALL)
+                    .is_some_and(|layer| {
+                        layer.cached_state().keyboard_interactivity
+                            == KeyboardInteractivity::OnDemand
+                    })
+            };
+            if !still_valid {
+                self.on_demand_layer_focus = None;
+            }
+        }
+
         let exclusive_layer_surface = self.exclusive_layer_surface();
-        let active_ws = self.workspaces.active_workspace();
-        let active_focused = if exclusive_layer_surface.is_none() {
-            self.workspaces
-                .focused_window()
-                .filter(|&id| self.workspaces.window_workspace(id) == Some(active_ws))
+        let on_demand_layer_surface = if exclusive_layer_surface.is_none() {
+            self.on_demand_layer_focus.clone()
         } else {
             None
         };
+        let active_ws = self.workspaces.active_workspace();
+        let active_focused =
+            if exclusive_layer_surface.is_none() && on_demand_layer_surface.is_none() {
+                self.workspaces
+                    .focused_window()
+                    .filter(|&id| self.workspaces.window_workspace(id) == Some(active_ws))
+            } else {
+                None
+            };
 
         for (&tile_id, window) in &self.tile_to_window {
             let should_activate = active_focused == Some(tile_id);
@@ -621,11 +650,13 @@ impl TychoCompositorState {
             }
         }
 
-        let target = exclusive_layer_surface.or_else(|| {
-            let focused = active_focused?;
-            let window = self.tile_to_window.get(&focused)?;
-            window.toplevel().map(|t| t.wl_surface().clone())
-        });
+        let target = exclusive_layer_surface
+            .or(on_demand_layer_surface)
+            .or_else(|| {
+                let focused = active_focused?;
+                let window = self.tile_to_window.get(&focused)?;
+                window.toplevel().map(|t| t.wl_surface().clone())
+            });
 
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
@@ -672,8 +703,12 @@ impl TychoCompositorState {
         };
 
         let active_workspace = self.workspaces.active_workspace();
+        let focus_changed = self.workspaces.focused_window() != prev_focused;
         if active_workspace != prev_workspace {
             self.floating_drag = None;
+        }
+        if active_workspace != prev_workspace || focus_changed {
+            self.on_demand_layer_focus = None;
         }
 
         for &(tile_id, _, rect) in &commits {
@@ -810,21 +845,8 @@ impl TychoCompositorState {
         if self.exclusive_layer_surface().is_some() {
             return;
         }
-        for window in self.tile_to_window.values() {
-            if let Some(toplevel) = window.toplevel() {
-                let changed = toplevel.with_pending_state(|state| {
-                    let was_activated = state.states.contains(xdg_toplevel::State::Activated);
-                    state.states.unset(xdg_toplevel::State::Activated);
-                    was_activated
-                });
-                if changed {
-                    toplevel.send_configure();
-                }
-            }
-        }
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
-        }
+        self.on_demand_layer_focus = Some(surface);
+        self.refresh_keyboard_focus();
     }
 
     pub(crate) fn surface_under(
@@ -912,10 +934,13 @@ impl TychoCompositorState {
         self.input_router
             .handle_pointer_button(button_code, pressed);
 
-        let mut suppress_client_button = self.floating_drag.is_some();
+        let mut suppress_client_button = false;
 
         if pressed {
-            if self.floating_drag.is_none() {
+            if self.floating_drag.is_some() {
+                suppress_client_button = true;
+                self.suppressed_pointer_buttons.insert(button_code);
+            } else {
                 let pos_tuple = self.input_router.pointer_position();
                 let pos = Point::<f64, Logical>::from(pos_tuple);
                 if let Some((layer_surface, _, interactivity)) =
@@ -933,6 +958,7 @@ impl TychoCompositorState {
                         .toplevel()
                         .and_then(|toplevel| self.tile_id_for_surface(toplevel))
                     {
+                        self.on_demand_layer_focus = None;
                         let focus_changed = self.workspaces.focus_window(tile_id);
                         if matches!(
                             self.workspaces.window_mode(tile_id),
@@ -941,7 +967,7 @@ impl TychoCompositorState {
                             self.floating_z_order.retain(|&id| id != tile_id);
                             self.floating_z_order.push(tile_id);
                         }
-                        self.space.raise_element(&window, true);
+                        self.space.raise_element(&window, false);
                         self.reapply_active_workspace_z_order();
                         self.request_redraw();
                         self.refresh_keyboard_focus();
@@ -958,6 +984,7 @@ impl TychoCompositorState {
                                     start_rect: rect,
                                 });
                                 suppress_client_button = true;
+                                self.suppressed_pointer_buttons.insert(button_code);
                             }
                         }
                     }
@@ -969,11 +996,13 @@ impl TychoCompositorState {
                     }
                 }
             }
-        } else if self.floating_drag.is_some()
-            && (button_code == BTN_LEFT || !self.input_router.is_pointer_dragging())
-        {
-            self.floating_drag = None;
-            suppress_client_button = true;
+        } else {
+            if self.floating_drag.is_some()
+                && (button_code == BTN_LEFT || !self.input_router.is_pointer_dragging())
+            {
+                self.floating_drag = None;
+            }
+            suppress_client_button = self.suppressed_pointer_buttons.remove(&button_code);
         }
 
         if !suppress_client_button {
@@ -1015,6 +1044,7 @@ impl TychoCompositorState {
                 .toplevel()
                 .and_then(|toplevel| self.tile_id_for_surface(toplevel))
             {
+                self.on_demand_layer_focus = None;
                 let focus_changed = self.workspaces.focus_window(tile_id);
                 if matches!(
                     self.workspaces.window_mode(tile_id),
@@ -1023,7 +1053,7 @@ impl TychoCompositorState {
                     self.floating_z_order.retain(|&id| id != tile_id);
                     self.floating_z_order.push(tile_id);
                 }
-                self.space.raise_element(&window, true);
+                self.space.raise_element(&window, false);
                 self.reapply_active_workspace_z_order();
                 self.refresh_keyboard_focus();
                 if focus_changed {
@@ -1349,9 +1379,25 @@ impl TychoCompositorState {
         if workspace_changed {
             self.floating_drag = None;
         }
+        if workspace_changed || focus_changed {
+            self.on_demand_layer_focus = None;
+        }
+        if focus_changed {
+            if let Some(tile_id) = self.workspaces.focused_window() {
+                if matches!(
+                    self.workspaces.window_mode(tile_id),
+                    Some(WindowMode::Floating(_))
+                ) {
+                    self.floating_z_order.retain(|&id| id != tile_id);
+                    self.floating_z_order.push(tile_id);
+                }
+            }
+        }
 
         if workspace_changed || geometry_changed {
             self.sync_active_workspace_space();
+        } else if focus_changed {
+            self.reapply_active_workspace_z_order();
         }
         if geometry_changed || workspace_changed || focus_changed {
             self.refresh_keyboard_focus();
@@ -3108,6 +3154,963 @@ mod tests {
         assert!(
             state.needs_redraw(),
             "clicking an already-focused Space window must set needs_redraw() == true"
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn already_mapped_z_order_and_ipc_float_raise_remain_deterministic() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::ipc::{IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION};
+
+        #[derive(Default)]
+        struct IpcZOrderClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for IpcZOrderClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for IpcZOrderClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<IpcZOrderClient>,
+            client: &mut IpcZOrderClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("z-order-ipc-float");
+        let sock_path = dir.join("tycho.sock");
+        let ipc_server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, Some(ipc_server));
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<IpcZOrderClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = IpcZOrderClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        let buf_w = 1200i32;
+        let buf_h = 600i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let shm_path = dir.join("shm-zorder-ipc.bin");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm backing file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm backing file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &qh, ());
+        let buf1 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf2 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf3 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf4 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+        let buf5 = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        // Part A: Map Fullscreen (tile1) and Floating (tile2) on workspace 1 first,
+        // then map a new Tiled window (tile3) onto workspace 1 without switching workspaces.
+        let s1 = compositor.create_surface(&qh, ());
+        let x1 = wm_base.get_xdg_surface(&s1, &qh, ());
+        let t1 = x1.get_toplevel(&qh, ());
+        t1.set_app_id("org.example.fullscreen".to_string());
+        s1.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s1.attach(Some(&buf1), 0, 0);
+        s1.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        let tile_fs = TileId(1);
+        let _ = state.apply_action(CompositorAction::ToggleFullscreen);
+        assert!(matches!(
+            state.workspaces.window_mode(tile_fs),
+            Some(WindowMode::Fullscreen { .. })
+        ));
+
+        let s2 = compositor.create_surface(&qh, ());
+        let x2 = wm_base.get_xdg_surface(&s2, &qh, ());
+        let t2 = x2.get_toplevel(&qh, ());
+        t2.set_app_id("org.example.floating".to_string());
+        s2.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s2.attach(Some(&buf2), 0, 0);
+        s2.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        let tile_float = TileId(2);
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        assert!(matches!(
+            state.workspaces.window_mode(tile_float),
+            Some(WindowMode::Floating(_))
+        ));
+
+        // Now map a brand-new Tiled window onto workspace 1 without switching workspaces.
+        let s3 = compositor.create_surface(&qh, ());
+        let x3 = wm_base.get_xdg_surface(&s3, &qh, ());
+        let t3 = x3.get_toplevel(&qh, ());
+        t3.set_app_id("org.example.tiled".to_string());
+        s3.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s3.attach(Some(&buf3), 0, 0);
+        s3.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        let tile_tiled = TileId(3);
+        assert!(matches!(
+            state.workspaces.window_mode(tile_tiled),
+            Some(WindowMode::Tiled)
+        ));
+
+        let z_order_ws1: Vec<TileId> = state
+            .space
+            .elements()
+            .filter_map(|w| {
+                w.toplevel()
+                    .and_then(|toplevel| state.tile_id_for_surface(toplevel))
+            })
+            .collect();
+        assert_eq!(
+            z_order_ws1,
+            vec![tile_tiled, tile_float, tile_fs],
+            "newly mapped Tiled window must not render above already-mapped Floating or Fullscreen windows"
+        );
+
+        // Part B: Switch to workspace 2, map two overlapping Floating windows, and focus the
+        // lower floating window via IPC FocusWindow.
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(2));
+
+        let s4 = compositor.create_surface(&qh, ());
+        let x4 = wm_base.get_xdg_surface(&s4, &qh, ());
+        let t4 = x4.get_toplevel(&qh, ());
+        t4.set_app_id("org.example.float-a".to_string());
+        s4.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s4.attach(Some(&buf4), 0, 0);
+        s4.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        let float_a = TileId(4);
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+
+        let s5 = compositor.create_surface(&qh, ());
+        let x5 = wm_base.get_xdg_surface(&s5, &qh, ());
+        let t5 = x5.get_toplevel(&qh, ());
+        t5.set_app_id("org.example.float-b".to_string());
+        s5.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s5.attach(Some(&buf5), 0, 0);
+        s5.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        let float_b = TileId(5);
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+
+        let z_before: Vec<TileId> = state
+            .space
+            .elements()
+            .filter_map(|w| {
+                w.toplevel()
+                    .and_then(|toplevel| state.tile_id_for_surface(toplevel))
+            })
+            .collect();
+        assert_eq!(
+            z_before,
+            vec![float_a, float_b],
+            "float_b should initially be stacked above float_a"
+        );
+
+        let mut ipc_client =
+            UnixStream::connect(&sock_path).expect("failed to connect to IpcServer");
+        ipc_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to set IPC read timeout");
+        let mut ipc_reader =
+            BufReader::new(ipc_client.try_clone().expect("failed to clone IPC stream"));
+
+        let send_ipc = |stream: &mut UnixStream,
+                        reader: &mut BufReader<UnixStream>,
+                        state: &mut TychoCompositorState,
+                        cmd: IpcCommand|
+         -> IpcResponse {
+            let line = serde_json::to_string(&IpcRequest {
+                version: IPC_PROTOCOL_VERSION,
+                command: cmd,
+            })
+            .expect("failed to serialize IPC request");
+            writeln!(stream, "{line}").expect("failed to write IPC request");
+            stream.flush().expect("failed to flush IPC request");
+            for _ in 0..50 {
+                state.poll_ipc();
+                let mut resp_line = String::new();
+                if reader.read_line(&mut resp_line).is_ok() && !resp_line.is_empty() {
+                    return serde_json::from_str(resp_line.trim())
+                        .expect("failed to parse IPC response");
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            panic!("IPC response did not arrive");
+        };
+
+        let resp_ok = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::FocusWindow {
+                window_id: float_a.0,
+            },
+        );
+        assert_eq!(
+            resp_ok,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        );
+
+        let z_after: Vec<TileId> = state
+            .space
+            .elements()
+            .filter_map(|w| {
+                w.toplevel()
+                    .and_then(|toplevel| state.tile_id_for_surface(toplevel))
+            })
+            .collect();
+        assert_eq!(
+            z_after,
+            vec![float_b, float_a],
+            "IPC FocusWindow must promote the focused floating window to the top of Space"
+        );
+
+        // Unknown window_id and inactive-workspace window_id must both return IpcResponse::Error.
+        let resp_unknown = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::FocusWindow { window_id: 9999 },
+        );
+        assert!(
+            matches!(resp_unknown, IpcResponse::Error { .. }),
+            "unknown FocusWindow must return IpcResponse::Error, got {resp_unknown:?}"
+        );
+
+        let resp_inactive = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::FocusWindow {
+                window_id: tile_fs.0,
+            },
+        );
+        assert!(
+            matches!(resp_inactive, IpcResponse::Error { .. }),
+            "inactive-workspace FocusWindow must return IpcResponse::Error, got {resp_inactive:?}"
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn floating_drag_tracks_suppressed_pointer_buttons_across_chords_and_cancel() {
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
+            wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        const BTN_RIGHT: u32 = 0x111;
+
+        #[derive(Default)]
+        struct DragButtonClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            received_buttons: Vec<(u32, u32)>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for DragButtonClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for DragButtonClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for DragButtonClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Button {
+                    button,
+                    state: btn_state,
+                    ..
+                } = event
+                {
+                    state.received_buttons.push((button, u32::from(btn_state)));
+                }
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for DragButtonClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<DragButtonClient>,
+            client: &mut DragButtonClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("drag-suppressed-buttons");
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, None);
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<DragButtonClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = DragButtonClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+
+        let buf_w = 1200i32;
+        let buf_h = 600i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let shm_path = dir.join("shm-drag.bin");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm backing file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm backing file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &qh, ());
+        let buf = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        let s1 = compositor.create_surface(&qh, ());
+        let x1 = wm_base.get_xdg_surface(&s1, &qh, ());
+        let t1 = x1.get_toplevel(&qh, ());
+        t1.set_app_id("org.example.float-drag".to_string());
+        s1.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        s1.attach(Some(&buf), 0, 0);
+        s1.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let tile1 = TileId(1);
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        let float_rect = state
+            .workspaces
+            .window_rect(tile1)
+            .expect("floating window must have rect");
+        let inside_x = (float_rect.x + 20) as f64;
+        let inside_y = (float_rect.y + 20) as f64;
+
+        // Move pointer inside floating window so client receives pointer enter.
+        state.handle_pointer_motion_logical((inside_x, inside_y), 1);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        client.received_buttons.clear();
+
+        // (a) Multi-button chord: press BTN_RIGHT (forwarded), hold Meta + press BTN_LEFT (drag
+        //     starts, BTN_LEFT suppressed), release BTN_RIGHT (forwarded, drag stays active),
+        //     release BTN_LEFT (suppressed, drag ends).
+        const XKB_SUPER_L: u32 = 133;
+        state.handle_pointer_button(BTN_RIGHT, ButtonState::Pressed, 10);
+        let _ = state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        assert!(
+            state.floating_drag.is_some(),
+            "Meta + BTN_LEFT on floating window must start floating_drag"
+        );
+
+        state.handle_pointer_button(BTN_RIGHT, ButtonState::Released, 12);
+        assert!(
+            state.floating_drag.is_some(),
+            "releasing BTN_RIGHT while BTN_LEFT is still held must keep floating_drag active"
+        );
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            client.received_buttons,
+            vec![(BTN_RIGHT, 1), (BTN_RIGHT, 0)],
+            "client must receive BTN_RIGHT press and release without BTN_LEFT leaking"
+        );
+
+        client.received_buttons.clear();
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 13);
+        assert!(
+            state.floating_drag.is_none(),
+            "releasing BTN_LEFT must end floating_drag"
+        );
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            client.received_buttons.is_empty(),
+            "BTN_LEFT release after drag must be suppressed, got {:?}",
+            client.received_buttons
+        );
+
+        // (b) Cancelled drag: start Meta + BTN_LEFT drag, cancel via SwitchWorkspace(2) and
+        //     switch back to workspace 1, then release BTN_LEFT -> zero orphan release delivered.
+        state.handle_pointer_motion_logical((inside_x, inside_y), 20);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 21);
+        assert!(
+            state.floating_drag.is_some(),
+            "Meta + BTN_LEFT must start second floating_drag"
+        );
+
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(2));
+        assert!(
+            state.floating_drag.is_none(),
+            "SwitchWorkspace(2) must cancel floating_drag"
+        );
+        let _ = state.apply_action(CompositorAction::SwitchWorkspace(1));
+        state.handle_pointer_motion_logical((inside_x, inside_y), 22);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        client.received_buttons.clear();
+
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 23);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            client.received_buttons.is_empty(),
+            "releasing BTN_LEFT after cancelled drag must not deliver an orphan release to client, got {:?}",
+            client.received_buttons
         );
 
         drop(state);
