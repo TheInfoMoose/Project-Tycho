@@ -71,7 +71,7 @@ path = "domains/river-adapter"
 
 [[scopes.manifest]]
 id = "session-entry"
-type = "custom"
+type = "rust_crate"
 path = "domains/session-entry"
 
 [[scopes.manifest]]

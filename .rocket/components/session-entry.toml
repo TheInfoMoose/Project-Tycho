@@ -41,9 +41,19 @@ status = "pending"
 [[external_tasks]]
 external_id = "FEAT-0021"
 title = "Startup profile command launcher coordinating with tycho-compositor IPC"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0055"
+title = "tycho-session start polls readiness without checking child.try_wait()"
 status = "pending"
 
 [[external_tasks]]
 external_id = "TASK-0007"
 title = "Implement Session Entry & Terminal (session-entry) component"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0086"
+title = "Add tycho-session CLI unit tests and exercise tycho-session wait-ready IPC branch in tycho-greeter-verify.sh"
 status = "pending"

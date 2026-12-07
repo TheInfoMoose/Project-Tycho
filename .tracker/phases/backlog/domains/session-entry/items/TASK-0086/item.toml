@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0086"
+type = "task"
+title = "Add tycho-session CLI unit tests and exercise tycho-session wait-ready IPC branch in tycho-greeter-verify.sh"
+status = "pending"
+severity = "low"
+scope_ref = "session-entry"
+created_at = "2026-12-07T11:57:44Z"
+updated_at = "2026-12-07T11:58:06Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

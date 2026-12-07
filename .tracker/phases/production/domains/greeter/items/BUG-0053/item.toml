@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0053"
+type = "bug"
+title = "tycho-greeter-session deletes pre-existing files/sockets on --dry-run and error exits"
+status = "pending"
+severity = "medium"
+scope_ref = "greeter"
+created_at = "2026-12-07T11:57:25Z"
+updated_at = "2026-12-07T11:58:00Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

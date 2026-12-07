@@ -2,11 +2,11 @@
 id = "BUG-0048"
 type = "bug"
 title = "Unset active pointer ClickGrab before clearing pointer focus on ext-session-lock-v1 lock/unlock"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T06:02:05Z"
-updated_at = "2026-12-07T06:02:53Z"
+updated_at = "2026-12-07T11:58:44Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "46f3c2e"
+summary = "STEP 3A: unset active pointer ClickGrab before clearing focus on ext-session-lock-v1 lock/unlock/dead-locker cleanup"

@@ -39,6 +39,11 @@ id = "tycho-compositor"
 type = "rust_crate"
 path = "domains/tycho-compositor"
 
+[[scopes.manifest]]
+id = "session-entry"
+type = "rust_crate"
+path = "domains/session-entry"
+
 [summary]
-total_items = 22
+total_items = 24
 completed_items = 1

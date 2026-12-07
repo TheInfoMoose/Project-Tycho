@@ -22,7 +22,7 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.features]]
 id = "FEAT-0017"
 title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 

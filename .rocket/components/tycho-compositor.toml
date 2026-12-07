@@ -49,7 +49,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "FEAT-0024"
 title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hooks, session-lock, idle-notify, data-control, and optional XWayland"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0028"
@@ -129,7 +129,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0048"
 title = "Unset active pointer ClickGrab before clearing pointer focus on ext-session-lock-v1 lock/unlock"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0065"

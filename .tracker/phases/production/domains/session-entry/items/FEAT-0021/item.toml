@@ -2,11 +2,11 @@
 id = "FEAT-0021"
 type = "feature"
 title = "Startup profile command launcher coordinating with tycho-compositor IPC"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "session-entry"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-07T11:58:47Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "46f3c2e"
+summary = "STEP 3D: TOML startup profile parser and compositor workspace/preset IPC launcher implemented and tested in session-entry"

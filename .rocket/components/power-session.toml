@@ -44,7 +44,7 @@ status = "pending"
 [[external_tasks]]
 external_id = "FEAT-0017"
 title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0017"
