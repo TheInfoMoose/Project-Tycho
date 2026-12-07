@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0067"
+type = "task"
+title = "Enforce ext-session-lock-v1 render & screencopy blackout across capture, winit, and drm-kms, confirm pending lock after cleared frame, and attach IdleNotifierState to winit (FEAT-0024)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-07T02:33:17Z"
+updated_at = "2026-12-07T02:33:17Z"
+source_ref = "STEP 2K"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

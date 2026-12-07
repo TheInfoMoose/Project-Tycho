@@ -22,17 +22,18 @@
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
 - **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
 
-**Phase goal (Phase 2.1):** Phase 2 Review Remediation — close all 10 active-stage (`production`) Phase 2 review findings in `tycho-compositor` before starting Phase 2B: `--no-default-features` clippy `dead_code` fix (`BUG-0028`), screencopy `linux_dmabuf` gating + DMA-BUF fourcc/import validation + `TextureMapping::flipped()` (`BUG-0032`), software screencopy back-to-front subsurface stacking + `SubsurfaceCachedState::location` + `xdg_popup` compositing (`BUG-0035`), `copy_with_damage` DRM VBlank/VT-pause spin-loop and immediate-copy redraw decoupling across `capture`/`main`/`drm_backend` (`BUG-0029`), `KeyboardInteractivity::OnDemand` layer focus persistence across commits (`BUG-0030`), already-mapped z-order re-apply + IPC floating raise (`BUG-0033`), per-button `floating_drag` pointer suppression (`BUG-0034`), `zwp_virtual_keyboard_v1` XKB keymap fd parsing + depressed/latched/locked/group modifier propagation (`BUG-0031`), `zwlr_virtual_pointer_v1` `AxisSource`-first timestamp preservation (`BUG-0036`), and Phase 2 test blind-spot closure (`TASK-0058`).
+**Phase goal (Phase 2B):** Complete the second half of `FEAT-0024` and close carryover `BUG-0037` in `tycho-compositor` before Phase 3 desktop plumbing: implement `ext-session-lock-v1` (with full render, input, focus, selection, and screencopy blackout across `capture`, `headless`, `winit`, and `drm-kms`), `ext-idle-notify-v1` (wired to unified physical+virtual input and `winit`/`headless`/`drm-kms` loops), `zwlr_data_control_manager_v1` + `ext-data-control-v1` + `zwp_primary_selection_device_manager_v1` (with focus-tracked clipboard/primary selection), fix `on_demand_layer_focus` clearing on same-window IPC `FocusWindow`/`apply_action` (`BUG-0037`) alongside `TYCHO_COMPOSITOR_SOCK` lock-state snapshot and `InjectTouch`, and add an optional feature-gated rootless `XWayland` bridge (`--features xwayland`, `--xwayland`, `XWaylandShellState` + `X11Wm` + HiDPI `Xft/DPI`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 2F** | `/boost` | Fix `--no-default-features` `dead_code` in `capture.rs`, gate screencopy `linux_dmabuf` + validate DMA-BUF fourcc/imports + honor `TextureMapping::flipped()`, and fix software subsurface back-to-front order, `view.offset` location & `xdg_popup` compositing (`BUG-0028`, `BUG-0032`, `BUG-0035`) | `components/tycho-compositor/src/{capture,state}.rs` | — |
-| 2 | **STEP 2G** | `/goal` | Decouple immediate `copy()` from `request_redraw()`, pass actual `render_damage` in `winit`, and gate `drm-kms` screencopy on active VT session + committed flip damage to eliminate VBlank/VT-pause spin-loops (`BUG-0029`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` | STEP 2F |
-| 3 | **STEP 2H** | `/goal` | Persist `KeyboardInteractivity::OnDemand` layer focus across commits, re-apply z-order in `sync_active_workspace_space` + IPC floating raise, and track `suppressed_pointer_buttons` per button across chords and cancelled drags (`BUG-0030`, `BUG-0033`, `BUG-0034`) | `components/tycho-compositor/src/{state,shell}.rs` | STEP 2F |
-| 4 | **STEP 2I** | `/boost` | Parse and install `zwp_virtual_keyboard_v1` XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + `InputRouter`, preserve `zwlr_virtual_pointer_v1` axis timestamp after `AxisSource`, and close remaining Phase 2 test blind spots (`BUG-0031`, `BUG-0036`, `TASK-0058`) | `components/tycho-compositor/src/{virtual_input,state}.rs` | STEP 2H |
-| 5 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) after Phase 2.1 remediation (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2I |
+| 1 | **STEP 2J** | `/boost` | Implement `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwlr_data_control_manager_v1`, `ext-data-control-v1`, `zwp_primary_selection_device_manager_v1`, selection focus sync, and session-lock input/focus isolation (`FEAT-0024`) | `components/tycho-compositor/src/{lib,session,state,shell}.rs` | — |
+| 2 | **STEP 2K** | `/goal` | Enforce `ext-session-lock-v1` render & screencopy blackout across `capture`, `winit`, and `drm-kms`, confirm pending lock after cleared frame, and attach `IdleNotifierState` to `winit` (`FEAT-0024`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` | STEP 2J |
+| 3 | **STEP 2L** | `/goal` | Clear `on_demand_layer_focus` on same-window `FocusWindow`/`apply_action` (`BUG-0037`), extend `CompositorStateSnapshot` with `caps_lock`/`num_lock`/`locked`, gate mutating IPC while locked, and add `IpcCommand::InjectTouch` (`FEAT-0024`) | `components/tycho-compositor/src/{lib,ipc,state}.rs` | STEP 2J |
+| 4 | **STEP 2M** | `/boost` | Add optional feature-gated `XWayland` rootless bridge (`--features xwayland`, `XWaylandShellState` + `X11Wm`, `WorkspaceSet`/`Space` mapping, HiDPI `client_scale` + `Xft/DPI` XSETTINGS, `XWaylandClientData` safe commit/focus) (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,xwayland_bridge,state,shell}.rs` | STEP 2K, STEP 2L |
+| 5 | **STEP 2N** | `/goal` | Wire `--xwayland` CLI flag across `headless`, `winit`, and `drm-kms` backends and composite X11 windows in software screencopy (`FEAT-0024`) | `components/tycho-compositor/src/{main,drm_backend,capture}.rs` | STEP 2M |
+| 6 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) covering Phase 1–2B compositor features (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2N |
 
 ### Completed
 
@@ -64,16 +65,12 @@
 | 24 | **STEP 2C** | `COMPLETED (2026-12-06)` | Implement `zwp_virtual_keyboard_v1` (routed through `process_seat_key_input`), `zwlr_virtual_pointer_manager_v1`, and unified `wl_touch` seat pipeline (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,virtual_input,state}.rs` |
 | 25 | **STEP 2D** | `COMPLETED (2026-12-06)` | Implement `wp_viewporter`, `wp_fractional_scale_v1`, `zwp_linux_dmabuf_v1`, and `zwlr_screencopy_manager_v1` v3 SHM/DMA-BUF capture engine (`FEAT-0024`) | `components/tycho-compositor/src/{lib,capture,state}.rs` |
 | 26 | **STEP 2E** | `COMPLETED (2026-12-06)` | Wire commit-time fractional scale, `zwp_linux_dmabuf_v1` format advertisement, `zwlr_screencopy_manager_v1` GPU/software fulfillment, and physical touch input across `shell`, `winit`/`headless`, and `drm-kms` (`FEAT-0024`) | `components/tycho-compositor/src/{shell,main,drm_backend}.rs` |
+| 27 | **STEP 2F** | `COMPLETED (2026-12-06)` | Fix `--no-default-features` `dead_code` in `capture.rs`, gate screencopy `linux_dmabuf` + validate DMA-BUF fourcc/imports + honor `TextureMapping::flipped()`, and fix software subsurface back-to-front order, `view.offset` location & `xdg_popup` compositing (`BUG-0028`, `BUG-0032`, `BUG-0035`) | `components/tycho-compositor/src/{capture,state}.rs` |
+| 28 | **STEP 2G** | `COMPLETED (2026-12-06)` | Decouple immediate `copy()` from `request_redraw()`, pass actual `render_damage` in `winit`, and gate `drm-kms` screencopy on active VT session + committed flip damage to eliminate VBlank/VT-pause spin-loops (`BUG-0029`) | `components/tycho-compositor/src/{capture,main,drm_backend}.rs` |
+| 29 | **STEP 2H** | `COMPLETED (2026-12-06)` | Persist `KeyboardInteractivity::OnDemand` layer focus across commits, add `IpcCommand::FocusWindow`, re-apply z-order in `sync_active_workspace_space` + IPC floating raise, and track `suppressed_pointer_buttons` per button across chords and cancelled drags (`BUG-0030`, `BUG-0033`, `BUG-0034`) | `components/tycho-compositor/src/{ipc,state,shell}.rs` |
+| 30 | **STEP 2I** | `COMPLETED (2026-12-06)` | Parse and install `zwp_virtual_keyboard_v1` XKB keymap fd, propagate depressed/latched/locked/group modifiers into seat XKB + focused client + `InputRouter`, preserve `zwlr_virtual_pointer_v1` axis timestamp after `AxisSource`, and close Phase 2 virtual-input test blind spots (`BUG-0031`, `BUG-0036`, `TASK-0058`) | `components/tycho-compositor/src/{virtual_input,state}.rs` |
 
 ### Future phases
-
-- **Phase 2B — Session Security, Idle Notify, Clipboard Control & Optional XWayland (`Neon High` / `Carbon` candidate):**
-  - **Goal:** Complete the second half of `FEAT-0024` (`ext-session-lock-v1` with full `winit`/`drm-kms`/`screencopy` lock blackout, `ext-idle-notify-v1`, `wlr`/`ext` data-control + primary selection, optional `XWayland` rootless bridge, and IPC modifier-lock / virtual-touch extensions) before Phase 3 desktop plumbing.
-  - **Done looks like:** External screen lockers blank/replace all outputs and screencopy frames until unlocked, idle daemons track unified physical+virtual activity, clipboard managers persist primary/clipboard selections, and optional `--xwayland` runs X11 windows inside `WorkspaceSet` / `Space` with HiDPI scaling.
-  - **Step titles:**
-    1. Implement `ext-session-lock-v1`, `ext-idle-notify-v1` (wired to unified keyboard/pointer/touch activity), `zwlr_data_control_manager_v1`, `ext-data-control-v1`, and `zwp_primary_selection_device_manager_v1`
-    2. Enforce `ext-session-lock-v1` render & screencopy blackout across `winit`, `drm-kms`, and `capture` (`LockSurface`-only scanout/capture while locked) and attach `IdleNotifierState` to `winit` loop
-    3. Add optional `XWayland` rootless bridge (`#[cfg(feature = "xwayland")]`, `--xwayland`, `XWaylandShellState` + `X11Wm` + HiDPI `Xft.dpi`) and extend `TYCHO_COMPOSITOR_SOCK` with `caps_lock`/`num_lock` state snapshot + `InjectTouch`
 
 - **Phase 3 — Greeter, Session Lifecycle & Core Desktop Plumbing (`Neon Medium` / `Neon High`):**
   - **Goal:** Wire the decoupled login greeter, session startup/power management, PipeWire/WirePlumber audio-media stack, portals/polkit, security, and Wayland plumbing components around `tycho-compositor`.
@@ -1893,6 +1890,380 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub fn apply_virtual_keyboard_modifiers' components/tycho-compositor/src/state.rs && grep -qE 'set_keymap_from_string' components/tycho-compositor/src/virtual_input.rs && grep -qE 'fn virtual_keyboard_keymap_modifiers_no_keymap_and_pointer_axis_timestamp' components/tycho-compositor/src/virtual_input.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 2J: Session Lock, Idle Notify & Clipboard/Primary Selection Core (`FEAT-0024`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 2J: Implement `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwlr_data_control_manager_v1`, `ext-data-control-v1`, and `zwp_primary_selection_device_manager_v1` in `tycho-compositor`, wire keyboard/pointer/touch idle activity notifications and selection focus tracking, and enforce session-lock input/focus isolation (`FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/session.rs (NEW)
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/Cargo.toml:1-31 (existing smithay/wayland-protocols deps; zero new crates needed)
+  - components/tycho-compositor/src/state.rs:115-260 (TychoCompositorState fields and constructor)
+  - components/tycho-compositor/src/state.rs:600-825 (refresh_keyboard_focus, apply_action, process_seat_key_input)
+  - components/tycho-compositor/src/state.rs:930-1215 (surface_under, handle_pointer_*, handle_touch_*)
+  - components/tycho-compositor/src/state.rs:1270-1370,1500-1565 (resize_output, sync_all_fractional_scales, init_headless_compositor)
+  - components/tycho-compositor/src/shell.rs:160-188,333-341 (SeatHandler, SelectionHandler, delegate macros)
+  - docs/DE_ARCHITECTURE.md:93-106 (Protocol Matrix)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/capture.rs`, `src/ipc.rs`, `src/main.rs`, `src/drm_backend.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn apply_virtual_keyboard_modifiers' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Advertise and handle `ext-session-lock-v1`, `ext-idle-notify-v1`, `zwlr_data_control_manager_v1`, `ext-data-control-v1`, and `zwp_primary_selection_device_manager_v1` in `tycho-compositor` with strict lock-state input/focus/selection isolation and unified physical+virtual idle-activity tracking.
+
+Contract & Behavior:
+  1. **Session lock state & protocol handlers (`components/tycho-compositor/src/session.rs` (NEW), `lib.rs`):**
+     - Export `pub mod session;` and `pub use session::SessionLockStatus;` from `lib.rs`.
+     - Define `pub enum SessionLockStatus { Unlocked, Locking(SessionLocker), Locked }` (using `smithay::wayland::session_lock::SessionLocker`) with `pub fn is_locked(&self) -> bool` returning `true` for both `Locking(_)` and `Locked`.
+     - Implement `SessionLockHandler`, `IdleNotifierHandler`, `PrimarySelectionHandler`, `wlr_data_control::DataControlHandler`, and `ext_data_control::DataControlHandler` for `TychoCompositorState`, and invoke `delegate_session_lock!`, `delegate_idle_notify!`, `delegate_primary_selection!`, `delegate_data_control!`, and `delegate_ext_data_control!` for `TychoCompositorState`.
+     - `SessionLockHandler::lock(&mut self, confirmation: SessionLocker)`:
+       - If already locked (`self.is_session_locked()`), drop `confirmation` immediately (so Smithay emits `ext_session_lock_v1.finished` to the second client) without altering the active lock or existing `LockSurface`s.
+       - Otherwise transition to `SessionLockStatus::Locking(confirmation)`, clear `floating_drag` and `on_demand_layer_focus`, call `self.refresh_keyboard_focus()` (which also clears data-device and primary-selection focus), and call `self.request_redraw()`.
+     - `SessionLockHandler::new_surface(&mut self, surface: LockSurface, output: WlOutput)`:
+       - Ignore if `!self.is_session_locked()`.
+       - Resolve target output name (`Output::from_resource(&output).unwrap_or_else(|| self.output.clone()).name()`), compute the output's current logical dimensions `(logical_w, logical_h)` from its current mode and fractional scale (matching `workspaces.output_dimensions()` for the primary output), set `surface.with_pending_state(|s| s.size = Some((logical_w, logical_h).into()))` (Smithay sends the initial configure immediately after `new_surface`), store `surface` in `lock_surfaces`, and call `self.refresh_keyboard_focus()` + `self.request_redraw()`.
+     - `SessionLockHandler::unlock(&mut self)`:
+       - Transition to `SessionLockStatus::Unlocked`, clear `lock_surfaces`, call `self.refresh_keyboard_focus()` to restore normal focus and `xdg_toplevel::State::Activated`, and call `self.request_redraw()`.
+       - Security invariant: if a lock client disconnects or crashes without calling `unlock_and_destroy`, `SessionLockHandler::unlock` is not invoked and the session MUST remain `Locked` (dead `LockSurface`s are ignored via `surface.alive()`).
+  2. **Compositor state wiring & session-lock isolation (`components/tycho-compositor/src/state.rs`):**
+     - Add fields to `TychoCompositorState`: `pub session_lock_manager_state: SessionLockManagerState`, `pub primary_selection_state: PrimarySelectionState`, `pub wlr_data_control_state: wlr_data_control::DataControlState`, `pub ext_data_control_state: ext_data_control::DataControlState`, `pub idle_notifier_state: Option<IdleNotifierState<Self>>`, `session_lock_status: SessionLockStatus`, and `lock_surfaces: HashMap<String, LockSurface>`.
+     - Keep `TychoCompositorState::new` signature unchanged so all existing callers continue compiling untouched: initialize `session_lock_manager_state`, `primary_selection_state`, `wlr_data_control_state` (passing `Some(&primary_selection_state)`), and `ext_data_control_state` (passing `Some(&primary_selection_state)`), with `idle_notifier_state: None`, `session_lock_status: SessionLockStatus::Unlocked`, and empty `lock_surfaces`.
+     - Add public methods on `TychoCompositorState`:
+       - `pub fn is_session_locked(&self) -> bool`
+       - `pub fn active_lock_surface(&self) -> Option<&LockSurface>` (returns the live `LockSurface` for `self.output.name()` only when `is_session_locked()` and `surface.alive()`)
+       - `pub fn confirm_pending_session_lock(&mut self) -> bool` (transitions `SessionLockStatus::Locking(locker)` -> `SessionLockStatus::Locked`, calls `locker.lock()`, returns `true`; returns `false` if not in `Locking`)
+       - `pub fn attach_idle_notifier(&mut self, loop_handle: LoopHandle<'static, Self>)` (idempotent: initializes `IdleNotifierState::new(&self.display_handle, loop_handle)` only if `self.idle_notifier_state.is_none()`)
+       - `pub fn notify_idle_activity(&mut self)` (calls `notifier.notify_activity(&seat)` when `idle_notifier_state` is `Some`)
+     - Call `state.attach_idle_notifier(event_loop.handle())` inside `init_headless_compositor` (covering headless, `--check-init`, and `drm-kms`).
+     - Call `self.notify_idle_activity()` on unified input entry points: `process_seat_key_input`, `apply_virtual_keyboard_modifiers`, `handle_pointer_motion_logical`, `handle_pointer_button`, `handle_touch_down`, `handle_touch_motion`, `handle_touch_up`.
+     - Enforce lock isolation when `self.is_session_locked()`:
+       - `refresh_keyboard_focus()`: unset `xdg_toplevel::State::Activated` on all mapped toplevels (sending configure if changed) and set seat keyboard focus strictly to `self.active_lock_surface().map(|s| s.wl_surface().clone())` (or `None` if no live `LockSurface` exists — never an `Overlay`/`Top` layer or `Space` window).
+       - `surface_under(pos)`: hit-test only `self.active_lock_surface()` at `(0, 0)` using `under_from_surface_tree`; never hit-test `layer_map` or `space`.
+       - `process_seat_key_input`: do not intercept compositor hotkeys (`Meta+Arrow`, `Meta+WASD`, `Meta+Shift+Q`, etc.) while locked; update `input_router.update_modifiers(...)` (broadcasting lock changes for OSD) and forward all keys to the seat keyboard (focused exclusively on `LockSurface` or `None`).
+       - `apply_action`: return `Vec::new()` immediately without mutating workspaces, windows, or `self.running` while locked.
+       - `handle_pointer_button` & `handle_touch_down`: never focus/raise `Space` windows, never focus `OnDemand` layers, and never start `floating_drag` while locked; forward button/touch events strictly to the seat pointer/touch target.
+       - `resize_output`: if a live `LockSurface` exists for `self.output`, update its pending `size` to `Some((logical_w, logical_h).into())` and call `send_configure()`.
+       - `sync_all_fractional_scales`: also propagate output fractional scale to `active_lock_surface()` when present.
+  3. **Selection focus synchronization (`components/tycho-compositor/src/shell.rs`):**
+     - In `SeatHandler::focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Self::KeyboardFocus>)`: resolve `client = if self.is_session_locked() { None } else { focused.and_then(|s| self.display_handle.get_client(s.id()).ok()) }` and call both `set_data_device_focus(&self.display_handle, seat, client.clone())` and `set_primary_focus(&self.display_handle, seat, client)`.
+
+Must still work:
+  - All existing Phase 1–2.1 `xdg-shell`, `zwlr_layer_shell_v1`, `virtual_input`, `capture`, `ipc`, and `drm_backend` unit tests must continue passing without regression.
+  - `TychoCompositorState::new` call sites across `state.rs`, `shell.rs`, `capture.rs`, `virtual_input.rs`, and `main.rs` must compile without modification.
+
+Drops: none
+
+Tests:
+  - `session_lock_lifecycle_focus_isolation_and_duplicate_rejection` in `components/tycho-compositor/src/session.rs`:
+    - Connect a normal client (`xdg_toplevel`) + locker client A + locker client B over `UnixStream::pair()`; client A calls `ext_session_lock_manager_v1.lock()` -> assert `state.is_session_locked()`, `toplevel` loses `Activated`, keyboard focus is `None`; client B calls `lock()` concurrently -> assert client B receives `ext_session_lock_v1.finished`; call `confirm_pending_session_lock()` -> assert client A receives `locked`; client A creates `get_lock_surface` -> assert configure matches logical output size and seat keyboard focus moves to the `LockSurface`; send `Meta+Shift+Q` (`ExitSession`) and `Meta+Right` through `process_seat_key_input` while locked -> assert `state.running == true`, hotkey is NOT intercepted, and workspace layout is unchanged; call `unlock_and_destroy` -> assert `!state.is_session_locked()` and focus + `Activated` return to `toplevel`; lock again and drop locker client without `unlock_and_destroy` -> assert `state.is_session_locked()` remains `true` and `active_lock_surface().is_none()`.
+  - `idle_notify_fires_idled_and_resumes_on_unified_input` in `components/tycho-compositor/src/session.rs`:
+    - Bootstrap via `init_headless_compositor`, connect a client binding `ext_idle_notifier_v1`, create a 30ms idle notification on the seat, dispatch the calloop event loop until `idled` fires, then inject input via `handle_pointer_motion_logical` (and repeat after a second `idled` via `handle_touch_down`) -> assert `resumed` arrives promptly each time.
+  - `data_control_and_primary_selection_globals_and_offer_roundtrip` in `components/tycho-compositor/src/session.rs`:
+    - Connect two clients (a clipboard manager binding `zwlr_data_control_manager_v1` / `ext_data_control_manager_v1` and a regular client binding `wl_data_device_manager` + `zwp_primary_selection_device_manager_v1`), verify all three globals are advertised, set clipboard and primary selections via data-control, focus the regular client's surface -> verify the client receives both `wl_data_device.selection` and `zwp_primary_selection_device_v1.selection` offers with the offered MIME type, then lock the session -> verify selection focus clears while locked.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub enum SessionLockStatus' components/tycho-compositor/src/session.rs && grep -qE 'pub fn is_session_locked' components/tycho-compositor/src/state.rs && grep -qE 'pub fn confirm_pending_session_lock' components/tycho-compositor/src/state.rs && grep -qE 'pub fn attach_idle_notifier' components/tycho-compositor/src/state.rs && grep -qE 'pub fn notify_idle_activity' components/tycho-compositor/src/state.rs && grep -qE 'set_primary_focus' components/tycho-compositor/src/shell.rs && grep -qE 'fn session_lock_lifecycle_focus_isolation_and_duplicate_rejection' components/tycho-compositor/src/session.rs && grep -qE 'fn idle_notify_fires_idled_and_resumes_on_unified_input' components/tycho-compositor/src/session.rs && grep -qE 'fn data_control_and_primary_selection_globals_and_offer_roundtrip' components/tycho-compositor/src/session.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2K: Enforce Session-Lock Render & Screencopy Blackout + Attach `IdleNotifierState` to `winit` (`FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2K: Enforce `ext-session-lock-v1` `LockSurface`-only rendering and solid-black blackout across `capture`, `headless`, `winit`, and `drm-kms`, confirm pending session locks after cleared frames, and attach `IdleNotifierState` to the `winit` event loop (`FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/capture.rs
+  - components/tycho-compositor/src/main.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:115-260 (TychoCompositorState lock & idle methods from STEP 2J)
+  - components/tycho-compositor/src/capture.rs:501-537,750-955 (collect_software_surfaces, fulfill_pending_screencopies_software_impl, fulfill_pending_screencopies_glow_impl)
+  - components/tycho-compositor/src/main.rs:123-152,194-395 (run_headless, run_winit)
+  - components/tycho-compositor/src/drm_backend.rs:1087-1200 (DrmRuntime::render_and_queue_flip)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/state.rs`, `src/shell.rs`, `src/session.rs`, `src/ipc.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn is_session_locked' components/tycho-compositor/src/state.rs && grep -qE 'pub fn confirm_pending_session_lock' components/tycho-compositor/src/state.rs && grep -qE 'pub fn attach_idle_notifier' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Guarantee that while `ext-session-lock-v1` is active, neither display scanout (`winit` / `drm-kms`) nor `zwlr_screencopy_manager_v1` (GPU or software) ever exposes normal windows, popups, or layer-shell surfaces, and ensure `winit` runs `ext-idle-notify-v1` timers on its event loop.
+
+Contract & Behavior:
+  1. **Software & GPU lock blackout (`components/tycho-compositor/src/capture.rs`):**
+     - Define pure black blackout clear colors (`[0u8, 0, 0, 255]` BGRA for software and `[0.0f32, 0.0, 0.0, 1.0]` RGBA for GPU).
+     - In `collect_software_surfaces(state)`: when `state.is_session_locked()` is `true`, do **not** include any `layer_map` surfaces, `Space` windows, or `xdg_popup`s; return only `state.active_lock_surface()` positioned at `(0, 0)` (or an empty `Vec` if no live `LockSurface` exists).
+     - In `fulfill_pending_screencopies_software_impl`: fill the software canvas with pure black `[0, 0, 0, 255]` when `state.is_session_locked()` is `true` (preserving `CLEAR_BGRA` when unlocked).
+     - Add a shared public GPU render helper (compiled under `#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]`) `pub fn render_output_or_lock_glow(...)` that renders either:
+       - When `state.is_session_locked()` is `true`: build `WaylandSurfaceRenderElement<GlowRenderer>` strictly from `state.active_lock_surface()` via `render_elements_from_surface_tree` (or empty slice when none) and call `damage_tracker.render_output(renderer, framebuffer, age, &elements, [0.0, 0.0, 0.0, 1.0])` (zero `Space` windows, zero `layer_map` surfaces).
+       - When `state.is_session_locked()` is `false`: delegate to `smithay::desktop::space::render_output` with `[&state.space]` and `&[]` for `custom_elements` using the desktop clear color.
+     - Use `render_output_or_lock_glow` across all three GPU capture branches (full DMA-BUF, sub-region DMA-BUF, SHM offscreen) inside `fulfill_pending_screencopies_glow_impl`.
+  2. **`headless` & `winit` lock blackout, confirmation & idle attachment (`components/tycho-compositor/src/main.rs`):**
+     - In `run_headless`: after `fulfill_pending_screencopies_software(damaged)` on each tick, call `bootstrap.state.confirm_pending_session_lock()` and, when locked with an active `LockSurface`, send frame callbacks via `send_frames_surface_tree` to the lock surface.
+     - In `run_winit`:
+       - Call `state.attach_idle_notifier(event_loop.handle())` immediately after `TychoCompositorState::new(...)`.
+       - In `WinitEvent::Redraw`, render through `tycho_compositor::capture::render_output_or_lock_glow(...)` instead of calling `space::render_output` directly.
+       - After `backend.submit(render_damage.as_deref())` succeeds, call `state.confirm_pending_session_lock()` so `ext_session_lock_v1.locked` is emitted only after a cleared/lock frame is presented.
+       - Frame callbacks in `WinitEvent::Redraw`: when `state.is_session_locked()`, send `wl_surface` frame callbacks ONLY to `state.active_lock_surface()` via `send_frames_surface_tree` (skipping `state.space` windows and `layer_map` layers); when unlocked, retain existing `space` + `layer_map` frame callbacks.
+  3. **`drm-kms` lock blackout & confirmation (`components/tycho-compositor/src/drm_backend.rs`):**
+     - In `DrmRuntime::render_and_queue_flip`, render through `crate::capture::render_output_or_lock_glow(...)` instead of calling `space::render_output` directly.
+     - On successful `queue_buffer(...)`, call `self.bootstrap.state.confirm_pending_session_lock()`, and when `self.bootstrap.state.is_session_locked()`, send frame callbacks ONLY to `active_lock_surface()` via `send_frames_surface_tree` (skipping `space` windows and `layer_map` layers).
+
+Must still work:
+  - Unlocked rendering, damage propagation, immediate `copy()` vs `copy_with_damage` behavior, and `--no-default-features` / default / `--all-features` compilation with zero `dead_code` warnings must remain intact.
+
+Drops: none
+
+Tests:
+  - `software_screencopy_blackout_hides_windows_and_layers_while_locked` in `components/tycho-compositor/src/capture.rs`:
+    - Map an `xdg_toplevel` filled with solid red BGRA and a `zwlr_layer_shell_v1` `Top` surface filled with solid green BGRA; capture unlocked -> assert red and green pixels are present.
+    - Lock the session via `ext_session_lock_manager_v1.lock()` without attaching a `LockSurface` yet, capture -> assert every pixel in the captured SHM buffer is solid black `[0, 0, 0, 255]` (zero red or green pixels).
+    - Confirm lock, attach/ack/commit a full-output solid blue `LockSurface`, capture -> assert blue pixels are present and zero red or green pixels appear.
+    - Call `unlock_and_destroy`, capture -> assert red and green desktop pixels reappear.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub fn render_output_or_lock_glow' components/tycho-compositor/src/capture.rs && grep -qE 'attach_idle_notifier' components/tycho-compositor/src/main.rs && grep -qE 'confirm_pending_session_lock' components/tycho-compositor/src/main.rs && grep -qE 'confirm_pending_session_lock' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn software_screencopy_blackout_hides_windows_and_layers_while_locked' components/tycho-compositor/src/capture.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2L: Fix `BUG-0037` Focus Clear & Extend `TYCHO_COMPOSITOR_SOCK` With Lock State + `InjectTouch` (`BUG-0037`, `FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2L: Clear `on_demand_layer_focus` when IPC `FocusWindow` or window-targeting `apply_action` targets the already-focused window (`BUG-0037`), expose `caps_lock`/`num_lock`/`locked` in `CompositorStateSnapshot`, gate mutating IPC commands while locked, and add `IpcCommand::InjectTouch` routed through the unified seat touch pipeline (`FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/state.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:27-160,204-225,379-620 (IpcRequest, IpcCommand, CompositorStateSnapshot, IpcServer, handle_line)
+  - components/tycho-compositor/src/state.rs:668-740 (apply_action)
+  - components/tycho-compositor/src/state.rs:1106-1216 (handle_touch_*)
+  - components/tycho-compositor/src/state.rs:1416-1488 (poll_ipc)
+  - components/tycho-compositor/src/input.rs:24-34,65-68 (ModifierState, InputRouter::modifiers)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/shell.rs`, `src/session.rs`, `src/capture.rs`, `src/main.rs`, `src/drm_backend.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn is_session_locked' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Eliminate the `OnDemand` layer focus trap when IPC `FocusWindow` or window-targeting `apply_action` targets the already-focused window (`BUG-0037`), surface `caps_lock`/`num_lock`/`locked` in `GetState`, reject mutating IPC commands during session lock, and allow virtual touch injection over `TYCHO_COMPOSITOR_SOCK`.
+
+Contract & Behavior:
+  1. **IPC types & server runtime flags (`components/tycho-compositor/src/ipc.rs`, `lib.rs`):**
+     - Define `pub enum TouchAction` (`Debug, Clone, Copy, PartialEq, Serialize, Deserialize`) with variants `Down { slot: u32, x: f64, y: f64, time_msec: u32 }`, `Motion { slot: u32, x: f64, y: f64, time_msec: u32 }`, `Up { slot: u32, time_msec: u32 }`, `Frame`, and `Cancel`. Re-export `TouchAction` from `lib.rs`.
+     - Add `InjectTouch { action: TouchAction }` to `IpcCommand` (dropping `Eq` on `IpcCommand` and `IpcRequest` while keeping `Debug, Clone, PartialEq, Serialize, Deserialize`).
+     - Extend `CompositorStateSnapshot` with `#[serde(default)] pub caps_lock: bool`, `#[serde(default)] pub num_lock: bool`, and `#[serde(default)] pub locked: bool`.
+     - Preserve `IpcServer::poll_once(&mut self, workspaces: &mut WorkspaceSet) -> Result<Vec<IpcEvent>, IpcError>` signature unchanged so existing callers and unit tests keep working.
+     - Add methods on `IpcServer`:
+       - `pub fn sync_runtime_flags(&mut self, caps_lock: bool, num_lock: bool, locked: bool)` (stores flags reported in `GetState` and checked by lock gating).
+       - `pub fn take_focus_window_requested(&mut self) -> bool` (returns and clears a flag set to `true` whenever `IpcCommand::FocusWindow` succeeds, even if the target window was already focused).
+       - `pub fn take_pending_touch_actions(&mut self) -> Vec<TouchAction>` (drains queued `InjectTouch` actions accepted during `poll_once`).
+     - In `IpcServer::handle_line`:
+       - Populate `caps_lock`, `num_lock`, and `locked` in `IpcCommand::GetState`.
+       - When `self.locked` is `true`, reject mutating session/workspace/window commands (`SwitchWorkspace`, `FocusWindow`, `ResizeActive`, `MoveActive`, `EdgeJumpActive`, `ToggleFloating`, `ToggleFullscreen`, `ApplyZonePreset`, `ExitSession`) with `IpcResponse::Error { version: IPC_PROTOCOL_VERSION, code: "session_locked".to_string(), message: ... }` without mutating `workspaces` or setting `exit_requested`. Keep read-only queries (`Ping`, `GetState`, `GetWorkspaces`, `GetOutputs`, `SubscribeEvents`) and `InjectTouch` allowed.
+       - For `IpcCommand::InjectTouch { action }`: validate that `x.is_finite() && y.is_finite()` on `Down`/`Motion` (returning `IpcResponse::Error` with code `"invalid_request"` otherwise); queue valid actions into `pending_touch_actions` and return `IpcPayload::Ack`.
+       - For `IpcCommand::FocusWindow { window_id }`: on success, set `focus_window_requested = true` regardless of whether `tile_id == prev_focused`.
+  2. **`BUG-0037` clear & IPC dispatch (`components/tycho-compositor/src/state.rs`):**
+     - In `TychoCompositorState::apply_action`: when unlocked, clear `self.on_demand_layer_focus = None` whenever `active_workspace != prev_workspace || focus_changed || !commits.is_empty()` (covering `ToggleFullscreen`, `ToggleFloating`, `ResizeEdge`, `MoveTile`, `EdgeJump`, and `ApplyZonePreset` even when targeting the already-focused window).
+     - In `TychoCompositorState::poll_ipc`:
+       - Before `ipc.poll_once(&mut self.workspaces)`, call `ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked())` using `self.input_router.modifiers()`.
+       - After `ipc.poll_once(...)`, drain `let focus_requested = ipc.take_focus_window_requested();` and `let touch_actions = ipc.take_pending_touch_actions();`.
+       - Clear `self.on_demand_layer_focus = None` whenever `workspace_changed || focus_changed || focus_requested || geometry_changed`.
+       - If `focus_changed || focus_requested`, promote the focused window to the top of `self.floating_z_order` when it is `WindowMode::Floating(_)`, and call `self.reapply_active_workspace_z_order()`.
+       - Call `self.refresh_keyboard_focus()` and `self.request_redraw()` whenever `geometry_changed || workspace_changed || focus_changed || focus_requested`.
+       - Dispatch each drained `TouchAction` through `handle_touch_down` (`TouchSlot::from(Some(slot))`), `handle_touch_motion`, `handle_touch_up`, `handle_touch_frame`, or `handle_touch_cancel` (so IPC touch uses the exact unified seat pipeline, including idle activity and session-lock isolation).
+
+Must still work:
+  - All existing `ipc.rs` framing/backpressure/mutation-event tests and `state.rs` `FocusWindow` / `OnDemand` layer tests must keep passing unchanged.
+
+Drops: none
+
+Tests:
+  - `ipc_same_window_focus_and_action_clear_on_demand_layer_focus` in `components/tycho-compositor/src/state.rs`:
+    - Map `tile1` on workspace 1 and an `OnDemand` `Top` layer surface, click the `OnDemand` layer so `tile1` loses keyboard focus and `Activated` state while `workspaces.focused_window() == Some(tile1)`.
+    - Send `IpcCommand::FocusWindow { window_id: tile1.0 }` over `IpcServer` and call `poll_ipc()` -> assert `Ok(Ack)`, seat keyboard focus returns to `tile1`, and `tile1` receives `xdg_toplevel::State::Activated`.
+    - Click the `OnDemand` layer again and invoke `state.apply_action(CompositorAction::ToggleFullscreen)` -> assert `on_demand_layer_focus` clears and keyboard focus + `Activated` return to `tile1`.
+  - `ipc_state_snapshot_locks_session_gate_and_inject_touch_roundtrip` in `components/tycho-compositor/src/state.rs`:
+    - Toggle `caps_lock = true, num_lock = true` in `input_router`, query `IpcCommand::GetState` -> assert `snapshot.caps_lock == true`, `snapshot.num_lock == true`, `snapshot.locked == false`.
+    - Send `IpcCommand::InjectTouch` (`Down` + `Frame` + `Up` + `Frame`) over a mapped client surface (plus verify non-finite `NaN` returns `Error`) -> assert the Wayland client receives `wl_touch.down`, `frame`, and `up` at the injected logical coordinates.
+    - Lock the session via `ext_session_lock_manager_v1.lock()`, query `GetState` -> assert `snapshot.locked == true`; send `SwitchWorkspace { index: 2 }`, `FocusWindow`, and `ExitSession` -> assert each returns `IpcResponse::Error` with `code == "session_locked"` and `state.running == true`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub enum TouchAction' components/tycho-compositor/src/ipc.rs && grep -qE 'InjectTouch' components/tycho-compositor/src/ipc.rs && grep -qE 'pub fn take_focus_window_requested' components/tycho-compositor/src/ipc.rs && grep -qE 'fn ipc_same_window_focus_and_action_clear_on_demand_layer_focus' components/tycho-compositor/src/state.rs && grep -qE 'fn ipc_state_snapshot_locks_session_gate_and_inject_touch_roundtrip' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2M: Optional Rootless `XWayland` Bridge (`--features xwayland`, `X11Wm`, HiDPI `Xft/DPI`) (`FEAT-0024`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 2M: Add the optional `xwayland` Cargo feature (`smithay/xwayland`), implement `XWaylandShellState`, `X11Wm`/`XwmHandler`, HiDPI `client_scale` + `Xft/DPI` XSETTINGS sync, `WorkspaceSet`/`Space` X11 window integration, and safe `XWaylandClientData` handling in `tycho-compositor` (`FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/Cargo.toml
+  - components/tycho-compositor/Cargo.lock
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/xwayland_bridge.rs (NEW)
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/Cargo.toml:1-31 (existing feature flags and smithay 0.7 dep)
+  - components/tycho-compositor/src/state.rs:115-260,440-665,1030-1155,1275-1365 (TychoCompositorState, apply_window_rect, refresh_keyboard_focus, pointer/touch focus, resize_output, sync_all_fractional_scales)
+  - components/tycho-compositor/src/shell.rs:45-115 (CompositorHandler::client_compositor_state and commit)
+  - docs/DE_ARCHITECTURE.md:37,65,104 (optional XWayland rootless bridge)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not enable `xwayland` in `default` features in `Cargo.toml`. Do not add any dependencies not already cached in `~/.cargo/registry`. Do not modify `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/ipc.rs`, `src/session.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn render_output_or_lock_glow' components/tycho-compositor/src/capture.rs && grep -qE 'InjectTouch' components/tycho-compositor/src/ipc.rs
+
+[MUTATION_SPEC]
+Goal: Provide a clean, feature-gated rootless `XWayland` subsystem (`--features xwayland`) that maps managed X11 windows into `WorkspaceSet`/`Space` with instant-snap tiling, keeps override-redirect popups untiled at their requested coordinates, propagates output HiDPI scaling to `XWayland` (`client_scale` + `Xft/DPI`), and leaves default/minimal builds completely free of XWayland overhead.
+
+Contract & Behavior:
+  1. **Feature gate (`components/tycho-compositor/Cargo.toml`, `Cargo.lock`):**
+     - Add `xwayland = ["smithay/xwayland"]` under `[features]` without adding `xwayland` to `default`. Keep `Cargo.lock` resolved strictly offline (`CARGO_NET_OFFLINE=true`).
+  2. **XWayland bridge module (`components/tycho-compositor/src/xwayland_bridge.rs` (NEW), `lib.rs`):**
+     - Export `pub mod xwayland_bridge;` and `pub use xwayland_bridge::xft_dpi_for_scale;` from `lib.rs`.
+     - Always compile `pub fn xft_dpi_for_scale(scale: f64) -> i32`: clamps non-finite or `<= 0.0` scales to `1.0` and returns `(96.0 * effective_scale * 1024.0).round() as i32` (XSETTINGS 1024-scaled DPI: `98304` at `1.0`, `147456` at `1.5`, `196608` at `2.0`).
+     - Under `#[cfg(feature = "xwayland")]`:
+       - Define `XWaylandRuntime` holding the spawned `XWayland` client, `Option<X11Wm>`, `Option<u32>` display number, and pending/override-redirect `X11Surface` tracking.
+       - Implement `XWaylandShellHandler` (`delegate_xwayland_shell!(TychoCompositorState)`) and `XwmHandler` for `TychoCompositorState`:
+         - Handle both ordering sequences of `XwmHandler::map_window_request` and `XWaylandShellHandler::surface_associated`: once a managed (non-override-redirect) `X11Surface` has both a map request and an associated `WlSurface`, allocate a `TileId`, map into `WorkspaceSet` (using `x11.class()` / `x11.instance()` as `app_id`), configure instant-snap geometry via `x11.configure(...)` and `x11.set_mapped(true)`, wrap in `Window::new_x11_window(x11)`, insert into `tile_to_window` + `surface_to_tile` + `x11_window_to_tile` + `Space`, apply z-order, refresh keyboard focus, and request redraw.
+         - `mapped_override_redirect_window`: map `Window::new_x11_window(window)` into `Space` at `window.geometry().loc` without inserting into `WorkspaceSet` tiling, and unmap cleanly on `unmapped_window` / `destroyed_window`.
+         - `unmapped_window` & `destroyed_window`: cleanly unmap managed or override-redirect X11 windows from `Space`, `WorkspaceSet`, `tile_to_window`, `surface_to_tile`, and `x11_window_to_tile`, refresh keyboard focus, and request redraw.
+         - `configure_request`: for managed tiled windows, enforce the committed `WorkspaceSet` rect via `window.configure(rect)`; for floating or override-redirect windows, honor requested position/size.
+         - `fullscreen_request` & `unfullscreen_request`: route through `WorkspaceSet::set_fullscreen` and `apply_window_rect`.
+         - `new_selection` / `send_selection`: handle cleanly without panicking.
+       - Provide **`pub fn spawn_xwayland(&mut self, loop_handle: LoopHandle<'static, Self>) -> Result<(), String>`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs` (must be `pub` so `main.rs` binary target can invoke it in `STEP 2N` and `-D warnings` has zero `dead_code` in `STEP 2M`): spawns `XWayland::spawn(&self.display_handle, None, ..., Stdio::null(), Stdio::null(), |_| {})`, initializes `XWaylandClientData`'s `compositor_state.set_client_scale(...)`, registers the `XWayland` calloop source (storing `client` in `XWaylandRuntime`); on `XWaylandEvent::Ready { x11_socket, display_number }`, starts `X11Wm::start_wm(...)`, stores `display_number`, sets `set_randr_primary_output(Some(&self.output))`, and applies `Xft/DPI` via `set_xsettings`.
+       - Provide **`pub fn sync_xwayland_scale(&mut self)`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs`: updates `XWaylandClientData`'s `compositor_state.set_client_scale(scale)` and `xwm.set_xsettings([(String::from("Xft/DPI"), Value::Integer(xft_dpi_for_scale(scale)))])`.
+  3. **Unified `Window` & `ClientState` support (`components/tycho-compositor/src/state.rs`, `shell.rs`):**
+     - On `TychoCompositorState`: under `#[cfg(feature = "xwayland")]`, add `pub xwayland_shell_state: XWaylandShellState`, `xwayland_runtime: XWaylandRuntime`, and `x11_window_to_tile: HashMap<u32, TileId>`.
+     - Always expose `pub fn xwayland_display(&self) -> Option<u32>` (returns `self.xwayland_runtime.display_number` under `#[cfg(feature = "xwayland")]`, else `None`).
+     - Update `apply_window_rect`, `refresh_keyboard_focus`, `handle_pointer_button`, `handle_touch_down`, and `sync_all_fractional_scales` in `state.rs` so `Window` handles both `window.toplevel()` (Wayland) and `#[cfg(feature = "xwayland")] window.x11_surface()` (sending `x11.configure(...)`, `x11.set_fullscreen(...)`, `x11.set_activated(...)`, extracting `x11.wl_surface()` for seat focus, and resolving `TileId` on pointer/touch click).
+     - Call `self.sync_xwayland_scale()` in `resize_output` under `#[cfg(feature = "xwayland")]`.
+     - In `shell.rs` (`CompositorHandler::client_compositor_state`): under `#[cfg(feature = "xwayland")]`, check `client.get_data::<XWaylandClientData>().map(|d| &d.compositor_state)` before falling back to `ClientState` so XWayland clients never panic.
+
+Must still work:
+  - Builds and tests under `--no-default-features`, default (`winit-backend`), `--features xwayland`, and `--all-features` must all compile with zero warnings under `-D warnings` and pass all existing Wayland/DRM/IPC/capture tests.
+
+Drops: none
+
+Tests:
+  - `xft_dpi_for_scale_computes_xsettings_fixed_point` in `components/tycho-compositor/src/xwayland_bridge.rs`:
+    - Assert `xft_dpi_for_scale(1.0) == 98_304`, `xft_dpi_for_scale(1.5) == 147_456`, `xft_dpi_for_scale(2.0) == 196_608`, and invalid scales (`0.0`, `-1.0`, `f64::NAN`, `f64::INFINITY`) clamp safely to `98_304`.
+  - `xwayland_shell_global_hidden_from_regular_clients_and_defaults_inactive` in `components/tycho-compositor/src/xwayland_bridge.rs` (under `#[cfg(feature = "xwayland")]`):
+    - Construct `TychoCompositorState`, verify `state.xwayland_display() == None` prior to spawn, connect a regular Wayland client (`ClientState`) over `UnixStream::pair()`, and verify `xwayland_shell_v1` is NOT advertised to regular non-XWayland clients (enforcing Smithay's `XWaylandClientData` filter) while all other Phase 1–2B globals remain advertised.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE '^xwayland = \["smithay/xwayland"\]' components/tycho-compositor/Cargo.toml && grep -qE 'pub fn xft_dpi_for_scale' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'pub fn spawn_xwayland' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'pub fn xwayland_display' components/tycho-compositor/src/state.rs && grep -qE 'XWaylandClientData' components/tycho-compositor/src/shell.rs && grep -qE 'fn xft_dpi_for_scale_computes_xsettings_fixed_point' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'fn xwayland_shell_global_hidden_from_regular_clients_and_defaults_inactive' components/tycho-compositor/src/xwayland_bridge.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 2N: Wire `--xwayland` CLI Flag Across Backends & X11 Software Screencopy (`FEAT-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 2N: Add the `--xwayland` CLI flag to `tycho-compositor` across `headless`, `winit`, and `drm-kms` backends (with clear feature-disabled errors when built without `--features xwayland`) and include X11 `Window` surfaces in software screencopy (`FEAT-0024`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/main.rs
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/src/capture.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/xwayland_bridge.rs:1-120 (spawn_xwayland signature)
+  - components/tycho-compositor/src/main.rs:18-160,195-245,400-453 (CliArgs, parse_args, run_headless, run_winit, main)
+  - components/tycho-compositor/src/drm_backend.rs:17-55,945-965,1909-1925 (DrmBackendConfig, DrmBackendError, run_drm_compositor bootstrap, DrmBackendConfig struct literal in test)
+  - components/tycho-compositor/src/capture.rs:501-540 (collect_software_surfaces)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/state.rs`, `src/shell.rs`, `src/xwayland_bridge.rs`, `src/ipc.rs`, `src/session.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn xft_dpi_for_scale' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'pub fn spawn_xwayland' components/tycho-compositor/src/xwayland_bridge.rs && grep -qE 'pub fn xwayland_display' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Allow operators and `session-entry` to opt in to rootless `XWayland` at runtime via `--xwayland` on any backend (`headless`, `winit`, `drm`), fail fast with an actionable error if `--xwayland` is requested without the `xwayland` Cargo feature, and ensure software screencopy composites mapped X11 windows alongside Wayland windows.
+
+Contract & Behavior:
+  1. **CLI `--xwayland` option & backend wiring (`components/tycho-compositor/src/main.rs`):**
+     - Add `enable_xwayland: bool` to `CliArgs` (default `false`).
+     - Extract a testable `parse_args_from<I, S>(iter: I) -> Result<Option<CliArgs>, String>` helper used by `parse_args()`.
+     - Accept `--xwayland` (setting `enable_xwayland = true`) and update `--help` usage text to include `[--xwayland]`.
+     - In `run_headless` and `run_winit`: when `args.enable_xwayland` is `true`:
+       - Under `#[cfg(feature = "xwayland")]`: call `state.spawn_xwayland(event_loop.handle())` and return any error cleanly.
+       - Under `#[cfg(not(feature = "xwayland"))]`: return `Err("XWayland support is not compiled in (rebuild tycho-compositor with `--features xwayland`)".to_string())`.
+     - Pass `enable_xwayland: args.enable_xwayland` in `DrmBackendConfig` when launching `Backend::Drm`.
+  2. **DRM backend XWayland wiring (`components/tycho-compositor/src/drm_backend.rs`):**
+     - Add `pub enable_xwayland: bool` to `DrmBackendConfig` (default `false` via `#[derive(Default)]`).
+     - Add `XWayland(String)` variant to `DrmBackendError`.
+     - In `run_drm_compositor`: when `config.enable_xwayland` is `true`, spawn XWayland on `bootstrap.event_loop.handle()` under `#[cfg(feature = "xwayland")]` (mapping errors to `DrmBackendError::XWayland`), or return `Err(DrmBackendError::XWayland("XWayland support is not compiled in (rebuild tycho-compositor with `--features xwayland`)".to_string()))` under `#[cfg(not(feature = "xwayland"))]`.
+  3. **Software screencopy X11 surface extraction (`components/tycho-compositor/src/capture.rs`):**
+     - In `collect_software_surfaces`: for each unlocked `window` in `state.space.elements()`, obtain the root `WlSurface` via `window.toplevel().map(|t| t.wl_surface().clone())` or, under `#[cfg(feature = "xwayland")]`, `window.x11_surface().and_then(|x| x.wl_surface())`, so mapped X11 windows composite identically to Wayland windows during software screencopy while remaining completely hidden when `state.is_session_locked()` is `true`.
+
+Must still work:
+  - Invoking `tycho-compositor` without `--xwayland` (including `--check-init`, `--backend headless`, `--backend winit`, and `--backend drm`) never spawns `Xwayland` and incurs zero X11 overhead.
+  - All existing `main.rs`, `drm_backend.rs`, and `capture.rs` unit tests continue passing across `--no-default-features`, default, `--features xwayland`, and `--all-features`.
+
+Drops: none
+
+Tests:
+  - `parse_args_accepts_xwayland_flag_and_defaults_false` in `components/tycho-compositor/src/main.rs`:
+    - Call `parse_args_from(["--backend", "headless"])` -> assert `enable_xwayland == false`.
+    - Call `parse_args_from(["--backend", "winit", "--xwayland", "--width", "1920", "--height", "1080"])` -> assert `enable_xwayland == true`, `width == 1920`, `height == 1080`.
+    - Call `parse_args_from(["--help"])` -> assert `Ok(None)`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && export CARGO_NET_OFFLINE=true XDG_RUNTIME_DIR=/tmp && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --features xwayland -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --no-default-features && cargo test --workspace && cargo test --workspace --features xwayland && cargo test --workspace --all-features) && grep -qE 'enable_xwayland' components/tycho-compositor/src/drm_backend.rs && grep -qE -- '--xwayland' components/tycho-compositor/src/main.rs && grep -qE 'x11_surface' components/tycho-compositor/src/capture.rs && grep -qE 'fn parse_args_accepts_xwayland_flag_and_defaults_false' components/tycho-compositor/src/main.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

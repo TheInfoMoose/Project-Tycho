@@ -1,0 +1,27 @@
+# Written by phased-step.sh new-phase from the plan's Up Next table.
+# Regenerated every phase; edits here are lost.
+phase = "2B"
+
+[[queue]]
+step = "2J"
+item = "TASK-0066"
+
+[[queue]]
+step = "2K"
+item = "TASK-0067"
+
+[[queue]]
+step = "2L"
+item = "TASK-0068"
+
+[[queue]]
+step = "2M"
+item = "TASK-0069"
+
+[[queue]]
+step = "2N"
+item = "TASK-0070"
+
+[[queue]]
+user = "1G"
+title = "Run interactive nested winit smoke verification (--backend winit --width 1920 --height 1080) covering Phase 1–2B compositor features (FEAT-0023, FEAT-0024)"

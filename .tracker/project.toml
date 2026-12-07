@@ -8,7 +8,7 @@ created_at = "2026-11-23T12:05:10Z"
 [counters]
 bug = 40
 feature = 28
-task = 65
+task = 70
 
 [[phases.registry]]
 id = "pre_production"
@@ -50,21 +50,44 @@ min_summary_length = 12
 auto_append_to_desc = true
 
 [[components.registry]]
+id = "audio-media"
+name = "Audio & Media"
+relative_path = "components/audio-media"
+component_type = "custom"
+description = "User-session audio and media routing powered by PipeWire and WirePlumber with compatibility bridges and volume/sink control contract."
+tech_stack = [
+    "pipewire",
+    "wireplumber",
+    "dbus",
+]
+tags = [
+    "plumbing",
+    "audio",
+    "media",
+    "pipewire",
+    "phase-3",
+]
+flags = ["placeholder"]
+files = ["components/audio-media/README.md"]
+
+[[components.registry]]
 id = "bar"
 name = "Status Bar"
 relative_path = "components/bar"
 component_type = "rust_crate"
-description = "Status bar slot showing workspace state, active window, telemetry, and popover triggers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui bar on panel-host in Phase 3."
+description = "GTK 4 first wlr-layer-shell panel/status bar displaying workspaces via tycho-compositor IPC, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray (folded from retired system-tray per D4; slot-swappable, pure-Rust UI evaluated in Phase 5)."
 tech_stack = [
     "rust",
-    "ratatui",
+    "gtk4",
+    "dbus",
+    "wayland",
 ]
 tags = [
     "ui",
-    "tui",
     "bar",
-    "phase-2",
-    "phase-3",
+    "sni",
+    "gtk4",
+    "phase-4",
 ]
 flags = []
 files = []
@@ -74,35 +97,16 @@ id = "clipboard"
 name = "Clipboard Manager"
 relative_path = "components/clipboard"
 component_type = "custom"
-description = "Wayland clipboard persistence and history picker (e.g., wl-clipboard + cliphist) integrated with launcher and terminal slots."
+description = "Wayland clipboard persistence and history picker using wlr-data-control-v1/ext-data-control-v1 over tycho-compositor, integrated with launcher and terminal slots."
 tech_stack = ["wayland"]
 tags = [
     "plumbing",
     "wayland",
     "clipboard",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
-files = []
-
-[[components.registry]]
-id = "cosmic-adapter"
-name = "Cosmic-Comp Adapter"
-relative_path = "components/cosmic-adapter"
-component_type = "rust_crate"
-description = "Optional secondary Wayland compositor adapter integrating tycho-tiler with cosmic-comp without maintaining a full compositor fork (off the Phase 1-2 critical path)."
-tech_stack = [
-    "rust",
-    "wayland",
-]
-tags = [
-    "compositor",
-    "adapter",
-    "wayland",
-    "cosmic-comp",
-    "optional",
-]
-flags = ["optional"]
 files = []
 
 [[components.registry]]
@@ -110,7 +114,7 @@ id = "desktop"
 name = "Desktop"
 relative_path = "."
 component_type = "custom"
-description = "Umbrella TUI desktop architecture (Project-Tycho): non-workspace components coordinated via tycho-control slots, adaptive tycho-tiler, and swappable compositor adapters."
+description = "Umbrella Project-Tycho desktop architecture: custom smithay tycho-compositor, pure-Rust tycho-tiler (instant snaps, zero animations), decoupled greetd+ReGreet greeter, GTK 4 first shell chrome, tycho-control slot architecture, and amd64/arm64 NovOS consumption."
 tech_stack = []
 tags = [
     "desktop",
@@ -119,8 +123,8 @@ tags = [
 flags = []
 files = [
     "AGENTS.md",
-    "CLAUDE.md",
     "README.md",
+    "STEPPED_IMPLEMENTATION_PLAN.md",
     "TILER_SPEC.md",
     "TUI_DESKTOP_SUMMARY.md",
 ]
@@ -130,7 +134,7 @@ id = "desktop-compat"
 name = "XWayland, Theming & MIME Defaults"
 relative_path = "components/desktop-compat"
 component_type = "custom"
-description = "Graphical and gaming compatibility layer: XWayland DPI/scaling across adaptive multi-aspect HiDPI outputs, cursor/GTK/Qt dark-mode portal theming, monospace/Nerd font stack, and xdg-mime default handlers."
+description = "Graphical and gaming compatibility layer: optional XWayland + GLAMOR bridge in tycho-compositor with multi-aspect HiDPI scaling, cursor/GTK/Qt dark-mode portal theming, font stack, and xdg-mime defaults."
 tech_stack = [
     "wayland",
     "xwayland",
@@ -142,6 +146,7 @@ tags = [
     "xwayland",
     "theming",
     "mime",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
@@ -152,31 +157,69 @@ id = "display-wallpaper"
 name = "Display & Wallpaper"
 relative_path = "components/display-wallpaper"
 component_type = "custom"
-description = "Multi-aspect HiDPI output configuration (32:9, 21:9, 16:9/16:10), hotplug profiles, and unpinned wallpaper slot managed via tycho-control."
+description = "Multi-aspect HiDPI output profiles (32:9, 21:9, 16:9/16:10), hotplug configuration, and wlr-layer-shell background wallpaper surface over tycho-compositor managed via tycho-control."
 tech_stack = ["wayland"]
 tags = [
     "plumbing",
     "wayland",
     "display",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
 files = []
 
 [[components.registry]]
+id = "docs"
+name = "docs"
+relative_path = "docs"
+component_type = "custom"
+tech_stack = []
+tags = []
+flags = []
+files = [
+    "docs/DE_ARCHITECTURE.md",
+    "docs/baselines/phase0-ram-vram.md",
+]
+
+[[components.registry]]
+id = "greeter"
+name = "Greeter"
+relative_path = "components/greeter"
+component_type = "custom"
+description = "Decoupled pre-login greeter integrating greetd and ReGreet (GTK 4) with PAM session and keyring handoff to session-entry and keyring-secrets."
+tech_stack = [
+    "rust",
+    "gtk4",
+    "pam",
+    "wayland",
+]
+tags = [
+    "login",
+    "greeter",
+    "greetd",
+    "regreet",
+    "phase-3",
+]
+flags = ["placeholder"]
+files = ["components/greeter/README.md"]
+
+[[components.registry]]
 id = "input-config"
 name = "Input & Keymap Configuration"
 relative_path = "components/input-config"
 component_type = "custom"
-description = "Consistent keyboard layout, repeat rate, pointer acceleration/sensitivity, and optional IME (fcitx5) configuration across river (provisional Phase 1) and optional Wayland compositor adapters."
+description = "Declarative keyboard layout (XKB), repeat rate, libinput pointer acceleration/sensitivity, and optional fcitx5 IME configuration compiled by tycho-control and applied via tycho-compositor IPC."
 tech_stack = [
     "wayland",
     "xkb",
+    "libinput",
 ]
 tags = [
     "plumbing",
     "wayland",
     "input",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
@@ -187,7 +230,7 @@ id = "keyring-secrets"
 name = "Keyring & Secret Service"
 relative_path = "components/keyring-secrets"
 component_type = "custom"
-description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring-daemon or oo7) and SSH agent unlock at login for browsers, Wi-Fi, git, and GUI apps."
+description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring or oo7) and SSH_AUTH_SOCK agent unlocked via PAM/greetd handoff for browsers, Wi-Fi, git, and GUI apps."
 tech_stack = [
     "dbus",
     "pam",
@@ -197,6 +240,7 @@ tags = [
     "wayland",
     "security",
     "secrets",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
@@ -207,16 +251,17 @@ id = "launcher"
 name = "App & Command Launcher"
 relative_path = "components/launcher"
 component_type = "ui_crate"
-description = "Desktop launcher slot for applications, commands, and TUI popovers: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui app on panel-host in Phase 3."
+description = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight App/Action/Run Launcher) reading XDG .desktop files and $XDG_CURRENT_DESKTOP over gtk4-layer-shell with Unix toggle socket, tycho-control slot config, and zero animations per D2/D6."
 tech_stack = [
     "rust",
-    "ratatui",
+    "gtk4",
+    "wayland",
 ]
 tags = [
     "ui",
     "launcher",
-    "phase-2",
-    "phase-3",
+    "gtk4",
+    "phase-4",
 ]
 flags = []
 files = []
@@ -226,69 +271,71 @@ id = "lock-idle"
 name = "Screen Locker & Idle Daemon"
 relative_path = "components/lock-idle"
 component_type = "custom"
-description = "Wayland idle management (DPMS/suspend) and screen locking daemon (e.g., swayidle/swaylock or compositor-native)."
-tech_stack = ["wayland"]
+description = "Wayland screen locker (ext-session-lock-v1) and idle/DPMS management daemon (ext-idle-notify-v1) running over tycho-compositor and systemd-logind."
+tech_stack = [
+    "wayland",
+    "dbus",
+]
 tags = [
     "plumbing",
     "wayland",
     "security",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
 files = []
 
 [[components.registry]]
-id = "osd-notifications"
-name = "OSD & Notifications"
-relative_path = "components/osd-notifications"
+id = "notifications"
+name = "Notifications"
+relative_path = "components/notifications"
 component_type = "ui_crate"
-description = "Desktop notification daemon (org.freedesktop.Notifications) and transient OSD popups: Phase 1-2 off-the-shelf slot managed by tycho-control, swapped to thin ratatui surfaces on panel-host in Phase 3."
+description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
 tech_stack = [
     "rust",
-    "ratatui",
+    "gtk4",
+    "dbus",
+    "wayland",
 ]
 tags = [
     "ui",
     "notifications",
-    "osd",
-    "phase-2",
-    "phase-3",
+    "dbus",
+    "phase-4",
 ]
-flags = []
-files = []
+flags = ["placeholder"]
+files = ["components/notifications/README.md"]
 
 [[components.registry]]
-id = "panel-host"
-name = "TUI Panel Host"
-relative_path = "components/panel-host"
+id = "osd"
+name = "On-Screen Display (OSD)"
+relative_path = "components/osd"
 component_type = "ui_crate"
-description = "Phase 3 layer-shell surface host for TUI widgets (bar, launcher, OSD, notifications), gated on Spike S4 evaluating wlr-layer-shell + ratatui rendering vs existing panel modes before Phase 3."
+description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire, backlight, and tycho-compositor IPC."
 tech_stack = [
     "rust",
+    "gtk4",
     "wayland",
-    "ratatui",
 ]
 tags = [
     "ui",
+    "osd",
     "layer-shell",
-    "tui",
-    "phase-3",
-    "placeholder",
+    "phase-4",
 ]
-flags = [
-    "placeholder",
-    "needs-spike",
-]
-files = []
+flags = ["placeholder"]
+files = ["components/osd/README.md"]
 
 [[components.registry]]
 id = "portals-polkit"
 name = "XDG Portal & Polkit Agent"
 relative_path = "components/portals-polkit"
 component_type = "custom"
-description = "Wayland XDG desktop portal backend (file pickers, screencast/screen sharing) and Polkit authentication agent for privilege prompts."
+description = "XDG desktop portal stack (xdg-desktop-portal, xdg-desktop-portal-gtk on GTK 4, and screencast capture backend for tycho-compositor) plus Polkit authentication agent for privilege prompts."
 tech_stack = [
     "dbus",
+    "gtk4",
     "wayland",
 ]
 tags = [
@@ -296,6 +343,7 @@ tags = [
     "wayland",
     "xdg-portal",
     "polkit",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
@@ -305,21 +353,23 @@ files = []
 id = "power-session"
 name = "Power Menu & Hardware Keys"
 relative_path = "components/power-session"
-component_type = "custom"
-description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
+component_type = "rust_crate"
+description = "GTK 4 port of sway-power-menu (gtk4-layer-shell, systemd-logind, tycho-compositor IPC session exit) and hardware volume/brightness/media key bindings feeding osd per D4/D6."
 tech_stack = [
+    "rust",
+    "gtk4",
     "systemd",
     "wayland",
-    "shell",
 ]
 tags = [
     "plumbing",
     "session",
     "power",
     "hotkeys",
-    "placeholder",
+    "gtk4",
+    "phase-3",
 ]
-flags = ["placeholder"]
+flags = []
 files = []
 
 [[components.registry]]
@@ -327,7 +377,7 @@ id = "removable-media"
 name = "Removable Media Automount"
 relative_path = "components/removable-media"
 component_type = "custom"
-description = "Automatic mounting and safe ejection of USB and external drives (e.g., udiskie or gvfs + polkit) for seamless access in the file_manager slot (e.g., Yazi)."
+description = "Headless udisks2 + Polkit automatic mounting and safe ejection of USB and external drives for seamless access in the file_manager slot."
 tech_stack = [
     "dbus",
     "udisks2",
@@ -336,29 +386,10 @@ tags = [
     "plumbing",
     "storage",
     "automount",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
-files = []
-
-[[components.registry]]
-id = "river-adapter"
-name = "River Layout Adapter"
-relative_path = "components/river-adapter"
-component_type = "rust_crate"
-description = "Provisional Phase 1 Wayland compositor adapter implementing tycho-tiler over river (gated on Spike S1: river-layout-v3 vs river-window-management-v1 vs alternatives) for daily-driver use on amd64 and arm64."
-tech_stack = [
-    "rust",
-    "wayland",
-]
-tags = [
-    "compositor",
-    "adapter",
-    "wayland",
-    "river",
-    "phase-1",
-]
-flags = ["needs-spike"]
 files = []
 
 [[components.registry]]
@@ -366,9 +397,10 @@ id = "screenshot-capture"
 name = "Screenshots & Screen Capture"
 relative_path = "components/screenshot-capture"
 component_type = "custom"
-description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
+description = "Wayland region, window, and full-screen screenshot capture and screen recording using zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 and PipeWire over tycho-compositor."
 tech_stack = [
     "wayland",
+    "pipewire",
     "shell",
 ]
 tags = [
@@ -376,52 +408,44 @@ tags = [
     "wayland",
     "screenshot",
     "capture",
+    "phase-3",
     "placeholder",
 ]
 flags = ["placeholder"]
 files = []
 
 [[components.registry]]
+id = "scripts"
+name = "scripts"
+relative_path = "scripts"
+component_type = "build_scripts"
+tech_stack = ["shell"]
+tags = []
+flags = []
+files = [
+    "scripts/measure-baseline.sh",
+    "scripts/neon-dispatch",
+    "scripts/phased-step.sh",
+]
+
+[[components.registry]]
 id = "session-entry"
 name = "Session Entry & Terminal"
 relative_path = "components/session-entry"
 component_type = "custom"
-description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environment setup, unpinned terminal slot daemon, tycho-control config compilation, and startup profile app launcher."
+description = "Wayland session manager and startup orchestrator receiving PAM handoff from greeter (greetd + ReGreet), launching tycho-compositor, audio-media, and plumbing services, propagating systemd --user/D-Bus env, compiling tycho-control config, and running startup profile launchers via tycho-compositor IPC."
 tech_stack = [
     "shell",
     "systemd",
-    "terminal",
+    "dbus",
 ]
 tags = [
     "session",
     "wayland",
     "terminal",
-    "phase-2",
+    "phase-3",
 ]
 flags = []
-files = []
-
-[[components.registry]]
-id = "system-tray"
-name = "System Tray (SNI)"
-relative_path = "components/system-tray"
-component_type = "custom"
-description = "Optional org.kde.StatusNotifierWatcher / AppIndicator tray for GUI apps (Steam, Discord, OBS, VPNs), staged pending feature-budget decision."
-tech_stack = [
-    "dbus",
-    "rust",
-]
-tags = [
-    "ui",
-    "dbus",
-    "tray",
-    "sni",
-    "placeholder",
-]
-flags = [
-    "placeholder",
-    "needs-decision",
-]
 files = []
 
 [[components.registry]]
@@ -429,7 +453,7 @@ id = "tui-suite"
 name = "Integrated TUI Suite"
 relative_path = "components/tui-suite"
 component_type = "custom"
-description = "Unpinned slot contracts and declarative config/popover adapters (terminal, file_manager, audio, network, bluetooth, monitor, editor, git, media, browser) compiled by tycho-control; concrete tool picks finalized per-slot in Rocket Bench staging."
+description = "Optional keyboard-first TUI companion slots (terminal, files, mixer, net, git, editor) with unpinned defaults compiled by tycho-control."
 tech_stack = [
     "toml",
     "shell",
@@ -437,38 +461,81 @@ tech_stack = [
 tags = [
     "tui",
     "integration",
-    "phase-2",
+    "phase-4",
 ]
 flags = []
 files = []
+
+[[components.registry]]
+id = "tycho-compositor"
+name = "Tycho Compositor"
+relative_path = "components/tycho-compositor"
+component_type = "rust_crate"
+description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
+tech_stack = [
+    "rust",
+    "smithay",
+    "wayland",
+    "drm",
+]
+tags = [
+    "core",
+    "compositor",
+    "wayland",
+    "smithay",
+    "phase-1",
+    "phase-2",
+]
+flags = []
+files = [
+    "components/tycho-compositor/Cargo.lock",
+    "components/tycho-compositor/Cargo.toml",
+    "components/tycho-compositor/README.md",
+    "components/tycho-compositor/src/capture.rs",
+    "components/tycho-compositor/src/drm_backend.rs",
+    "components/tycho-compositor/src/input.rs",
+    "components/tycho-compositor/src/ipc.rs",
+    "components/tycho-compositor/src/layout_bridge.rs",
+    "components/tycho-compositor/src/lib.rs",
+    "components/tycho-compositor/src/main.rs",
+    "components/tycho-compositor/src/output_config.rs",
+    "components/tycho-compositor/src/shell.rs",
+    "components/tycho-compositor/src/state.rs",
+    "components/tycho-compositor/src/virtual_input.rs",
+]
 
 [[components.registry]]
 id = "tycho-control"
 name = "Control Deck & Slot Registry"
 relative_path = "components/tycho-control"
 component_type = "rust_crate"
-description = "Declarative slot registry (bar, launcher, notifications, terminal, wallpaper, greeter, tui-suite), zero-dotfile ratatui Control Deck settings TUI, and config compiler preserving user.d/ overrides across Phase 1-2 off-the-shelf slots and Phase 3 Tycho replacements."
+description = "Declarative slot registry (bar, launcher, notifications, osd, greeter, display-wallpaper, optional tui-suite), user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings GTK 3 -> GTK 4 port, zero animations per D2/D6)."
 tech_stack = [
     "rust",
-    "ratatui",
     "toml",
+    "ratatui",
+    "gtk4",
 ]
 tags = [
     "control",
     "slots",
-    "tui",
     "config",
-    "phase-2",
+    "gtk4",
+    "tui",
+    "phase-4",
 ]
 flags = []
-files = ["TUI_DESKTOP_SUMMARY.md"]
+files = [
+    "docs/DE_ARCHITECTURE.md",
+    "TUI_DESKTOP_SUMMARY.md",
+]
 
 [[components.registry]]
 id = "tycho-tiler"
 name = "Tycho Tiler"
 relative_path = "components/tycho-tiler"
 component_type = "rust_crate"
-description = "Standalone pure-Rust adaptive grid layout engine implementing Slippery Tiles (32:9 12x6 + Cockpit/Triple/Dual presets, 21:9, 16:9/16:10 HiDPI) and Sticky Tiles (modifier-snap + optional EdgeBond group resize). Zero Wayland/Smithay/Cosmic dependencies."
+description = "Standalone pure-Rust Slippery + Sticky adaptive grid layout engine consumed by tycho-compositor with instant snaps (zero move animations per D3). Strictly zero Wayland/Smithay/Cosmic dependencies."
 tech_stack = ["rust"]
 tags = [
     "core",
@@ -477,4 +544,12 @@ tags = [
     "phase-1",
 ]
 flags = []
-files = ["TILER_SPEC.md"]
+files = [
+    "components/tycho-tiler/Cargo.lock",
+    "components/tycho-tiler/Cargo.toml",
+    "components/tycho-tiler/src/grid.rs",
+    "components/tycho-tiler/src/lib.rs",
+    "components/tycho-tiler/src/profile.rs",
+    "components/tycho-tiler/src/slippery.rs",
+    "components/tycho-tiler/src/sticky.rs",
+]

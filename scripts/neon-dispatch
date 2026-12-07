@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# neon-dispatch — Hydrogen's headless launcher for Neon (phased workflow, desktop path).
+#
+#   neon-dispatch <STEP_ID> [--note "<correction text>"] [--plan <path>] [--high]
+#
+# Runs one fresh, non-interactive agy session as Neon from the repo root,
+# logs it to .git/phased/steps/<ID>/neon-<UTC>-<pid>.log, and prints the log's tail
+# (Neon's report). Exit code = agy's.
+#
+# Env: NEON_MODEL (default gemini-4-neon-medium; --high sets gemini-4-neon-high)
+#      NEON_FLAGS (default "--dangerously-skip-permissions"; e.g. "--sandbox --dangerously-skip-permissions")
+# Never commits; the snapshot check (phased-step.sh) is what catches overreach.
+set -euo pipefail
+
+usage() {
+    sed -n '4p' "${BASH_SOURCE[0]}" | sed 's/^# //' >&2
+    exit 2
+}
+
+[[ $# -ge 1 ]] || usage
+ID="$1"
+shift
+[[ "$ID" =~ ^[0-9]+[A-Z]*$ ]] || { echo "STEP_ID must look like 13A, 25 or 7AB" >&2; exit 2; }
+NOTE=""
+PLAN="${PHASED_PLAN:-STEPPED_IMPLEMENTATION_PLAN.md}"
+MODEL="${NEON_MODEL:-gemini-4-neon-medium}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --note)
+            [[ $# -ge 2 ]] || usage
+            NOTE="$2"
+            shift
+            ;;
+        --plan)
+            [[ $# -ge 2 ]] || usage
+            PLAN="$2"
+            shift
+            ;;
+        --high)
+            MODEL="gemini-4-neon-high"
+            ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+command -v agy >/dev/null || { echo "agy not on PATH" >&2; exit 2; }
+SNAP="$(git rev-parse --git-dir)/phased/steps/${ID}"
+[[ -d "$SNAP" ]] || { echo "no snapshot for STEP ${ID}; run phased-step.sh start ${ID} first" >&2; exit 2; }
+
+if [[ -n "$NOTE" ]]; then
+    PROMPT="${NOTE}"$'\n\n'"(Plan: ${PLAN}. Use the neon-coder skill. Do not commit.)"
+else
+    PROMPT="Execute STEP ${ID} from ${PLAN} using the neon-coder skill. Do not commit."
+fi
+
+# Quote-aware pure-bash tokenizer for NEON_FLAGS (no eval, no external interpreter).
+split_flags() {
+    local raw="$1"
+    local i=0 len=${#raw} ch="" token="" in_token=0 quote=""
+    FLAGS=()
+    while (( i < len )); do
+        ch="${raw:i:1}"
+        if [[ -z "$quote" ]]; then
+            case "$ch" in
+                [[:space:]])
+                    if (( in_token )); then
+                        FLAGS+=("$token")
+                        token=""
+                        in_token=0
+                    fi
+                    ;;
+                \'|\")
+                    quote="$ch"
+                    in_token=1
+                    ;;
+                \\)
+                    (( i + 1 < len )) || { echo "NEON_FLAGS ends with trailing backslash" >&2; exit 2; }
+                    i=$((i + 1))
+                    token+="${raw:i:1}"
+                    in_token=1
+                    ;;
+                *)
+                    token+="$ch"
+                    in_token=1
+                    ;;
+            esac
+        elif [[ "$quote" == "'" ]]; then
+            if [[ "$ch" == "'" ]]; then
+                quote=""
+            else
+                token+="$ch"
+            fi
+        else
+            if [[ "$ch" == '"' ]]; then
+                quote=""
+            elif [[ "$ch" == '\' ]]; then
+                (( i + 1 < len )) || { echo "NEON_FLAGS has unclosed quote/escape" >&2; exit 2; }
+                local next="${raw:i+1:1}"
+                case "$next" in
+                    '"'|'\\'|'$'|'`')
+                        token+="$next"
+                        i=$((i + 1))
+                        ;;
+                    *)
+                        token+="$ch"
+                        ;;
+                esac
+            else
+                token+="$ch"
+            fi
+        fi
+        i=$((i + 1))
+    done
+    [[ -z "$quote" ]] || { echo "NEON_FLAGS has unclosed quote" >&2; exit 2; }
+    if (( in_token )); then
+        FLAGS+=("$token")
+    fi
+}
+
+LOG="${SNAP}/neon-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+RAW_FLAGS="${NEON_FLAGS-"--dangerously-skip-permissions"}"
+FLAGS=()
+if [[ -n "$RAW_FLAGS" ]]; then
+    split_flags "$RAW_FLAGS"
+fi
+
+set +e
+agy --model "$MODEL" ${FLAGS[@]+"${FLAGS[@]}"} --print-timeout 0 -p "$PROMPT" >"$LOG" 2>&1
+rc=$?
+set -e
+echo "Neon log: ${LOG} (model ${MODEL}, agy exit ${rc})"
+tail -n 60 "$LOG"
+exit "$rc"
