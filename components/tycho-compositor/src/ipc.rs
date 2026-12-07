@@ -24,15 +24,38 @@ pub const MAX_IPC_LINE_BYTES: usize = 65_536;
 /// Maximum permitted outbound write buffer size (in bytes) per IPC peer.
 pub const MAX_IPC_WRITE_BUF_BYTES: usize = 262_144;
 
+/// Virtual touch contact action injected via [`IpcCommand::InjectTouch`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum TouchAction {
+    Down {
+        slot: u32,
+        x: f64,
+        y: f64,
+        time_msec: u32,
+    },
+    Motion {
+        slot: u32,
+        x: f64,
+        y: f64,
+        time_msec: u32,
+    },
+    Up {
+        slot: u32,
+        time_msec: u32,
+    },
+    Frame,
+    Cancel,
+}
+
 /// Versioned request envelope sent by IPC clients.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IpcRequest {
     pub version: u32,
     pub command: IpcCommand,
 }
 
 /// Commands accepted by [`IpcServer`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum IpcCommand {
     Ping,
     GetState,
@@ -48,6 +71,7 @@ pub enum IpcCommand {
     ApplyZonePreset { preset: ZonePreset },
     SubscribeEvents,
     ExitSession,
+    InjectTouch { action: TouchAction },
 }
 
 /// Summary of a single workspace returned by `GetWorkspaces`.
@@ -77,6 +101,12 @@ pub struct CompositorStateSnapshot {
     pub focused_app_id: Option<String>,
     pub output_width: u32,
     pub output_height: u32,
+    #[serde(default)]
+    pub caps_lock: bool,
+    #[serde(default)]
+    pub num_lock: bool,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 /// Typed payload carried inside [`IpcResponse::Ok`].
@@ -155,6 +185,11 @@ pub struct IpcServer {
     clients: Vec<ClientConn>,
     subscribers: Vec<SubscriberConn>,
     exit_requested: bool,
+    caps_lock: bool,
+    num_lock: bool,
+    locked: bool,
+    focus_window_requested: bool,
+    pending_touch_actions: Vec<TouchAction>,
 }
 
 impl IpcServer {
@@ -198,6 +233,11 @@ impl IpcServer {
             clients: Vec::new(),
             subscribers: Vec::new(),
             exit_requested: false,
+            caps_lock: false,
+            num_lock: false,
+            locked: false,
+            focus_window_requested: false,
+            pending_touch_actions: Vec::new(),
         })
     }
 
@@ -209,6 +249,26 @@ impl IpcServer {
     /// Returns `true` if a client has issued [`IpcCommand::ExitSession`].
     pub const fn exit_requested(&self) -> bool {
         self.exit_requested
+    }
+
+    /// Synchronizes runtime modifier and session-lock flags reported in `GetState`
+    /// and enforced during IPC command gating.
+    pub fn sync_runtime_flags(&mut self, caps_lock: bool, num_lock: bool, locked: bool) {
+        self.caps_lock = caps_lock;
+        self.num_lock = num_lock;
+        self.locked = locked;
+    }
+
+    /// Returns `true` (and resets the flag) if [`IpcCommand::FocusWindow`] succeeded
+    /// during the last poll, even when the target window was already focused.
+    pub fn take_focus_window_requested(&mut self) -> bool {
+        std::mem::take(&mut self.focus_window_requested)
+    }
+
+    /// Drains any [`TouchAction`]s accepted via [`IpcCommand::InjectTouch`] during
+    /// the last poll.
+    pub fn take_pending_touch_actions(&mut self) -> Vec<TouchAction> {
+        std::mem::take(&mut self.pending_touch_actions)
     }
 
     /// Accepts pending connections, processes complete client requests against `workspaces`,
@@ -376,6 +436,32 @@ impl IpcServer {
             );
         }
 
+        if self.locked
+            && matches!(
+                request.command,
+                IpcCommand::SwitchWorkspace { .. }
+                    | IpcCommand::FocusWindow { .. }
+                    | IpcCommand::ResizeActive { .. }
+                    | IpcCommand::MoveActive { .. }
+                    | IpcCommand::EdgeJumpActive { .. }
+                    | IpcCommand::ToggleFloating
+                    | IpcCommand::ToggleFullscreen
+                    | IpcCommand::ApplyZonePreset { .. }
+                    | IpcCommand::ExitSession
+            )
+        {
+            return (
+                IpcResponse::Error {
+                    version: IPC_PROTOCOL_VERSION,
+                    code: "session_locked".to_string(),
+                    message: "mutating IPC commands are rejected while the session is locked"
+                        .to_string(),
+                },
+                Vec::new(),
+                false,
+            );
+        }
+
         match request.command {
             IpcCommand::Ping => (
                 IpcResponse::Ok {
@@ -398,6 +484,9 @@ impl IpcServer {
                     focused_app_id,
                     output_width,
                     output_height,
+                    caps_lock: self.caps_lock,
+                    num_lock: self.num_lock,
+                    locked: self.locked,
                 };
                 (
                     IpcResponse::Ok {
@@ -476,6 +565,7 @@ impl IpcServer {
                 let prev_workspace = workspaces.active_workspace();
                 let prev_focused = workspaces.focused_window();
                 let _ = workspaces.focus_window(tile_id);
+                self.focus_window_requested = true;
                 let events = mutation_events(workspaces, prev_workspace, prev_focused, &[]);
                 (
                     IpcResponse::Ok {
@@ -610,6 +700,34 @@ impl IpcServer {
             ),
             IpcCommand::ExitSession => {
                 self.exit_requested = true;
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    Vec::new(),
+                    false,
+                )
+            }
+            IpcCommand::InjectTouch { action } => {
+                let valid = match action {
+                    TouchAction::Down { x, y, .. } | TouchAction::Motion { x, y, .. } => {
+                        x.is_finite() && y.is_finite()
+                    }
+                    TouchAction::Up { .. } | TouchAction::Frame | TouchAction::Cancel => true,
+                };
+                if !valid {
+                    return (
+                        IpcResponse::Error {
+                            version: IPC_PROTOCOL_VERSION,
+                            code: "invalid_request".to_string(),
+                            message: "touch coordinates must be finite".to_string(),
+                        },
+                        Vec::new(),
+                        false,
+                    );
+                }
+                self.pending_touch_actions.push(action);
                 (
                     IpcResponse::Ok {
                         version: IPC_PROTOCOL_VERSION,

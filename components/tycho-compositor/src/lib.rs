@@ -20,8 +20,8 @@ pub use drm_backend::{
 pub use input::{CompositorAction, InputOutcome, InputRouter, ModifierState};
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
-    IpcRequest, IpcResponse, IpcServer, OutputInfo, WorkspaceSummary, IPC_PROTOCOL_VERSION,
-    IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
+    IpcRequest, IpcResponse, IpcServer, OutputInfo, TouchAction, WorkspaceSummary,
+    IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
 };
 pub use layout_bridge::{
     BridgeError, OverflowPolicy, SavedMode, WindowMode, WorkspaceSet, DEFAULT_OUTPUT_HEIGHT,

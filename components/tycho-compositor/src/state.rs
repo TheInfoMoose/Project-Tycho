@@ -50,7 +50,7 @@ use tycho_tiler::{Edge, PixelRect, TileId};
 
 use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
-use crate::ipc::{IpcError, IpcEvent, IpcServer};
+use crate::ipc::{IpcError, IpcEvent, IpcServer, TouchAction};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 use crate::session::SessionLockStatus;
 use crate::virtual_input::VirtualInputState;
@@ -821,7 +821,7 @@ impl TychoCompositorState {
         if active_workspace != prev_workspace {
             self.floating_drag = None;
         }
-        if active_workspace != prev_workspace || focus_changed {
+        if active_workspace != prev_workspace || focus_changed || !commits.is_empty() {
             self.on_demand_layer_focus = None;
         }
 
@@ -1610,10 +1610,14 @@ impl TychoCompositorState {
             })
             .collect();
 
+        let mods = self.input_router.modifiers();
+        ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked());
         let _ = ipc.poll_once(&mut self.workspaces);
         if ipc.exit_requested() {
             self.running = false;
         }
+        let focus_requested = ipc.take_focus_window_requested();
+        let touch_actions = ipc.take_pending_touch_actions();
         self.ipc_server = Some(ipc);
 
         let mut geometry_changed = false;
@@ -1634,10 +1638,10 @@ impl TychoCompositorState {
         if workspace_changed {
             self.floating_drag = None;
         }
-        if workspace_changed || focus_changed {
+        if workspace_changed || focus_changed || focus_requested || geometry_changed {
             self.on_demand_layer_focus = None;
         }
-        if focus_changed {
+        if focus_changed || focus_requested {
             if let Some(tile_id) = self.workspaces.focused_window() {
                 if matches!(
                     self.workspaces.window_mode(tile_id),
@@ -1651,12 +1655,34 @@ impl TychoCompositorState {
 
         if workspace_changed || geometry_changed {
             self.sync_active_workspace_space();
-        } else if focus_changed {
+        } else if focus_changed || focus_requested {
             self.reapply_active_workspace_z_order();
         }
-        if geometry_changed || workspace_changed || focus_changed {
+        if geometry_changed || workspace_changed || focus_changed || focus_requested {
             self.refresh_keyboard_focus();
             self.request_redraw();
+        }
+
+        for action in touch_actions {
+            match action {
+                TouchAction::Down {
+                    slot,
+                    x,
+                    y,
+                    time_msec,
+                } => self.handle_touch_down(TouchSlot::from(Some(slot)), (x, y), time_msec),
+                TouchAction::Motion {
+                    slot,
+                    x,
+                    y,
+                    time_msec,
+                } => self.handle_touch_motion(TouchSlot::from(Some(slot)), (x, y), time_msec),
+                TouchAction::Up { slot, time_msec } => {
+                    self.handle_touch_up(TouchSlot::from(Some(slot)), time_msec);
+                }
+                TouchAction::Frame => self.handle_touch_frame(),
+                TouchAction::Cancel => self.handle_touch_cancel(),
+            }
         }
     }
 
@@ -4367,6 +4393,1064 @@ mod tests {
             client.received_buttons.is_empty(),
             "releasing BTN_LEFT after cancelled drag must not deliver an orphan release to client, got {:?}",
             client.received_buttons
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_same_window_focus_and_action_clear_on_demand_layer_focus() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+
+        use crate::ipc::{IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION};
+
+        #[derive(Default)]
+        struct OnDemandIpcClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+            toplevel_states: Vec<Vec<u32>>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for OnDemandIpcClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "zwlr_layer_shell_v1" => {
+                            state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for OnDemandIpcClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_toplevel::Event::Configure { states, .. } = event {
+                    let parsed = states
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|&chunk| u32::from_ne_bytes(chunk))
+                        .collect();
+                    state.toplevel_states.push(parsed);
+                }
+            }
+        }
+
+        impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+                _event: zwlr_layer_shell_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for OnDemandIpcClient {
+            fn event(
+                _state: &mut Self,
+                layer_surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+                event: zwlr_layer_surface_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+                    layer_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<OnDemandIpcClient>,
+            client: &mut OnDemandIpcClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("ipc-same-window-ondemand");
+        let sock_path = dir.join("ipc.sock");
+        let ipc_server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, Some(ipc_server));
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<OnDemandIpcClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = OnDemandIpcClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+        let layer_shell = client
+            .layer_shell
+            .clone()
+            .expect("zwlr_layer_shell_v1 must be bound");
+
+        let make_buffer = |name: &str, w: i32, h: i32| {
+            let stride = w * 4;
+            let size = (stride * h) as usize;
+            let path = dir.join(format!("{name}.bin"));
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .expect("failed to create shm file");
+            file.set_len(size as u64).expect("failed to size shm file");
+            let pool = shm.create_pool(file.as_fd(), size as i32, &qh, ());
+            pool.create_buffer(0, w, h, stride, wl_shm::Format::Argb8888, &qh, ())
+        };
+
+        let win_surface = compositor.create_surface(&qh, ());
+        let win_xdg = wm_base.get_xdg_surface(&win_surface, &qh, ());
+        let win_toplevel = win_xdg.get_toplevel(&qh, ());
+        win_toplevel.set_app_id("org.example.bug0037".to_string());
+        win_surface.commit();
+
+        let layer_wl = compositor.create_surface(&qh, ());
+        let layer_surf = layer_shell.get_layer_surface(
+            &layer_wl,
+            None,
+            zwlr_layer_shell_v1::Layer::Top,
+            "tycho-ondemand".to_string(),
+            &qh,
+            (),
+        );
+        layer_surf
+            .set_anchor(zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left);
+        layer_surf.set_size(200, 100);
+        layer_surf
+            .set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand);
+        layer_wl.commit();
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let win_buf = make_buffer("win", 1200, 600);
+        let layer_buf = make_buffer("layer", 200, 100);
+        win_surface.attach(Some(&win_buf), 0, 0);
+        win_surface.commit();
+        layer_wl.attach(Some(&layer_buf), 0, 0);
+        layer_wl.commit();
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let tile1 = TileId(1);
+        assert_eq!(state.workspaces.focused_window(), Some(tile1));
+        let tile1_surface = state
+            .tile_to_window
+            .get(&tile1)
+            .and_then(|w| w.toplevel().map(|t| t.wl_surface().clone()))
+            .expect("tile1 must be mapped");
+
+        // Click the OnDemand Top layer surface so tile1 loses seat keyboard focus & Activated
+        // while workspaces.focused_window() remains Some(tile1).
+        state.handle_pointer_motion_logical((50.0, 50.0), 1);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 2);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 3);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert!(
+            state.on_demand_layer_focus.is_some(),
+            "clicking OnDemand layer surface must set on_demand_layer_focus"
+        );
+        assert_eq!(state.workspaces.focused_window(), Some(tile1));
+        let kb_focus_on_layer = state.seat.get_keyboard().and_then(|kb| kb.current_focus());
+        assert_ne!(
+            kb_focus_on_layer.as_ref(),
+            Some(&tile1_surface),
+            "tile1 must lose keyboard focus when OnDemand layer is clicked"
+        );
+        assert!(
+            !client
+                .toplevel_states
+                .last()
+                .expect("toplevel must have configure states")
+                .contains(&(xdg_toplevel::State::Activated as u32)),
+            "tile1 must lose Activated state while OnDemand layer has focus"
+        );
+
+        // Connect IPC client and send FocusWindow targeting the already-focused tile1.
+        let mut ipc_client =
+            UnixStream::connect(&sock_path).expect("failed to connect to IpcServer");
+        ipc_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to set IPC read timeout");
+        let mut ipc_reader =
+            BufReader::new(ipc_client.try_clone().expect("failed to clone IPC stream"));
+
+        let line = serde_json::to_string(&IpcRequest {
+            version: IPC_PROTOCOL_VERSION,
+            command: IpcCommand::FocusWindow { window_id: tile1.0 },
+        })
+        .expect("failed to serialize FocusWindow");
+        writeln!(ipc_client, "{line}").expect("failed to write FocusWindow");
+        ipc_client.flush().expect("failed to flush FocusWindow");
+
+        let mut resp: Option<IpcResponse> = None;
+        for _ in 0..50 {
+            state.poll_ipc();
+            let mut resp_line = String::new();
+            if ipc_reader.read_line(&mut resp_line).is_ok() && !resp_line.is_empty() {
+                resp = Some(
+                    serde_json::from_str(resp_line.trim()).expect("failed to parse IPC response"),
+                );
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            resp,
+            Some(IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }),
+            "IPC FocusWindow on already-focused tile1 must return Ok(Ack)"
+        );
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            state.on_demand_layer_focus.is_none(),
+            "IPC FocusWindow on already-focused tile1 must clear on_demand_layer_focus"
+        );
+        assert_eq!(
+            state.seat.get_keyboard().and_then(|kb| kb.current_focus()),
+            Some(tile1_surface.clone()),
+            "seat keyboard focus must return to tile1 after IPC FocusWindow"
+        );
+        assert!(
+            client
+                .toplevel_states
+                .last()
+                .expect("toplevel must have configure states")
+                .contains(&(xdg_toplevel::State::Activated as u32)),
+            "tile1 must regain Activated state after IPC FocusWindow"
+        );
+
+        // Click the OnDemand layer again, then invoke ToggleFullscreen via apply_action.
+        state.handle_pointer_motion_logical((50.0, 50.0), 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 12);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(state.on_demand_layer_focus.is_some());
+
+        let _ = state.apply_action(CompositorAction::ToggleFullscreen);
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        assert!(
+            state.on_demand_layer_focus.is_none(),
+            "apply_action(ToggleFullscreen) must clear on_demand_layer_focus"
+        );
+        assert_eq!(
+            state.seat.get_keyboard().and_then(|kb| kb.current_focus()),
+            Some(tile1_surface),
+            "seat keyboard focus must return to tile1 after ToggleFullscreen"
+        );
+        assert!(
+            client
+                .toplevel_states
+                .last()
+                .expect("toplevel must have configure states")
+                .contains(&(xdg_toplevel::State::Activated as u32)),
+            "tile1 must regain Activated state after ToggleFullscreen"
+        );
+
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_state_snapshot_locks_session_gate_and_inject_touch_roundtrip() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+            wl_surface, wl_touch,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+        use wayland_protocols::ext::session_lock::v1::client::{
+            ext_session_lock_manager_v1, ext_session_lock_v1,
+        };
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::ipc::{
+            IpcCommand, IpcPayload, IpcRequest, IpcResponse, TouchAction, IPC_PROTOCOL_VERSION,
+        };
+
+        #[derive(Default)]
+        struct TouchLockIpcClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            touch: Option<wl_touch::WlTouch>,
+            lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+            touch_downs: Vec<(i32, f64, f64)>,
+            touch_ups: Vec<i32>,
+            touch_frames: usize,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for TouchLockIpcClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        "ext_session_lock_manager_v1" => {
+                            state.lock_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm::WlShm,
+                _event: wl_shm::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_shm_pool::WlShmPool,
+                _event: wl_shm_pool::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_buffer::WlBuffer,
+                _event: wl_buffer::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for TouchLockIpcClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Touch) && state.touch.is_none() {
+                        state.touch = Some(seat.get_touch(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_touch::WlTouch, ()> for TouchLockIpcClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_touch::WlTouch,
+                event: wl_touch::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                match event {
+                    wl_touch::Event::Down { id, x, y, .. } => {
+                        state.touch_downs.push((id, x, y));
+                    }
+                    wl_touch::Event::Up { id, .. } => {
+                        state.touch_ups.push(id);
+                    }
+                    wl_touch::Event::Frame => {
+                        state.touch_frames += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+                _event: ext_session_lock_manager_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for TouchLockIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &ext_session_lock_v1::ExtSessionLockV1,
+                _event: ext_session_lock_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<TouchLockIpcClient>,
+            client: &mut TouchLockIpcClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("ipc-snapshot-lock-touch");
+        let sock_path = dir.join("ipc.sock");
+        let ipc_server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1200, 600, Some(ipc_server));
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<TouchLockIpcClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = TouchLockIpcClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let shm = client.shm.clone().expect("wl_shm must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+        let lock_manager = client
+            .lock_manager
+            .clone()
+            .expect("ext_session_lock_manager_v1 must be bound");
+        assert!(client.touch.is_some(), "wl_touch must be bound from seat");
+
+        let buf_w = 1200i32;
+        let buf_h = 600i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let shm_path = dir.join("shm-touch.bin");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &qh, ());
+        let buf = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        let win_surface = compositor.create_surface(&qh, ());
+        let win_xdg = wm_base.get_xdg_surface(&win_surface, &qh, ());
+        let win_toplevel = win_xdg.get_toplevel(&qh, ());
+        win_toplevel.set_app_id("org.example.touch-ipc".to_string());
+        win_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        win_surface.attach(Some(&buf), 0, 0);
+        win_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        state.space.refresh();
+
+        let tile1 = TileId(1);
+
+        let mut ipc_client =
+            UnixStream::connect(&sock_path).expect("failed to connect to IpcServer");
+        ipc_client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to set IPC read timeout");
+        let mut ipc_reader =
+            BufReader::new(ipc_client.try_clone().expect("failed to clone IPC stream"));
+
+        let send_ipc = |stream: &mut UnixStream,
+                        reader: &mut BufReader<UnixStream>,
+                        state: &mut TychoCompositorState,
+                        cmd: IpcCommand|
+         -> IpcResponse {
+            let line = serde_json::to_string(&IpcRequest {
+                version: IPC_PROTOCOL_VERSION,
+                command: cmd,
+            })
+            .expect("failed to serialize IPC request");
+            writeln!(stream, "{line}").expect("failed to write IPC request");
+            stream.flush().expect("failed to flush IPC request");
+            for _ in 0..50 {
+                state.poll_ipc();
+                let mut resp_line = String::new();
+                if reader.read_line(&mut resp_line).is_ok() && !resp_line.is_empty() {
+                    return serde_json::from_str(resp_line.trim())
+                        .expect("failed to parse IPC response");
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            panic!("IPC response did not arrive");
+        };
+
+        // 1. Toggle caps_lock = true, num_lock = true in input_router and verify GetState.
+        let _ = state.input_router.update_modifiers(ModifierState {
+            caps_lock: true,
+            num_lock: true,
+            ..ModifierState::default()
+        });
+        let state_resp = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::GetState,
+        );
+        match state_resp {
+            IpcResponse::Ok {
+                payload: IpcPayload::State(snapshot),
+                ..
+            } => {
+                assert!(snapshot.caps_lock, "snapshot.caps_lock must be true");
+                assert!(snapshot.num_lock, "snapshot.num_lock must be true");
+                assert!(!snapshot.locked, "snapshot.locked must be false");
+            }
+            other => panic!("expected Ok(State), got {other:?}"),
+        }
+
+        // 2. InjectTouch Down + Frame + Up + Frame over mapped client surface, plus NaN rejection.
+        let nan_resp = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::InjectTouch {
+                action: TouchAction::Down {
+                    slot: 0,
+                    x: f64::NAN,
+                    y: 120.0,
+                    time_msec: 1,
+                },
+            },
+        );
+        assert!(
+            matches!(nan_resp, IpcResponse::Error { .. }),
+            "non-finite InjectTouch must return Error, got {nan_resp:?}"
+        );
+
+        for action in [
+            TouchAction::Down {
+                slot: 0,
+                x: 240.0,
+                y: 180.0,
+                time_msec: 10,
+            },
+            TouchAction::Frame,
+            TouchAction::Up {
+                slot: 0,
+                time_msec: 20,
+            },
+            TouchAction::Frame,
+        ] {
+            let resp = send_ipc(
+                &mut ipc_client,
+                &mut ipc_reader,
+                &mut state,
+                IpcCommand::InjectTouch { action },
+            );
+            assert_eq!(
+                resp,
+                IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Ack,
+                }
+            );
+        }
+
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert_eq!(
+            client.touch_downs.len(),
+            1,
+            "client must receive 1 wl_touch.down event"
+        );
+        assert_eq!(client.touch_downs[0].0, 0);
+        assert!((client.touch_downs[0].1 - 240.0).abs() < 0.01);
+        assert!((client.touch_downs[0].2 - 180.0).abs() < 0.01);
+        assert_eq!(client.touch_ups, vec![0]);
+        assert!(
+            client.touch_frames >= 2,
+            "client must receive wl_touch.frame events, got {}",
+            client.touch_frames
+        );
+
+        // 3. Lock session via ext_session_lock_manager_v1.lock(), verify GetState.locked == true
+        //    and rejection of mutating IPC commands.
+        let _lock = lock_manager.lock(&qh, ());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(state.is_session_locked());
+
+        let locked_state_resp = send_ipc(
+            &mut ipc_client,
+            &mut ipc_reader,
+            &mut state,
+            IpcCommand::GetState,
+        );
+        match locked_state_resp {
+            IpcResponse::Ok {
+                payload: IpcPayload::State(snapshot),
+                ..
+            } => {
+                assert!(snapshot.locked, "snapshot.locked must be true while locked");
+            }
+            other => panic!("expected Ok(State) while locked, got {other:?}"),
+        }
+
+        for cmd in [
+            IpcCommand::SwitchWorkspace { index: 2 },
+            IpcCommand::FocusWindow { window_id: tile1.0 },
+            IpcCommand::ExitSession,
+        ] {
+            let resp = send_ipc(&mut ipc_client, &mut ipc_reader, &mut state, cmd);
+            assert!(
+                matches!(
+                    resp,
+                    IpcResponse::Error { ref code, .. } if code == "session_locked"
+                ),
+                "mutating IPC command while locked must return session_locked error, got {resp:?}"
+            );
+        }
+        assert!(
+            state.running,
+            "ExitSession while locked must not stop the compositor"
         );
 
         drop(state);
