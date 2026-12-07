@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho Polkit authentication agent launcher.
+# Resolves a configured or distro-installed Polkit authentication agent in
+# deterministic order and execs it directly so systemd --user tracks its PID.
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-polkit-agent [--dry-run] [--help|-h]
+
+Resolves and launches a Polkit authentication agent for the Project-Tycho session.
+
+Options:
+  --dry-run   Print agent_cmd=<resolved_path> and exit 0 without executing.
+  -h, --help  Show this help message and exit.
+
+Environment variables:
+  TYCHO_POLKIT_AGENT  Explicit path or command name for the Polkit agent binary.
+                      When set and non-empty, resolution fails immediately if
+                      the target is missing or not executable.
+EOF
+}
+
+DRY_RUN=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            echo "tycho-polkit-agent: unrecognized argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+resolve_explicit_agent() {
+    local spec="$1"
+    local candidate=""
+
+    if [[ "$spec" == */* ]]; then
+        if [[ -f "$spec" && -x "$spec" ]]; then
+            printf '%s\n' "$spec"
+            return 0
+        fi
+        return 1
+    fi
+
+    candidate="$(command -v -- "$spec" 2>/dev/null || true)"
+    if [[ -n "$candidate" && -f "$candidate" && -x "$candidate" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
+    return 1
+}
+
+resolve_standard_agent() {
+    local -a agent_names=(
+        "polkit-gnome-authentication-agent-1"
+        "lxqt-policykit-agent"
+        "polkit-mate-authentication-agent-1"
+        "polkit-kde-authentication-agent-1"
+    )
+    local -a agent_dirs=(
+        "/usr/libexec"
+        "/usr/lib/policykit-1-gnome"
+        "/usr/lib/x86_64-linux-gnu/polkit-mate"
+        "/usr/lib/aarch64-linux-gnu/polkit-mate"
+        "/usr/lib/polkit-gnome"
+    )
+
+    local name dir path candidate
+    for name in "${agent_names[@]}"; do
+        for dir in "${agent_dirs[@]}"; do
+            path="$dir/$name"
+            if [[ -f "$path" && -x "$path" ]]; then
+                printf '%s\n' "$path"
+                return 0
+            fi
+        done
+
+        candidate="$(command -v -- "$name" 2>/dev/null || true)"
+        if [[ -n "$candidate" && -f "$candidate" && -x "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+RESOLVED_AGENT=""
+if [[ -n "${TYCHO_POLKIT_AGENT:-}" ]]; then
+    if ! RESOLVED_AGENT="$(resolve_explicit_agent "$TYCHO_POLKIT_AGENT")"; then
+        echo "tycho-polkit-agent: TYCHO_POLKIT_AGENT is not an executable binary or command: $TYCHO_POLKIT_AGENT" >&2
+        exit 1
+    fi
+else
+    if ! RESOLVED_AGENT="$(resolve_standard_agent)"; then
+        echo "tycho-polkit-agent: no Polkit authentication agent found in standard directories or PATH." >&2
+        echo "tycho-polkit-agent: install polkit-gnome, lxqt-policykit, mate-polkit, or polkit-kde-agent, or set TYCHO_POLKIT_AGENT." >&2
+        exit 1
+    fi
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'agent_cmd=%s\n' "$RESOLVED_AGENT"
+    exit 0
+fi
+
+exec "$RESOLVED_AGENT"

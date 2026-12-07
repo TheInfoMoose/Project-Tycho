@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho Polkit Authentication Agent
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-polkit-agent
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=tycho-session.target
