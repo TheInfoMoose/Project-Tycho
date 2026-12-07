@@ -11,13 +11,13 @@ description = "User-session audio and media routing powered by PipeWire and Wire
 [[items.bugs]]
 id = "BUG-0054"
 title = "wireplumber-tycho.conf uses PipeWire node.rules section ignored by WirePlumber 0.5"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T11:57:27Z"
 
 [[items.features]]
 id = "FEAT-0001"
 title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"

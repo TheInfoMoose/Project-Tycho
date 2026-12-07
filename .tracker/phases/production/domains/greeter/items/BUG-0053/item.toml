@@ -2,11 +2,11 @@
 id = "BUG-0053"
 type = "bug"
 title = "tycho-greeter-session deletes pre-existing files/sockets on --dry-run and error exits"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "greeter"
 created_at = "2026-12-07T11:57:25Z"
-updated_at = "2026-12-07T11:58:00Z"
+updated_at = "2026-12-07T19:27:42Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "f76647c"
+summary = "Fixed in STEP 3H (b16734e): dry-run, regular file, symlink, and non-owned socket cleanup safety verified; remaining wait-ready live-socket race tracked in BUG-0058."

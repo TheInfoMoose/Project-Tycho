@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0014"
 type = "task"
 title = "Research: XDG Portal & Polkit Agent (portals-polkit) backend & auth agent"
-status = "open"
+status = "closed"
 severity = "low"
 scope_ref = "portals-polkit"
 created_at = "2026-11-24T02:53:36Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-07T19:27:59Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "f76647c"
+summary = "Completed in STEP 3J (8f16b9b): portals-polkit integration delivered and verified."

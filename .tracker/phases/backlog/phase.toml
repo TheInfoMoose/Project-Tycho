@@ -44,6 +44,21 @@ id = "session-entry"
 type = "rust_crate"
 path = "domains/session-entry"
 
+[[scopes.manifest]]
+id = "keyring-secrets"
+type = "rust_crate"
+path = "domains/keyring-secrets"
+
+[[scopes.manifest]]
+id = "lock-idle"
+type = "rust_crate"
+path = "domains/lock-idle"
+
+[[scopes.manifest]]
+id = "portals-polkit"
+type = "rust_crate"
+path = "domains/portals-polkit"
+
 [summary]
-total_items = 24
+total_items = 27
 completed_items = 1

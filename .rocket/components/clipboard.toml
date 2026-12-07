@@ -30,6 +30,6 @@ title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and histo
 status = "pending"
 
 [[external_tasks]]
-external_id = "TASK-0010"
-title = "Research: Clipboard Manager (clipboard) Wayland persistence & history picker"
+external_id = "BUG-0060"
+title = "tycho-clipboard-ctl pick silently exits 0 when TYCHO_CLIPBOARD_PICKER_CMD is missing or crashes"
 status = "pending"

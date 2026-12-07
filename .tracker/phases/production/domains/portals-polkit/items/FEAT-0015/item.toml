@@ -2,11 +2,11 @@
 id = "FEAT-0015"
 type = "feature"
 title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast capture backend for tycho-compositor and Polkit auth agent"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "portals-polkit"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-07T19:28:02Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "f76647c"
+summary = "Completed in STEP 3J (8f16b9b): tycho-portals.conf (gtk+wlr), xdg-desktop-portal-wlr.conf, tycho-polkit-agent, and systemd user service verified; Secret portal line tracked in BUG-0062."

@@ -32,9 +32,14 @@ external_id = "FEAT-0015"
 [[external_tasks]]
 external_id = "FEAT-0015"
 title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast capture backend for tycho-compositor and Polkit auth agent"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0062"
+title = "tycho-portals.conf omits org.freedesktop.impl.portal.Secret routing under XDG_CURRENT_DESKTOP=Tycho"
 status = "pending"
 
 [[external_tasks]]
-external_id = "TASK-0014"
-title = "Research: XDG Portal & Polkit Agent (portals-polkit) backend & auth agent"
+external_id = "TASK-0093"
+title = "Add resolve_standard_agent auto-discovery and missing-agent tests to tycho-portals-verify.sh"
 status = "pending"

@@ -8,8 +8,19 @@ tech_stack = [
 description = "Wayland session secret service (org.freedesktop.secrets via gnome-keyring-daemon or oo7) and SSH agent unlock at login for browsers, Wi-Fi, git, and GUI apps."
 bound_component = "keyring-secrets"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0057"
+title = "tycho-keyring-init invokes foreground oo7-daemon synchronously in Type=oneshot and silently succeeds when missing"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T19:24:47Z"
+
+[[items.bugs]]
+id = "BUG-0061"
+title = "tycho-keyring-init exports dead SSH_AUTH_SOCK when a stale fallback ssh-agent socket file exists"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-07T19:24:59Z"
 
 [[items.features]]
 id = "FEAT-0010"
@@ -21,6 +32,6 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.tasks]]
 id = "TASK-0015"
 title = "Research: Keyring & Secret Service (keyring-secrets) session unlock & SSH agent"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T03:08:24Z"

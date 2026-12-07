@@ -2,11 +2,11 @@
 id = "FEAT-0012"
 type = "feature"
 title = "ext-session-lock-v1 screen locker and ext-idle-notify-v1 idle/DPMS daemon over tycho-compositor"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "lock-idle"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-07T19:27:53Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "f76647c"
+summary = "Completed in STEP 3K (04652bf): lock-idle.conf, flock-guarded tycho-lock, tycho-idle-daemon, tycho-idle.service, and --self-test verifier."

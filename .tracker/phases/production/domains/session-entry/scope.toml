@@ -12,9 +12,16 @@ bound_component = "session-entry"
 [[items.bugs]]
 id = "BUG-0055"
 title = "tycho-session start polls readiness without checking child.try_wait()"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T11:57:28Z"
+
+[[items.bugs]]
+id = "BUG-0059"
+title = "tycho-session start races pre-existing live socket in wait_for_compositor_ready_while without pre-probe or SO_PEERCRED check"
+status = "pending"
+severity = "high"
+created_at = "2026-12-07T19:24:53Z"
 
 [[items.features]]
 id = "FEAT-0020"

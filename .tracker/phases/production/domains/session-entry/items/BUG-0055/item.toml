@@ -2,11 +2,11 @@
 id = "BUG-0055"
 type = "bug"
 title = "tycho-session start polls readiness without checking child.try_wait()"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "session-entry"
 created_at = "2026-12-07T11:57:28Z"
-updated_at = "2026-12-07T11:58:02Z"
+updated_at = "2026-12-07T19:27:48Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "f76647c"
+summary = "Fixed in STEP 3I (1a75815): added wait_for_compositor_ready_while with child.try_wait() crash fail-fast; remaining pre-existing live-socket race tracked in BUG-0059."
