@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0084"
 type = "task"
 title = "Implement audio-media (PipeWire + WirePlumber tycho-audio.target & config drop-in + standalone Rust tycho-audio-ctl CLI implementing versioned JSON volume/mute/sink contract) (FEAT-0001)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-07T06:29:37Z"
-updated_at = "2026-12-07T06:29:37Z"
+updated_at = "2026-12-07T06:49:51Z"
 source_ref = "STEP 3E"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0084@2026-12-07T06:46:44Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "a08bf89"
+summary = "STEP 3E: Implement `audio-media` (`PipeWire`/`WirePlumber` User Target, Config & `tycho-audio-ctl` JSON Contract) (`FEAT-0001`) (phased check PASS)"
