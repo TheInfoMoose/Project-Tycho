@@ -256,6 +256,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
         .socket_name()
         .to_string_lossy()
         .into_owned();
+    state.set_wayland_display(wayland_socket_name.clone());
 
     event_loop
         .handle()

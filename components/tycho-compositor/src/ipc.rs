@@ -107,6 +107,8 @@ pub struct CompositorStateSnapshot {
     pub num_lock: bool,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default)]
+    pub wayland_display: Option<String>,
 }
 
 /// Typed payload carried inside [`IpcResponse::Ok`].
@@ -188,6 +190,7 @@ pub struct IpcServer {
     caps_lock: bool,
     num_lock: bool,
     locked: bool,
+    wayland_display: Option<String>,
     focus_window_requested: bool,
     pending_touch_actions: Vec<TouchAction>,
 }
@@ -236,6 +239,7 @@ impl IpcServer {
             caps_lock: false,
             num_lock: false,
             locked: false,
+            wayland_display: None,
             focus_window_requested: false,
             pending_touch_actions: Vec::new(),
         })
@@ -257,6 +261,16 @@ impl IpcServer {
         self.caps_lock = caps_lock;
         self.num_lock = num_lock;
         self.locked = locked;
+    }
+
+    /// Records the bound `WAYLAND_DISPLAY` socket name reported in `GetState`.
+    pub fn set_wayland_display(&mut self, display: impl Into<String>) {
+        self.wayland_display = Some(display.into());
+    }
+
+    /// Returns the bound `WAYLAND_DISPLAY` socket name, if set.
+    pub fn wayland_display(&self) -> Option<&str> {
+        self.wayland_display.as_deref()
     }
 
     /// Returns `true` (and resets the flag) if [`IpcCommand::FocusWindow`] succeeded
@@ -487,6 +501,7 @@ impl IpcServer {
                     caps_lock: self.caps_lock,
                     num_lock: self.num_lock,
                     locked: self.locked,
+                    wayland_display: self.wayland_display.clone(),
                 };
                 (
                     IpcResponse::Ok {
@@ -1395,6 +1410,103 @@ mod tests {
             );
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_get_state_reports_wayland_display_and_defaults_none() {
+        let dir = unique_temp_dir("ipc-wayland-display");
+        let sock_path = dir.join("tycho-compositor.sock");
+
+        let mut server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+        assert_eq!(server.wayland_display(), None);
+
+        let mut workspaces = WorkspaceSet::default();
+
+        // 1. Before set_wayland_display, GetState reports wayland_display == None.
+        let req_path = sock_path.clone();
+        let client = thread::spawn(move || {
+            send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::GetState,
+                },
+            )
+        });
+        while !client.is_finished() {
+            server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed before set_wayland_display");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let resp = client
+            .join()
+            .expect("client thread panicked")
+            .expect("GetState request failed");
+        match resp {
+            IpcResponse::Ok {
+                version,
+                payload: IpcPayload::State(snapshot),
+            } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(snapshot.wayland_display, None);
+            }
+            other => panic!("expected Ok(State), got {other:?}"),
+        }
+
+        // 2. After set_wayland_display("wayland-7"), GetState reports Some("wayland-7").
+        server.set_wayland_display("wayland-7");
+        assert_eq!(server.wayland_display(), Some("wayland-7"));
+
+        let req_path = sock_path.clone();
+        let client = thread::spawn(move || {
+            send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::GetState,
+                },
+            )
+        });
+        while !client.is_finished() {
+            server
+                .poll_once(&mut workspaces)
+                .expect("poll_once failed after set_wayland_display");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let resp = client
+            .join()
+            .expect("client thread panicked")
+            .expect("GetState request failed");
+        match resp {
+            IpcResponse::Ok {
+                version,
+                payload: IpcPayload::State(snapshot),
+            } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(snapshot.wayland_display.as_deref(), Some("wayland-7"));
+            }
+            other => panic!("expected Ok(State), got {other:?}"),
+        }
+
+        // 3. Legacy JSON omitting wayland_display deserializes cleanly with None.
+        let legacy_json = r#"{
+            "active_workspace": 1,
+            "workspace_count": 1,
+            "focused_window": null,
+            "focused_app_id": null,
+            "output_width": 1920,
+            "output_height": 1080,
+            "caps_lock": false,
+            "num_lock": false,
+            "locked": false
+        }"#;
+        let legacy_snapshot: CompositorStateSnapshot =
+            serde_json::from_str(legacy_json).expect("legacy snapshot JSON should deserialize");
+        assert_eq!(legacy_snapshot.wayland_display, None);
+
+        drop(server);
         let _ = fs::remove_dir_all(&dir);
     }
 }

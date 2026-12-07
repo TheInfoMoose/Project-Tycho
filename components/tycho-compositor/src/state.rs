@@ -261,6 +261,7 @@ pub struct TychoCompositorState {
     pub workspaces: WorkspaceSet,
     pub input_router: InputRouter,
     pub ipc_server: Option<IpcServer>,
+    wayland_display: Option<String>,
     pub running: bool,
     pub start_time: Instant,
     needs_redraw: bool,
@@ -389,6 +390,7 @@ impl TychoCompositorState {
             workspaces,
             input_router: InputRouter::new(),
             ipc_server,
+            wayland_display: None,
             running: true,
             start_time: Instant::now(),
             needs_redraw: true,
@@ -406,6 +408,21 @@ impl TychoCompositorState {
             session_lock_status: SessionLockStatus::Unlocked,
             lock_surfaces: HashMap::new(),
         }
+    }
+
+    /// Records the bound `WAYLAND_DISPLAY` socket name on compositor state and
+    /// forwards it to the active [`IpcServer`] when present.
+    pub fn set_wayland_display(&mut self, display: impl Into<String>) {
+        let display = display.into();
+        if let Some(ipc_server) = self.ipc_server.as_mut() {
+            ipc_server.set_wayland_display(display.clone());
+        }
+        self.wayland_display = Some(display);
+    }
+
+    /// Returns the bound `WAYLAND_DISPLAY` socket name, if set.
+    pub fn wayland_display(&self) -> Option<&str> {
+        self.wayland_display.as_deref()
     }
 
     /// Returns the active XWayland `DISPLAY` number when the `xwayland` feature
@@ -1972,6 +1989,7 @@ pub fn init_headless_compositor(
         .socket_name()
         .to_string_lossy()
         .into_owned();
+    state.set_wayland_display(wayland_socket_name.clone());
 
     event_loop
         .handle()
@@ -6046,5 +6064,74 @@ mod tests {
                 .is_none(),
             "seat pointer focus must be None after dead lock surface eviction"
         );
+    }
+
+    #[test]
+    fn init_headless_compositor_populates_ipc_wayland_display() {
+        use std::thread;
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION,
+        };
+
+        let _guard = TEST_ENV_LOCK.lock().expect("env mutex poisoned");
+        let dir = unique_temp_dir("headless-wayland-display");
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let init_result = init_headless_compositor(
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            ipc_path.clone(),
+        );
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = init_result.expect("init_headless_compositor should succeed");
+        assert_eq!(
+            bootstrap.state.wayland_display(),
+            Some(bootstrap.wayland_socket_name.as_str())
+        );
+
+        let req_path = ipc_path.clone();
+        let client = thread::spawn(move || {
+            send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::GetState,
+                },
+            )
+        });
+
+        while !client.is_finished() {
+            bootstrap.state.poll_ipc();
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let resp = client
+            .join()
+            .expect("client thread panicked")
+            .expect("GetState IPC request failed");
+        match resp {
+            IpcResponse::Ok {
+                version,
+                payload: IpcPayload::State(snapshot),
+            } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(
+                    snapshot.wayland_display,
+                    Some(bootstrap.wayland_socket_name.clone())
+                );
+            }
+            other => panic!("expected Ok(State), got {other:?}"),
+        }
+
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
