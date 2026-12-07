@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0095"
 type = "task"
 title = "Fix keyring-secrets non-blocking oo7-daemon startup + missing-binary error & stale fallback ssh-agent socket probe (BUG-0057, BUG-0061, closes FEAT-0010), clipboard picker error exit propagation (BUG-0060, closes FEAT-0003), and portals-polkit Secret portal routing (BUG-0062)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-07T19:42:35Z"
-updated_at = "2026-12-07T19:42:35Z"
+updated_at = "2026-12-07T19:55:28Z"
 source_ref = "STEP 3P"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0095@2026-12-07T19:52:20Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "1d0bb0c"
+summary = "STEP 3P: Fix `keyring-secrets`, `clipboard`, and `portals-polkit` Phase 3B Review Defects (phased check PASS)"

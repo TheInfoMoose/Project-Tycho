@@ -183,7 +183,7 @@ created_at = "2026-12-07T19:42:35Z"
 [[items.tasks]]
 id = "TASK-0095"
 title = "Fix keyring-secrets non-blocking oo7-daemon startup + missing-binary error & stale fallback ssh-agent socket probe (BUG-0057, BUG-0061, closes FEAT-0010), clipboard picker error exit propagation (BUG-0060, closes FEAT-0003), and portals-polkit Secret portal routing (BUG-0062)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
 
