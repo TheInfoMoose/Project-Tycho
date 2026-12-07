@@ -36,8 +36,15 @@ const SCREENCOPY_MANAGER_VERSION: u32 = 3;
 #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
 const CLEAR_COLOR_F32: [f32; 4] = [0.08, 0.09, 0.11, 1.0];
 
+/// Solid-black RGBA clear color used while `ext-session-lock-v1` is active.
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+const LOCK_BLACKOUT_COLOR_F32: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
 /// Pre-quantized little-endian BGRA clear pixel for `[0.08, 0.09, 0.11, 1.0]`.
 const CLEAR_BGRA: [u8; 4] = [28, 23, 20, 255];
+
+/// Solid-black little-endian BGRA clear pixel used while `ext-session-lock-v1` is active.
+const LOCK_BLACKOUT_BGRA: [u8; 4] = [0, 0, 0, 255];
 
 /// Owns the advertised `zwlr_screencopy_manager_v1` (v3) global and queued frame captures.
 pub struct ScreencopyManagerState {
@@ -501,6 +508,16 @@ fn push_surface_with_popups(
 fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfaceLayer> {
     let mut surfaces = Vec::new();
 
+    if state.is_session_locked() {
+        if let Some(lock_surface) = state.active_lock_surface() {
+            surfaces.push(SoftwareSurfaceLayer {
+                surface: lock_surface.wl_surface().clone(),
+                location: Point::from((0, 0)),
+            });
+        }
+        return surfaces;
+    }
+
     {
         let layer_map = layer_map_for_output(&state.output);
         for layer_kind in [Layer::Background, Layer::Bottom] {
@@ -758,6 +775,11 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
     }
 
     let surfaces = collect_software_surfaces(state);
+    let clear_bgra = if state.is_session_locked() {
+        LOCK_BLACKOUT_BGRA
+    } else {
+        CLEAR_BGRA
+    };
     let scale = state.output.current_scale().fractional_scale();
     let elapsed = state.start_time.elapsed();
 
@@ -770,7 +792,7 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
                 let pixel_count = (capture.phys_w as usize) * (capture.phys_h as usize);
                 let mut canvas_buf = vec![0u8; pixel_count * 4];
                 for chunk in canvas_buf.as_chunks_mut::<4>().0 {
-                    *chunk = CLEAR_BGRA;
+                    *chunk = clear_bgra;
                 }
 
                 let mut canvas = SoftwareCanvas {
@@ -807,6 +829,79 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
     }
 }
 
+/// Error returned by [`render_output_or_lock_glow`].
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+pub type GlowRenderError = smithay::backend::renderer::damage::Error<
+    <smithay::backend::renderer::glow::GlowRenderer as smithay::backend::renderer::RendererSuper>::Error,
+>;
+
+/// Renders either the active `ext-session-lock-v1` [`LockSurface`] over solid black
+/// (when the session is locked) or the full desktop `Space` + layer-shell scene
+/// (when unlocked) into `framebuffer` using [`GlowRenderer`].
+///
+/// When `damage_tracker_override` is `None`, renders against `state.damage_tracker`.
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+pub fn render_output_or_lock_glow(
+    state: &mut TychoCompositorState,
+    renderer: &mut smithay::backend::renderer::glow::GlowRenderer,
+    framebuffer: &mut <smithay::backend::renderer::glow::GlowRenderer as smithay::backend::renderer::RendererSuper>::Framebuffer<'_>,
+    age: usize,
+    damage_tracker_override: Option<&mut smithay::backend::renderer::damage::OutputDamageTracker>,
+) -> Result<Option<Vec<Rectangle<i32, Physical>>>, GlowRenderError> {
+    use smithay::backend::renderer::element::surface::{
+        render_elements_from_surface_tree, WaylandSurfaceRenderElement,
+    };
+    use smithay::backend::renderer::element::Kind;
+    use smithay::backend::renderer::glow::GlowRenderer;
+    use smithay::desktop::space::render_output;
+    use smithay::utils::Scale;
+
+    if state.is_session_locked() {
+        let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> = state
+            .active_lock_surface()
+            .map(|lock_surface| {
+                let scale = Scale::from(state.output.current_scale().fractional_scale());
+                render_elements_from_surface_tree(
+                    renderer,
+                    lock_surface.wl_surface(),
+                    (0, 0),
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                )
+            })
+            .unwrap_or_default();
+        let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
+        let res = damage_tracker.render_output(
+            renderer,
+            framebuffer,
+            age,
+            &elements,
+            LOCK_BLACKOUT_COLOR_F32,
+        )?;
+        Ok(res.damage.cloned())
+    } else {
+        let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
+        // `smithay::desktop::space::render_output` (with `wayland_frontend`
+        // enabled) already partitions and renders `layer_map_for_output(&state.output)`
+        // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
+        // so `custom_elements` must stay `&[]` to avoid duplicate or inverted layer
+        // rendering.
+        let res = render_output::<GlowRenderer, WaylandSurfaceRenderElement<GlowRenderer>, _, _>(
+            &state.output,
+            renderer,
+            framebuffer,
+            1.0,
+            age,
+            [&state.space],
+            &[],
+            damage_tracker,
+            CLEAR_COLOR_F32,
+        )?;
+        Ok(res.damage.cloned())
+    }
+}
+
 /// Fulfills queued `zwlr_screencopy_frame_v1` captures using [`GlowRenderer`].
 #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
 pub(crate) fn fulfill_pending_screencopies_glow_impl(
@@ -815,13 +910,10 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
     damaged: bool,
 ) {
     use smithay::backend::renderer::damage::OutputDamageTracker;
-    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::gles::GlesRenderbuffer;
-    use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::renderer::{
         Bind, Blit, ExportMem, Offscreen, TextureFilter, TextureMapping,
     };
-    use smithay::desktop::space::render_output;
     use smithay::utils::Buffer as BufferCoord;
 
     let ready = state.screencopy_state.take_ready(damaged);
@@ -845,21 +937,12 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                     Bind::<Dmabuf>::bind(renderer, &mut dmabuf)
                         .ok()
                         .and_then(|mut fb| {
-                            render_output::<
-                                GlowRenderer,
-                                WaylandSurfaceRenderElement<GlowRenderer>,
-                                _,
-                                _,
-                            >(
-                                &state.output,
+                            render_output_or_lock_glow(
+                                state,
                                 renderer,
                                 &mut fb,
-                                1.0,
                                 0,
-                                [&state.space],
-                                &[],
-                                &mut capture_tracker,
-                                CLEAR_COLOR_F32,
+                                Some(&mut capture_tracker),
                             )
                             .ok()
                         })
@@ -875,21 +958,12 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                     .ok()
                     .and_then(|mut offscreen| {
                         let mut offscreen_fb = renderer.bind(&mut offscreen).ok()?;
-                        render_output::<
-                            GlowRenderer,
-                            WaylandSurfaceRenderElement<GlowRenderer>,
-                            _,
-                            _,
-                        >(
-                            &state.output,
+                        render_output_or_lock_glow(
+                            state,
                             renderer,
                             &mut offscreen_fb,
-                            1.0,
                             0,
-                            [&state.space],
-                            &[],
-                            &mut capture_tracker,
-                            CLEAR_COLOR_F32,
+                            Some(&mut capture_tracker),
                         )
                         .ok()?;
 
@@ -931,16 +1005,12 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                 .ok()
                 .and_then(|mut offscreen| {
                     let mut offscreen_fb = renderer.bind(&mut offscreen).ok()?;
-                    render_output::<GlowRenderer, WaylandSurfaceRenderElement<GlowRenderer>, _, _>(
-                        &state.output,
+                    render_output_or_lock_glow(
+                        state,
                         renderer,
                         &mut offscreen_fb,
-                        1.0,
                         0,
-                        [&state.space],
-                        &[],
-                        &mut capture_tracker,
-                        CLEAR_COLOR_F32,
+                        Some(&mut capture_tracker),
                     )
                     .ok()?;
 
@@ -1024,6 +1094,9 @@ mod tests {
         wl_subsurface, wl_surface,
     };
     use wayland_client::{Connection, Dispatch, QueueHandle};
+    use wayland_protocols::ext::session_lock::v1::client::{
+        ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
+    };
     use wayland_protocols::wp::fractional_scale::v1::client::{
         wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
     };
@@ -1031,6 +1104,9 @@ mod tests {
     use wayland_protocols::wp::viewporter::client::wp_viewporter;
     use wayland_protocols::xdg::shell::client::{
         xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+    };
+    use wayland_protocols_wlr::layer_shell::v1::client::{
+        zwlr_layer_shell_v1, zwlr_layer_surface_v1,
     };
     use wayland_protocols_wlr::screencopy::v1::client::{
         zwlr_screencopy_frame_v1 as client_frame, zwlr_screencopy_manager_v1 as client_manager,
@@ -1056,6 +1132,8 @@ mod tests {
         shm: Option<wl_shm::WlShm>,
         output: Option<wl_output::WlOutput>,
         wm_base: Option<xdg_wm_base::XdgWmBase>,
+        layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+        lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
         viewporter: Option<wp_viewporter::WpViewporter>,
         fractional_scale_manager:
             Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
@@ -1065,6 +1143,9 @@ mod tests {
         preferred_scales: Vec<u32>,
         configured_serial: Option<u32>,
         configured_size: Option<(i32, i32)>,
+        layer_configured_serial: Option<u32>,
+        lock_locked: bool,
+        lock_surface_configured: Option<(u32, u32, u32)>,
         frames: Vec<FrameRecord>,
     }
 
@@ -1099,6 +1180,12 @@ mod tests {
                     "xdg_wm_base" => {
                         state.wm_base = Some(registry.bind(name, version.min(5), qh, ()));
                     }
+                    "zwlr_layer_shell_v1" => {
+                        state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                    }
+                    "ext_session_lock_manager_v1" => {
+                        state.lock_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                    }
                     "wp_viewporter" => {
                         state.viewporter = Some(registry.bind(name, version.min(1), qh, ()));
                     }
@@ -1116,6 +1203,82 @@ mod tests {
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+
+    impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+            _: zwlr_layer_shell_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for CaptureClientState {
+        fn event(
+            state: &mut Self,
+            layer_surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+            event: zwlr_layer_surface_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+                state.layer_configured_serial = Some(serial);
+                layer_surface.ack_configure(serial);
+            }
+        }
+    }
+
+    impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for CaptureClientState {
+        fn event(
+            _: &mut Self,
+            _: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+            _: ext_session_lock_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for CaptureClientState {
+        fn event(
+            state: &mut Self,
+            _: &ext_session_lock_v1::ExtSessionLockV1,
+            event: ext_session_lock_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if matches!(event, ext_session_lock_v1::Event::Locked) {
+                state.lock_locked = true;
+            }
+        }
+    }
+
+    impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for CaptureClientState {
+        fn event(
+            state: &mut Self,
+            lock_surface: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+            event: ext_session_lock_surface_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let ext_session_lock_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } = event
+            {
+                state.lock_surface_configured = Some((serial, width, height));
+                lock_surface.ack_configure(serial);
             }
         }
     }
@@ -2393,5 +2556,308 @@ mod tests {
         let _ = std::fs::remove_file(win_path);
         let _ = std::fs::remove_file(cap_a_path);
         let _ = std::fs::remove_file(cap_b_path);
+    }
+
+    #[test]
+    fn software_screencopy_blackout_hides_windows_and_layers_while_locked() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 320, 200, None);
+
+        let (conn, mut queue, mut client_state) = connect_test_client(&mut display, &mut state);
+        let qh = queue.handle();
+
+        let compositor = client_state
+            .compositor
+            .clone()
+            .expect("wl_compositor missing");
+        let wm_base = client_state.wm_base.clone().expect("xdg_wm_base missing");
+        let layer_shell = client_state
+            .layer_shell
+            .clone()
+            .expect("zwlr_layer_shell_v1 missing");
+        let lock_manager = client_state
+            .lock_manager
+            .clone()
+            .expect("ext_session_lock_manager_v1 missing");
+        let shm = client_state.shm.clone().expect("wl_shm missing");
+        let output = client_state.output.clone().expect("wl_output missing");
+        let screencopy_mgr = client_state
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1 missing");
+
+        let red_bgra = [0u8, 0, 255, 255];
+        let green_bgra = [0u8, 255, 0, 255];
+        let blue_bgra = [255u8, 0, 0, 255];
+
+        // 1. Map a Top layer surface (320x32) filled with solid green BGRA.
+        let layer_wl = compositor.create_surface(&qh, ());
+        let layer_surface = layer_shell.get_layer_surface(
+            &layer_wl,
+            Some(&output),
+            zwlr_layer_shell_v1::Layer::Top,
+            "tycho-lock-test-bar".to_string(),
+            &qh,
+            (),
+        );
+        layer_surface.set_anchor(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        );
+        layer_surface.set_size(320, 32);
+        layer_surface.set_exclusive_zone(32);
+        layer_wl.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            client_state.layer_configured_serial.is_some(),
+            "layer surface must receive initial configure"
+        );
+
+        let mut layer_bytes = Vec::with_capacity(320 * 32 * 4);
+        for _ in 0..(320 * 32) {
+            layer_bytes.extend_from_slice(&green_bgra);
+        }
+        let (layer_path, layer_file) = create_shm_file("lock-layer", &layer_bytes);
+        let layer_pool = shm.create_pool(layer_file.as_fd(), layer_bytes.len() as i32, &qh, ());
+        let layer_buf =
+            layer_pool.create_buffer(0, 320, 32, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+        layer_wl.attach(Some(&layer_buf), 0, 0);
+        layer_wl.damage(0, 0, 320, 32);
+        layer_wl.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // 2. Map an xdg_toplevel filled with solid red BGRA.
+        let win_surface = compositor.create_surface(&qh, ());
+        let win_xdg = wm_base.get_xdg_surface(&win_surface, &qh, ());
+        let _win_toplevel = win_xdg.get_toplevel(&qh, ());
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let (win_w, win_h) = client_state.configured_size.unwrap_or((320, 168));
+        let mut win_bytes = Vec::with_capacity((win_w as usize) * (win_h as usize) * 4);
+        for _ in 0..((win_w as usize) * (win_h as usize)) {
+            win_bytes.extend_from_slice(&red_bgra);
+        }
+        let (win_path, win_file) = create_shm_file("lock-win", &win_bytes);
+        let win_pool = shm.create_pool(win_file.as_fd(), win_bytes.len() as i32, &qh, ());
+        let win_buf = win_pool.create_buffer(
+            0,
+            win_w,
+            win_h,
+            win_w * 4,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+        win_surface.attach(Some(&win_buf), 0, 0);
+        win_surface.damage(0, 0, win_w, win_h);
+        win_surface.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        // Helper to run an immediate software screencopy and return the raw BGRA bytes.
+        let run_capture = |tag: &str,
+                           display: &mut Display<TychoCompositorState>,
+                           state: &mut TychoCompositorState,
+                           queue: &mut wayland_client::EventQueue<CaptureClientState>,
+                           client_state: &mut CaptureClientState|
+         -> Vec<u8> {
+            let idx = client_state.frames.len();
+            client_state.frames.push(FrameRecord::default());
+            let frame = screencopy_mgr.capture_output(0, &output, &qh, idx);
+            pump_wayland(display, state, &conn, queue, client_state);
+
+            let cap_bytes = vec![0u8; 320 * 200 * 4];
+            let (cap_path, cap_file) = create_shm_file(tag, &cap_bytes);
+            let cap_pool = shm.create_pool(cap_file.as_fd(), cap_bytes.len() as i32, &qh, ());
+            let cap_buf =
+                cap_pool.create_buffer(0, 320, 200, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+            frame.copy(&cap_buf);
+            pump_wayland(display, state, &conn, queue, client_state);
+
+            let damaged = state.take_needs_redraw();
+            state.fulfill_pending_screencopies_software(damaged);
+            pump_wayland(display, state, &conn, queue, client_state);
+
+            assert!(
+                client_state.frames[idx].ready && !client_state.frames[idx].failed,
+                "capture {tag} must succeed"
+            );
+            let readback = std::fs::read(&cap_path).expect("failed to read capture shm");
+            let _ = std::fs::remove_file(cap_path);
+            readback
+        };
+
+        // 3. Unlocked capture: both red toplevel and green layer pixels must be present.
+        let unlocked_pixels = run_capture(
+            "unlocked",
+            &mut display,
+            &mut state,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            unlocked_pixels.as_chunks::<4>().0.contains(&red_bgra),
+            "unlocked capture must contain red xdg_toplevel pixels"
+        );
+        assert!(
+            unlocked_pixels.as_chunks::<4>().0.contains(&green_bgra),
+            "unlocked capture must contain green layer-shell pixels"
+        );
+
+        // 4. Lock session without attaching a LockSurface yet -> solid black blackout.
+        let session_lock = lock_manager.lock(&qh, ());
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(state.is_session_locked());
+
+        let blackout_pixels = run_capture(
+            "blackout",
+            &mut display,
+            &mut state,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            blackout_pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| *px == super::LOCK_BLACKOUT_BGRA),
+            "locked capture without LockSurface must be 100% solid black [0, 0, 0, 255]"
+        );
+
+        // 5. Confirm lock, attach/ack/commit a full-output solid blue LockSurface -> blue only.
+        assert!(state.confirm_pending_session_lock());
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            client_state.lock_locked,
+            "session lock client must receive locked event"
+        );
+
+        let lock_wl = compositor.create_surface(&qh, ());
+        let _lock_surface = session_lock.get_lock_surface(&lock_wl, &output, &qh, ());
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        let (_, lock_w, lock_h) = client_state
+            .lock_surface_configured
+            .expect("LockSurface must receive configure");
+        let mut lock_bytes = Vec::with_capacity((lock_w as usize) * (lock_h as usize) * 4);
+        for _ in 0..((lock_w as usize) * (lock_h as usize)) {
+            lock_bytes.extend_from_slice(&blue_bgra);
+        }
+        let (lock_path, lock_file) = create_shm_file("lock-surface", &lock_bytes);
+        let lock_pool = shm.create_pool(lock_file.as_fd(), lock_bytes.len() as i32, &qh, ());
+        let lock_buf = lock_pool.create_buffer(
+            0,
+            lock_w as i32,
+            lock_h as i32,
+            (lock_w * 4) as i32,
+            wl_shm::Format::Argb8888,
+            &qh,
+            (),
+        );
+        lock_wl.attach(Some(&lock_buf), 0, 0);
+        lock_wl.damage(0, 0, lock_w as i32, lock_h as i32);
+        lock_wl.commit();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+
+        let locked_pixels = run_capture(
+            "locked-blue",
+            &mut display,
+            &mut state,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            locked_pixels.as_chunks::<4>().0.contains(&blue_bgra),
+            "locked capture with LockSurface must contain blue lock surface pixels"
+        );
+        assert!(
+            !locked_pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| *px == red_bgra || *px == green_bgra),
+            "locked capture must never expose red window or green layer-shell pixels"
+        );
+
+        // 6. Unlock and destroy -> red and green desktop pixels reappear.
+        session_lock.unlock_and_destroy();
+        pump_wayland(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(!state.is_session_locked());
+
+        let restored_pixels = run_capture(
+            "restored",
+            &mut display,
+            &mut state,
+            &mut queue,
+            &mut client_state,
+        );
+        assert!(
+            restored_pixels.as_chunks::<4>().0.contains(&red_bgra),
+            "restored unlocked capture must contain red xdg_toplevel pixels again"
+        );
+        assert!(
+            restored_pixels.as_chunks::<4>().0.contains(&green_bgra),
+            "restored unlocked capture must contain green layer-shell pixels again"
+        );
+
+        let _ = std::fs::remove_file(layer_path);
+        let _ = std::fs::remove_file(win_path);
+        let _ = std::fs::remove_file(lock_path);
     }
 }

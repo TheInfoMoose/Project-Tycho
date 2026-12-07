@@ -628,14 +628,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         PointerButtonEvent, PointerMotionEvent, TouchEvent,
     };
     use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
-    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::renderer::{Bind, ImportDma};
     use smithay::backend::session::libseat::LibSeatSession;
     use smithay::backend::session::{Event as SessionEvent, Session};
     use smithay::backend::udev::{primary_gpu, UdevBackend, UdevEvent};
     use smithay::desktop::layer_map_for_output;
-    use smithay::desktop::space::render_output;
+    use smithay::desktop::utils::send_frames_surface_tree;
     use smithay::output::{Mode as SmithayOutputMode, Output};
     use smithay::reexports::drm::control::{
         connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
@@ -1117,18 +1116,14 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     }
                 };
 
-                match render_output::<GlowRenderer, WaylandSurfaceRenderElement<GlowRenderer>, _, _>(
-                    &self.bootstrap.state.output,
+                match crate::capture::render_output_or_lock_glow(
+                    &mut self.bootstrap.state,
                     &mut self.renderer,
                     &mut framebuffer,
-                    1.0,
                     render_age,
-                    [&self.bootstrap.state.space],
-                    &[],
-                    &mut self.bootstrap.state.damage_tracker,
-                    [0.08, 0.09, 0.11, 1.0],
+                    None,
                 ) {
-                    Ok(res) => res.damage.cloned(),
+                    Ok(damage) => damage,
                     Err(err) => {
                         tracing::error!(error = %err, "DRM render_output failed");
                         scanout.buffer_state.on_render_failed_before_queue();
@@ -1149,20 +1144,33 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         .on_queue_buffer_result(QueueBufferOutcome::Queued);
                     let _ = self.bootstrap.state.take_needs_redraw();
                     let _ = self.tracker.on_flip_queued();
+                    let _ = self.bootstrap.state.confirm_pending_session_lock();
 
                     let elapsed = self.bootstrap.state.start_time.elapsed();
                     let refresh_interval = Some(self.tracker.vblank_period());
                     let output = self.bootstrap.state.output.clone();
-                    for window in self.bootstrap.state.space.elements() {
-                        window.send_frame(&output, elapsed, refresh_interval, |_, _| {
-                            Some(output.clone())
-                        });
-                    }
-                    let layer_map = layer_map_for_output(&output);
-                    for layer in layer_map.layers() {
-                        layer.send_frame(&output, elapsed, refresh_interval, |_, _| {
-                            Some(output.clone())
-                        });
+                    if self.bootstrap.state.is_session_locked() {
+                        if let Some(lock_surface) = self.bootstrap.state.active_lock_surface() {
+                            send_frames_surface_tree(
+                                lock_surface.wl_surface(),
+                                &output,
+                                elapsed,
+                                refresh_interval,
+                                |_, _| Some(output.clone()),
+                            );
+                        }
+                    } else {
+                        for window in self.bootstrap.state.space.elements() {
+                            window.send_frame(&output, elapsed, refresh_interval, |_, _| {
+                                Some(output.clone())
+                            });
+                        }
+                        let layer_map = layer_map_for_output(&output);
+                        for layer in layer_map.layers() {
+                            layer.send_frame(&output, elapsed, refresh_interval, |_, _| {
+                                Some(output.clone())
+                            });
+                        }
                     }
                     flip_damaged
                 }

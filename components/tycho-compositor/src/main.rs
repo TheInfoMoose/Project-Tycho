@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use smithay::desktop::utils::send_frames_surface_tree;
 use tracing::{error, info};
 use tycho_compositor::drm_backend::{run_drm_compositor, DrmBackendConfig};
 use tycho_compositor::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
@@ -144,6 +145,18 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
         bootstrap
             .state
             .fulfill_pending_screencopies_software(damaged);
+        let _ = bootstrap.state.confirm_pending_session_lock();
+        if let Some(lock_surface) = bootstrap.state.active_lock_surface() {
+            let elapsed = bootstrap.state.start_time.elapsed();
+            let output = bootstrap.state.output.clone();
+            send_frames_surface_tree(
+                lock_surface.wl_surface(),
+                &output,
+                elapsed,
+                Some(Duration::ZERO),
+                |_, _| Some(output.clone()),
+            );
+        }
         let _ = bootstrap.state.display_handle.flush_clients();
     }
 
@@ -162,12 +175,10 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
         AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
         PointerButtonEvent, TouchEvent,
     };
-    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::renderer::ImportDma;
     use smithay::backend::winit::{self, WinitEvent};
     use smithay::desktop::layer_map_for_output;
-    use smithay::desktop::space::render_output;
     use smithay::reexports::wayland_server::Display;
     use smithay::reexports::winit::dpi::LogicalSize;
     use smithay::reexports::winit::window::Window as WinitWindow;
@@ -200,6 +211,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     let ipc_server = IpcServer::bind(&args.socket).map_err(|err| err.to_string())?;
     let mut state =
         TychoCompositorState::new(display_handle, initial_w, initial_h, Some(ipc_server));
+    state.attach_idle_notifier(event_loop.handle());
     state.resize_output(initial_w, initial_h, initial_scale);
     let dmabuf_formats = backend
         .borrow_mut()
@@ -249,45 +261,37 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
             WinitEvent::Redraw => {
                 let mut backend = backend_for_winit.borrow_mut();
                 let age = backend.buffer_age().unwrap_or(0);
-                let render_damage = match backend.bind() {
+                let (render_ok, render_damage) = match backend.bind() {
                     Ok((renderer, mut framebuffer)) => {
-                        // `smithay::desktop::space::render_output` (with `wayland_frontend`
-                        // enabled) already partitions and renders `layer_map_for_output(&state.output)`
-                        // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
-                        // so `custom_elements` must stay `&[]` to avoid duplicate or inverted layer
-                        // rendering.
-                        let res = render_output::<
-                            GlowRenderer,
-                            WaylandSurfaceRenderElement<GlowRenderer>,
-                            _,
-                            _,
-                        >(
-                            &state.output,
+                        match tycho_compositor::capture::render_output_or_lock_glow(
+                            state,
                             renderer,
                             &mut framebuffer,
-                            1.0,
                             age,
-                            [&state.space],
-                            &[],
-                            &mut state.damage_tracker,
-                            [0.08, 0.09, 0.11, 1.0],
-                        );
-                        match res {
-                            Ok(output_res) => output_res.damage.cloned(),
+                            None,
+                        ) {
+                            Ok(damage) => (true, damage),
                             Err(err) => {
                                 error!(error = %err, "winit render_output failed");
-                                None
+                                (false, None)
                             }
                         }
                     }
                     Err(err) => {
                         error!(error = %err, "winit backend.bind failed");
-                        None
+                        (false, None)
                     }
                 };
 
-                if let Err(err) = backend.submit(render_damage.as_deref()) {
-                    error!(error = %err, "winit backend.submit failed");
+                match backend.submit(render_damage.as_deref()) {
+                    Ok(()) => {
+                        if render_ok {
+                            let _ = state.confirm_pending_session_lock();
+                        }
+                    }
+                    Err(err) => {
+                        error!(error = %err, "winit backend.submit failed");
+                    }
                 }
                 let damaged = render_damage
                     .as_ref()
@@ -295,19 +299,35 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
                 state.fulfill_pending_screencopies_glow(backend.renderer(), damaged);
 
                 let elapsed = state.start_time.elapsed();
-                for window in state.space.elements() {
-                    window.send_frame(&state.output, elapsed, Some(Duration::ZERO), |_, _| {
-                        Some(state.output.clone())
-                    });
-                }
-                {
-                    let mut layer_map = layer_map_for_output(&state.output);
-                    for layer in layer_map.layers() {
-                        layer.send_frame(&state.output, elapsed, Some(Duration::ZERO), |_, _| {
+                if state.is_session_locked() {
+                    if let Some(lock_surface) = state.active_lock_surface() {
+                        let output = state.output.clone();
+                        send_frames_surface_tree(
+                            lock_surface.wl_surface(),
+                            &output,
+                            elapsed,
+                            Some(Duration::ZERO),
+                            |_, _| Some(output.clone()),
+                        );
+                    }
+                } else {
+                    for window in state.space.elements() {
+                        window.send_frame(&state.output, elapsed, Some(Duration::ZERO), |_, _| {
                             Some(state.output.clone())
                         });
                     }
-                    layer_map.cleanup();
+                    {
+                        let mut layer_map = layer_map_for_output(&state.output);
+                        for layer in layer_map.layers() {
+                            layer.send_frame(
+                                &state.output,
+                                elapsed,
+                                Some(Duration::ZERO),
+                                |_, _| Some(state.output.clone()),
+                            );
+                        }
+                        layer_map.cleanup();
+                    }
                 }
 
                 state.space.refresh();
