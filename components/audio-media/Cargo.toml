@@ -1,0 +1,18 @@
+[package]
+name = "tycho-audio-ctl"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone PipeWire/WirePlumber volume, mute, and node status CLI/library for Project-Tycho"
+
+[lib]
+name = "tycho_audio_ctl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tycho-audio-ctl"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

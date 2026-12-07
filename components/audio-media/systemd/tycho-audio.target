@@ -1,0 +1,8 @@
+[Unit]
+Description=Project-Tycho PipeWire & WirePlumber Audio Session
+PartOf=tycho-session.target
+After=tycho-session.target
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
+
+[Install]
+WantedBy=tycho-session.target
