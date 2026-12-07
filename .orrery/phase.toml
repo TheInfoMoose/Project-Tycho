@@ -24,4 +24,4 @@ item = "TASK-0070"
 
 [[queue]]
 user = "1G"
-title = "Run interactive nested winit smoke verification (--backend winit --width 1920 --height 1080) covering Phase 1–2B compositor features (FEAT-0023, FEAT-0024)"
+title = "Run interactive nested winit smoke verification (--backend winit --xwayland --width 1920 --height 1080) covering Phase 1–2B compositor features (FEAT-0023, FEAT-0024)"

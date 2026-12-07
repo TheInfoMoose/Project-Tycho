@@ -33,7 +33,7 @@
 | 3 | **STEP 2L** | `/goal` | Clear `on_demand_layer_focus` on same-window `FocusWindow`/`apply_action` (`BUG-0037`), extend `CompositorStateSnapshot` with `caps_lock`/`num_lock`/`locked`, gate mutating IPC while locked, and add `IpcCommand::InjectTouch` (`FEAT-0024`) | `components/tycho-compositor/src/{lib,ipc,state}.rs` | STEP 2J |
 | 4 | **STEP 2M** | `/boost` | Add optional feature-gated `XWayland` rootless bridge (`--features xwayland`, `XWaylandShellState` + `X11Wm`, `WorkspaceSet`/`Space` mapping, HiDPI `client_scale` + `Xft/DPI` XSETTINGS, `XWaylandClientData` safe commit/focus) (`FEAT-0024`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock}`, `components/tycho-compositor/src/{lib,xwayland_bridge,state,shell}.rs` | STEP 2K, STEP 2L |
 | 5 | **STEP 2N** | `/goal` | Wire `--xwayland` CLI flag across `headless`, `winit`, and `drm-kms` backends and composite X11 windows in software screencopy (`FEAT-0024`) | `components/tycho-compositor/src/{main,drm_backend,capture}.rs` | STEP 2M |
-| 6 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --width 1920 --height 1080`) covering Phase 1–2B compositor features (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2N |
+| 6 | **[USER] 1G** | `manual` | Run interactive nested `winit` smoke verification (`--backend winit --xwayland --width 1920 --height 1080`) covering Phase 1–2B compositor features (`FEAT-0023`, `FEAT-0024`) | `components/tycho-compositor/` verification | STEP 2N |
 
 ### Completed
 
@@ -2136,6 +2136,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2M: Optional Rootless `XWayland` Bridge (`--features xwayland`, `X11Wm`, HiDPI `Xft/DPI`) (`FEAT-0024`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -2151,11 +2152,11 @@ ALLOWED_FILES:
   - components/tycho-compositor/src/shell.rs
 READ_ONLY_REFS:
   - components/tycho-compositor/Cargo.toml:1-31 (existing feature flags and smithay 0.7 dep)
-  - components/tycho-compositor/src/state.rs:115-260,440-665,1030-1155,1275-1365 (TychoCompositorState, apply_window_rect, refresh_keyboard_focus, pointer/touch focus, resize_output, sync_all_fractional_scales)
-  - components/tycho-compositor/src/shell.rs:45-115 (CompositorHandler::client_compositor_state and commit)
+  - components/tycho-compositor/src/state.rs:122-287,538-775,1145-1322,1430-1540 (TychoCompositorState, apply_window_rect, refresh_keyboard_focus, pointer/touch focus, resize_output, sync_all_fractional_scales)
+  - components/tycho-compositor/src/shell.rs:47-117 (CompositorHandler::client_compositor_state and commit)
   - docs/DE_ARCHITECTURE.md:37,65,104 (optional XWayland rootless bridge)
 FORBIDDEN_SCOPE:
-  - Any file not listed in ALLOWED_FILES. Do not enable `xwayland` in `default` features in `Cargo.toml`. Do not add any dependencies not already cached in `~/.cargo/registry`. Do not modify `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/ipc.rs`, `src/session.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+  - Any file not listed in ALLOWED_FILES. Do not enable `xwayland` in `default` features in `Cargo.toml`. Do not add any new direct `[dependencies]` in `Cargo.toml` (`smithay/xwayland` resolves its pre-cached transitive crates from `CARGO_HOME` offline). Do not modify `src/main.rs`, `src/drm_backend.rs`, `src/capture.rs`, `src/ipc.rs`, `src/session.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
 
 [PRE_GATE]
 grep -qE 'pub fn render_output_or_lock_glow' components/tycho-compositor/src/capture.rs && grep -qE 'InjectTouch' components/tycho-compositor/src/ipc.rs
@@ -2165,7 +2166,7 @@ Goal: Provide a clean, feature-gated rootless `XWayland` subsystem (`--features 
 
 Contract & Behavior:
   1. **Feature gate (`components/tycho-compositor/Cargo.toml`, `Cargo.lock`):**
-     - Add `xwayland = ["smithay/xwayland"]` under `[features]` without adding `xwayland` to `default`. Keep `Cargo.lock` resolved strictly offline (`CARGO_NET_OFFLINE=true`).
+     - Add `xwayland = ["smithay/xwayland"]` under `[features]` without adding `xwayland` to `default`. Keep `Cargo.lock` resolved strictly offline (`CARGO_NET_OFFLINE=true`) against pre-cached `CARGO_HOME` crates.
   2. **XWayland bridge module (`components/tycho-compositor/src/xwayland_bridge.rs` (NEW), `lib.rs`):**
      - Export `pub mod xwayland_bridge;` and `pub use xwayland_bridge::xft_dpi_for_scale;` from `lib.rs`.
      - Always compile `pub fn xft_dpi_for_scale(scale: f64) -> i32`: clamps non-finite or `<= 0.0` scales to `1.0` and returns `(96.0 * effective_scale * 1024.0).round() as i32` (XSETTINGS 1024-scaled DPI: `98304` at `1.0`, `147456` at `1.5`, `196608` at `2.0`).
@@ -2178,12 +2179,12 @@ Contract & Behavior:
          - `configure_request`: for managed tiled windows, enforce the committed `WorkspaceSet` rect via `window.configure(rect)`; for floating or override-redirect windows, honor requested position/size.
          - `fullscreen_request` & `unfullscreen_request`: route through `WorkspaceSet::set_fullscreen` and `apply_window_rect`.
          - `new_selection` / `send_selection`: handle cleanly without panicking.
-       - Provide **`pub fn spawn_xwayland(&mut self, loop_handle: LoopHandle<'static, Self>) -> Result<(), String>`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs` (must be `pub` so `main.rs` binary target can invoke it in `STEP 2N` and `-D warnings` has zero `dead_code` in `STEP 2M`): spawns `XWayland::spawn(&self.display_handle, None, ..., Stdio::null(), Stdio::null(), |_| {})`, initializes `XWaylandClientData`'s `compositor_state.set_client_scale(...)`, registers the `XWayland` calloop source (storing `client` in `XWaylandRuntime`); on `XWaylandEvent::Ready { x11_socket, display_number }`, starts `X11Wm::start_wm(...)`, stores `display_number`, sets `set_randr_primary_output(Some(&self.output))`, and applies `Xft/DPI` via `set_xsettings`.
-       - Provide **`pub fn sync_xwayland_scale(&mut self)`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs`: updates `XWaylandClientData`'s `compositor_state.set_client_scale(scale)` and `xwm.set_xsettings([(String::from("Xft/DPI"), Value::Integer(xft_dpi_for_scale(scale)))])`.
+       - Provide **`pub fn spawn_xwayland(&mut self, loop_handle: LoopHandle<'static, Self>) -> Result<(), String>`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs` (must be `pub` so `main.rs` binary target can invoke it in `STEP 2N` and `-D warnings` has zero `dead_code` in `STEP 2M`): spawns `XWayland::spawn(&self.display_handle, None, ..., Stdio::null(), Stdio::null(), |_| {})`, initializes `XWaylandClientData`'s `compositor_state.set_client_scale(...)`, registers the `XWayland` calloop source (storing `client` in `XWaylandRuntime`); on `XWaylandEvent::Ready { x11_socket, display_number }`, starts `X11Wm::start_wm(...)`, stores `display_number`, best-effort sets `let _ = wm.set_randr_primary_output(Some(&self.output));` (ignoring `OutputUnknown` before RandR output sync), and applies `Xft/DPI` via `set_xsettings` (`std::iter::once((String::from("Xft/DPI"), Value::Integer(xft_dpi_for_scale(scale))))`).
+       - Provide **`pub fn sync_xwayland_scale(&mut self)`** on `TychoCompositorState` inside `components/tycho-compositor/src/xwayland_bridge.rs`: updates `XWaylandClientData`'s `compositor_state.set_client_scale(scale)` and `xwm.set_xsettings(std::iter::once((String::from("Xft/DPI"), Value::Integer(xft_dpi_for_scale(scale)))))`.
   3. **Unified `Window` & `ClientState` support (`components/tycho-compositor/src/state.rs`, `shell.rs`):**
      - On `TychoCompositorState`: under `#[cfg(feature = "xwayland")]`, add `pub xwayland_shell_state: XWaylandShellState`, `xwayland_runtime: XWaylandRuntime`, and `x11_window_to_tile: HashMap<u32, TileId>`.
      - Always expose `pub fn xwayland_display(&self) -> Option<u32>` (returns `self.xwayland_runtime.display_number` under `#[cfg(feature = "xwayland")]`, else `None`).
-     - Update `apply_window_rect`, `refresh_keyboard_focus`, `handle_pointer_button`, `handle_touch_down`, and `sync_all_fractional_scales` in `state.rs` so `Window` handles both `window.toplevel()` (Wayland) and `#[cfg(feature = "xwayland")] window.x11_surface()` (sending `x11.configure(...)`, `x11.set_fullscreen(...)`, `x11.set_activated(...)`, extracting `x11.wl_surface()` for seat focus, and resolving `TileId` on pointer/touch click).
+     - Update `apply_window_rect`, `refresh_keyboard_focus` (including deactivating `x11_surface()` when `is_session_locked()` is `true`), `handle_pointer_button`, `handle_touch_down`, and `sync_all_fractional_scales` in `state.rs` so `Window` handles both `window.toplevel()` (Wayland) and `#[cfg(feature = "xwayland")] window.x11_surface()` (sending `x11.configure(...)`, `x11.set_fullscreen(...)`, `x11.set_activated(...)`, extracting `x11.wl_surface()` for seat focus, and resolving `TileId` on pointer/touch click).
      - Call `self.sync_xwayland_scale()` in `resize_output` under `#[cfg(feature = "xwayland")]`.
      - In `shell.rs` (`CompositorHandler::client_compositor_state`): under `#[cfg(feature = "xwayland")]`, check `client.get_data::<XWaylandClientData>().map(|d| &d.compositor_state)` before falling back to `ClientState` so XWayland clients never panic.
 
@@ -2210,6 +2211,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2N: Wire `--xwayland` CLI Flag Across Backends & X11 Software Screencopy (`FEAT-0024`)
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -2222,9 +2224,9 @@ ALLOWED_FILES:
   - components/tycho-compositor/src/capture.rs
 READ_ONLY_REFS:
   - components/tycho-compositor/src/xwayland_bridge.rs:1-120 (spawn_xwayland signature)
-  - components/tycho-compositor/src/main.rs:18-160,195-245,400-453 (CliArgs, parse_args, run_headless, run_winit, main)
-  - components/tycho-compositor/src/drm_backend.rs:17-55,945-965,1909-1925 (DrmBackendConfig, DrmBackendError, run_drm_compositor bootstrap, DrmBackendConfig struct literal in test)
-  - components/tycho-compositor/src/capture.rs:501-540 (collect_software_surfaces)
+  - components/tycho-compositor/src/main.rs:19-165,168-255,422-473 (CliArgs, parse_args, run_headless, run_winit, main)
+  - components/tycho-compositor/src/drm_backend.rs:17-55,945-965,1917-1934 (DrmBackendConfig, DrmBackendError, run_drm_compositor bootstrap, DrmBackendConfig struct literal in test)
+  - components/tycho-compositor/src/capture.rs:508-553 (collect_software_surfaces)
 FORBIDDEN_SCOPE:
   - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/state.rs`, `src/shell.rs`, `src/xwayland_bridge.rs`, `src/ipc.rs`, `src/session.rs`, `src/virtual_input.rs`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `TILER_SPEC.md`, `TUI_DESKTOP_SUMMARY.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
 
