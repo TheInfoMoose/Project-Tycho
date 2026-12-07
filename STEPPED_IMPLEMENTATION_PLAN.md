@@ -2479,6 +2479,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 2R: End-to-End XWayland Window Mapping, Floating Configure, Override-Redirect & Disconnect Tests (`TASK-0072`, `FEAT-0024`)
 
 * **Recommended Command:** `/goal`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]

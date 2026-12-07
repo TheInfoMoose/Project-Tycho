@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0078"
 type = "task"
 title = "Install Xwayland and /tmp/.X11-unix in test container for STEP 2R"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T05:08:00Z"
-updated_at = "2026-12-07T05:08:04Z"
+updated_at = "2026-12-07T05:16:49Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "ea8a352"
+summary = "Installed xwayland, x11-xkb-utils, and xkb-data and ensured /tmp/.X11-unix (mode 1777) in both image layer and /usr/local/bin/docker-entrypoint.sh of orrery-cli-agents:cc2.1.318-agy1.5.13-rs1.99.1-neb-rktb; verified under --tmpfs /tmp and restaged STEP 2R in phase-issue"
