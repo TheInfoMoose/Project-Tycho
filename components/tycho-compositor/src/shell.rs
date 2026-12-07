@@ -50,6 +50,10 @@ impl CompositorHandler for TychoCompositorState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        #[cfg(feature = "xwayland")]
+        if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &data.compositor_state;
+        }
         &client
             .get_data::<ClientState>()
             .expect("client missing ClientState")

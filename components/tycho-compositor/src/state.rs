@@ -45,6 +45,8 @@ use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState, XdgToplevelSu
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
+#[cfg(feature = "xwayland")]
+use smithay::wayland::xwayland_shell::XWaylandShellState;
 use thiserror::Error;
 use tycho_tiler::{Edge, PixelRect, TileId};
 
@@ -54,6 +56,8 @@ use crate::ipc::{IpcError, IpcEvent, IpcServer, TouchAction};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 use crate::session::SessionLockStatus;
 use crate::virtual_input::VirtualInputState;
+#[cfg(feature = "xwayland")]
+use crate::xwayland_bridge::XWaylandRuntime;
 
 /// Default virtual output refresh rate in millihertz (`120 Hz`).
 pub const DEFAULT_REFRESH_MHZ: i32 = 120_000;
@@ -85,8 +89,8 @@ pub enum CompositorInitError {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct FloatingDragState {
-    tile_id: TileId,
+pub(crate) struct FloatingDragState {
+    pub(crate) tile_id: TileId,
     start_pointer: (f64, f64),
     start_rect: PixelRect,
 }
@@ -96,7 +100,7 @@ struct PendingToplevel {
     requested_fullscreen: Option<bool>,
 }
 
-fn deduplicate_commits(
+pub(crate) fn deduplicate_commits(
     commits: impl IntoIterator<Item = (TileId, u32, PixelRect)>,
 ) -> Vec<(TileId, PixelRect)> {
     let mut order: Vec<TileId> = Vec::new();
@@ -137,6 +141,12 @@ pub struct TychoCompositorState {
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: XdgDecorationState,
     pub layer_shell_state: WlrLayerShellState,
+    #[cfg(feature = "xwayland")]
+    pub xwayland_shell_state: XWaylandShellState,
+    #[cfg(feature = "xwayland")]
+    pub(crate) xwayland_runtime: XWaylandRuntime,
+    #[cfg(feature = "xwayland")]
+    pub(crate) x11_window_to_tile: HashMap<u32, TileId>,
     pub virtual_input_state: VirtualInputState,
     pub viewporter_state: ViewporterState,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
@@ -154,13 +164,13 @@ pub struct TychoCompositorState {
     needs_redraw: bool,
     next_tile_id: u64,
     pending_toplevels: HashMap<ObjectId, PendingToplevel>,
-    surface_to_tile: HashMap<ObjectId, TileId>,
-    tile_to_window: HashMap<TileId, Window>,
-    floating_drag: Option<FloatingDragState>,
+    pub(crate) surface_to_tile: HashMap<ObjectId, TileId>,
+    pub(crate) tile_to_window: HashMap<TileId, Window>,
+    pub(crate) floating_drag: Option<FloatingDragState>,
     suppressed_pointer_buttons: HashSet<u32>,
     intercepted_keycodes: HashSet<Keycode>,
-    floating_z_order: Vec<TileId>,
-    on_demand_layer_focus: Option<WlSurface>,
+    pub(crate) floating_z_order: Vec<TileId>,
+    pub(crate) on_demand_layer_focus: Option<WlSurface>,
     fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
     pub(crate) session_lock_status: SessionLockStatus,
     pub(crate) lock_surfaces: HashMap<String, LockSurface>,
@@ -202,6 +212,8 @@ impl TychoCompositorState {
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
         let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        #[cfg(feature = "xwayland")]
+        let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle);
         let virtual_input_state = VirtualInputState::new(&display_handle);
         let viewporter_state = ViewporterState::new::<Self>(&display_handle);
         let fractional_scale_manager_state =
@@ -256,6 +268,12 @@ impl TychoCompositorState {
             xdg_shell_state,
             xdg_decoration_state,
             layer_shell_state,
+            #[cfg(feature = "xwayland")]
+            xwayland_shell_state,
+            #[cfg(feature = "xwayland")]
+            xwayland_runtime: XWaylandRuntime::default(),
+            #[cfg(feature = "xwayland")]
+            x11_window_to_tile: HashMap::new(),
             virtual_input_state,
             viewporter_state,
             fractional_scale_manager_state,
@@ -284,6 +302,39 @@ impl TychoCompositorState {
             session_lock_status: SessionLockStatus::Unlocked,
             lock_surfaces: HashMap::new(),
         }
+    }
+
+    /// Returns the active XWayland `DISPLAY` number when the `xwayland` feature
+    /// is enabled and the XWayland server is ready; otherwise `None`.
+    pub fn xwayland_display(&self) -> Option<u32> {
+        #[cfg(feature = "xwayland")]
+        {
+            self.xwayland_runtime.display_number
+        }
+        #[cfg(not(feature = "xwayland"))]
+        {
+            None
+        }
+    }
+
+    fn wl_surface_for_window(&self, window: &Window) -> Option<WlSurface> {
+        let surface = window.toplevel().map(|t| t.wl_surface().clone());
+        #[cfg(feature = "xwayland")]
+        let surface = surface.or_else(|| window.x11_surface().and_then(|x11| x11.wl_surface()));
+        surface
+    }
+
+    fn tile_id_for_window(&self, window: &Window) -> Option<TileId> {
+        let tile_id = window
+            .toplevel()
+            .and_then(|toplevel| self.tile_id_for_surface(toplevel));
+        #[cfg(feature = "xwayland")]
+        let tile_id = tile_id.or_else(|| {
+            window
+                .x11_surface()
+                .and_then(|x11| self.x11_window_to_tile.get(&x11.window_id()).copied())
+        });
+        tile_id
     }
 
     /// Returns `true` while the session is locking or locked via `ext-session-lock-v1`.
@@ -591,6 +642,15 @@ impl TychoCompositorState {
                 });
                 toplevel.send_configure();
             }
+            #[cfg(feature = "xwayland")]
+            if let Some(x11) = window.x11_surface() {
+                let x11_rect = smithay::utils::Rectangle::<i32, Logical>::new(
+                    (rect.x, rect.y).into(),
+                    (rect.width as i32, rect.height as i32).into(),
+                );
+                let _ = x11.configure(x11_rect);
+                let _ = x11.set_fullscreen(is_fullscreen);
+            }
             if self.workspaces.window_workspace(tile_id) == Some(self.workspaces.active_workspace())
             {
                 self.space.map_element(
@@ -700,6 +760,10 @@ impl TychoCompositorState {
                         toplevel.send_configure();
                     }
                 }
+                #[cfg(feature = "xwayland")]
+                if let Some(x11) = window.x11_surface() {
+                    let _ = x11.set_activated(false);
+                }
             }
             let target = self
                 .active_lock_surface()
@@ -758,6 +822,10 @@ impl TychoCompositorState {
                     toplevel.send_configure();
                 }
             }
+            #[cfg(feature = "xwayland")]
+            if let Some(x11) = window.x11_surface() {
+                let _ = x11.set_activated(should_activate);
+            }
         }
 
         let target = exclusive_layer_surface
@@ -765,7 +833,7 @@ impl TychoCompositorState {
             .or_else(|| {
                 let focused = active_focused?;
                 let window = self.tile_to_window.get(&focused)?;
-                window.toplevel().map(|t| t.wl_surface().clone())
+                self.wl_surface_for_window(window)
             });
 
         if let Some(keyboard) = self.seat.get_keyboard() {
@@ -1185,10 +1253,7 @@ impl TychoCompositorState {
                     .element_under(pos)
                     .map(|(window, _)| window.clone())
                 {
-                    if let Some(tile_id) = window
-                        .toplevel()
-                        .and_then(|toplevel| self.tile_id_for_surface(toplevel))
-                    {
+                    if let Some(tile_id) = self.tile_id_for_window(&window) {
                         self.on_demand_layer_focus = None;
                         let focus_changed = self.workspaces.focus_window(tile_id);
                         if matches!(
@@ -1273,10 +1338,7 @@ impl TychoCompositorState {
                 .element_under(location)
                 .map(|(window, _)| window.clone())
             {
-                if let Some(tile_id) = window
-                    .toplevel()
-                    .and_then(|toplevel| self.tile_id_for_surface(toplevel))
-                {
+                if let Some(tile_id) = self.tile_id_for_window(&window) {
                     self.on_demand_layer_focus = None;
                     let focus_changed = self.workspaces.focus_window(tile_id);
                     if matches!(
@@ -1463,6 +1525,8 @@ impl TychoCompositorState {
         }
         self.refresh_keyboard_focus();
         self.sync_all_fractional_scales();
+        #[cfg(feature = "xwayland")]
+        self.sync_xwayland_scale();
         self.request_redraw();
         self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
     }
@@ -1495,9 +1559,9 @@ impl TychoCompositorState {
             }
         }
         for window in self.tile_to_window.values() {
-            if let Some(toplevel) = window.toplevel() {
+            if let Some(surface) = self.wl_surface_for_window(window) {
                 with_surface_tree_downward(
-                    toplevel.wl_surface(),
+                    &surface,
                     (),
                     |_, _, _| TraversalAction::DoChildren(()),
                     |_, states, _| {

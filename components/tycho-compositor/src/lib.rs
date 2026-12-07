@@ -12,6 +12,7 @@ pub mod session;
 pub mod shell;
 pub mod state;
 pub mod virtual_input;
+pub mod xwayland_bridge;
 
 pub use capture::ScreencopyManagerState;
 pub use drm_backend::{
@@ -37,6 +38,7 @@ pub use state::{
     HeadlessBootstrap, TychoCompositorState, DEFAULT_REFRESH_MHZ,
 };
 pub use virtual_input::VirtualInputState;
+pub use xwayland_bridge::xft_dpi_for_scale;
 
 #[cfg(test)]
 mod tests {
