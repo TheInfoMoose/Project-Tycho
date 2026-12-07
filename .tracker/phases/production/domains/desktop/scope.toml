@@ -71,7 +71,7 @@ created_at = "2026-12-07T02:33:17Z"
 [[items.tasks]]
 id = "TASK-0068"
 title = "Clear on_demand_layer_focus on same-window FocusWindow/apply_action (BUG-0037), extend CompositorStateSnapshot with caps_lock/num_lock/locked, gate mutating IPC while locked, and add IpcCommand::InjectTouch (FEAT-0024)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T02:33:17Z"
 
