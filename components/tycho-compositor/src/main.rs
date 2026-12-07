@@ -169,6 +169,7 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
         bootstrap.state.poll_ipc();
         bootstrap.state.space.refresh();
         bootstrap.state.popups.cleanup();
+        bootstrap.state.cleanup_dead_lock_surfaces();
         let damaged = bootstrap.state.take_needs_redraw();
         bootstrap
             .state
@@ -442,6 +443,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
         state.space.refresh();
         layer_map_for_output(&state.output).cleanup();
         state.popups.cleanup();
+        state.cleanup_dead_lock_surfaces();
         let _ = state.display_handle.flush_clients();
         if state.take_needs_redraw() || state.has_immediate_screencopy() {
             backend.borrow().window().request_redraw();

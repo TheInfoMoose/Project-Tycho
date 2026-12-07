@@ -503,6 +503,22 @@ impl TychoCompositorState {
             .filter(|surface| surface.alive())
     }
 
+    /// Evicts disconnected [`LockSurface`] entries while keeping the session locked,
+    /// clears seat focus and interrupted input state, and schedules an immediate
+    /// blackout redraw when at least one dead lock surface was removed.
+    pub fn cleanup_dead_lock_surfaces(&mut self) -> bool {
+        let before = self.lock_surfaces.len();
+        self.lock_surfaces.retain(|_, surface| surface.alive());
+        if self.lock_surfaces.len() < before {
+            self.clear_session_lock_interrupted_state();
+            self.refresh_keyboard_focus();
+            self.request_redraw();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Confirms a pending `ext-session-lock-v1` lock request by emitting `locked`
     /// and transitioning from [`SessionLockStatus::Locking`] to [`SessionLockStatus::Locked`].
     pub fn confirm_pending_session_lock(&mut self) -> bool {
@@ -5669,5 +5685,349 @@ mod tests {
 
         drop(state);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_dead_lock_surfaces_evicts_crashed_locker_and_requests_blackout_redraw() {
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_callback, wl_compositor, wl_output, wl_registry, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, QueueHandle};
+        use wayland_protocols::ext::session_lock::v1::client::{
+            ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
+        };
+
+        #[derive(Default)]
+        struct LockerClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            output: Option<wl_output::WlOutput>,
+            lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for LockerClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_output" => {
+                            state.output = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "ext_session_lock_manager_v1" => {
+                            state.lock_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_output::WlOutput, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_output::WlOutput,
+                _event: wl_output::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+                _event: ext_session_lock_manager_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &ext_session_lock_v1::ExtSessionLockV1,
+                _event: ext_session_lock_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for LockerClient {
+            fn event(
+                _state: &mut Self,
+                lock_surface: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+                event: ext_session_lock_surface_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let ext_session_lock_surface_v1::Event::Configure { serial, .. } = event {
+                    lock_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut wayland_client::EventQueue<LockerClient>,
+            client: &mut LockerClient,
+        ) {
+            let qh = event_queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("failed to flush client socket");
+                display
+                    .dispatch_clients(state)
+                    .expect("failed to dispatch Wayland server");
+                display
+                    .flush_clients()
+                    .expect("failed to flush Wayland server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("failed to dispatch client events");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert locker client");
+
+        let conn = Connection::from_socket(client_stream)
+            .expect("failed to construct wayland-client Connection");
+        let mut event_queue = conn.new_event_queue::<LockerClient>();
+        let qh = event_queue.handle();
+        let _registry = conn.display().get_registry(&qh, ());
+        let mut client = LockerClient::default();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let output = client.output.clone().expect("wl_output must be bound");
+        let lock_manager = client
+            .lock_manager
+            .clone()
+            .expect("ext_session_lock_manager_v1 must be bound");
+
+        let lock = lock_manager.lock(&qh, ());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(
+            state.confirm_pending_session_lock(),
+            "pending session lock should confirm"
+        );
+        let wl_surface = compositor.create_surface(&qh, ());
+        let lock_surface = lock.get_lock_surface(&wl_surface, &output, &qh, ());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let active_wl_surface = state
+            .active_lock_surface()
+            .expect("active lock surface should be present while locker is alive")
+            .wl_surface()
+            .clone();
+        assert_eq!(
+            state
+                .seat
+                .get_keyboard()
+                .expect("seat keyboard")
+                .current_focus()
+                .as_ref(),
+            Some(&active_wl_surface),
+            "seat keyboard focus must point to the active lock surface"
+        );
+
+        // Drain dirty flag and confirm cleanup is a no-op while the locker is alive.
+        let _ = state.take_needs_redraw();
+        assert!(
+            !state.cleanup_dead_lock_surfaces(),
+            "cleanup_dead_lock_surfaces must return false while locker is alive"
+        );
+        assert!(
+            !state.needs_redraw(),
+            "cleanup_dead_lock_surfaces must not dirty needs_redraw while locker is alive"
+        );
+
+        // Crash / disconnect the locker client without unlocking.
+        drop(lock_surface);
+        drop(wl_surface);
+        drop(lock);
+        drop(lock_manager);
+        drop(output);
+        drop(compositor);
+        drop(_registry);
+        drop(client);
+        drop(event_queue);
+        drop(conn);
+
+        for _ in 0..200 {
+            display
+                .dispatch_clients(&mut state)
+                .expect("failed to dispatch Wayland server after locker disconnect");
+            let _ = display.flush_clients();
+            if state.active_lock_surface().is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            state.active_lock_surface().is_none(),
+            "active_lock_surface must be None once locker client disconnects"
+        );
+        assert!(
+            !state.lock_surfaces.is_empty(),
+            "dead lock surface entry should still be stored prior to cleanup_dead_lock_surfaces"
+        );
+
+        assert!(
+            state.cleanup_dead_lock_surfaces(),
+            "cleanup_dead_lock_surfaces must return true when evicting dead lock surface"
+        );
+        assert!(
+            !state.cleanup_dead_lock_surfaces(),
+            "second cleanup_dead_lock_surfaces call must return false"
+        );
+        assert!(
+            state.is_session_locked(),
+            "session must remain locked (fail-closed) after locker crash"
+        );
+        assert!(
+            state.active_lock_surface().is_none(),
+            "active_lock_surface must remain None after eviction"
+        );
+        assert!(
+            state.needs_redraw(),
+            "cleanup_dead_lock_surfaces must request a blackout redraw"
+        );
+        assert!(
+            state
+                .seat
+                .get_keyboard()
+                .expect("seat keyboard")
+                .current_focus()
+                .is_none(),
+            "seat keyboard focus must be None after dead lock surface eviction"
+        );
+        assert!(
+            state
+                .seat
+                .get_pointer()
+                .expect("seat pointer")
+                .current_focus()
+                .is_none(),
+            "seat pointer focus must be None after dead lock surface eviction"
+        );
     }
 }

@@ -1430,6 +1430,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .dispatch(Some(Duration::ZERO), &mut runtime.bootstrap.state)
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime.bootstrap.state.poll_ipc();
+        runtime.bootstrap.state.cleanup_dead_lock_surfaces();
 
         let flip_damaged = if runtime
             .tracker
