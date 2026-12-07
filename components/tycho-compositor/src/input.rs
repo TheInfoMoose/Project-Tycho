@@ -87,6 +87,14 @@ impl InputRouter {
         self.sticky_mod_active = active;
     }
 
+    /// Clears held `WASD` edge-resize chord keys and consumed edge-key release
+    /// tracking without altering modifier state, sticky override, pointer
+    /// position, or pressed buttons.
+    pub fn clear_chords(&mut self) {
+        self.held_edges.clear();
+        self.consumed_edge_keys.clear();
+    }
+
     /// Returns [`SnapMode::MagneticAll`] when the Sticky modifier (`Meta + Shift` or explicit
     /// `sticky_mod_active`) is held, and [`SnapMode::Free`] otherwise.
     pub const fn snap_mode(&self) -> SnapMode {

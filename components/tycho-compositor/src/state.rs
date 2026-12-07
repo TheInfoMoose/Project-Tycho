@@ -15,7 +15,11 @@ use smithay::input::keyboard::{
     xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState,
 };
 use smithay::input::pointer::{ButtonEvent, MotionEvent};
-use smithay::input::touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent};
+use smithay::input::touch::{
+    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent,
+    OrientationEvent as TouchOrientationEvent, ShapeEvent as TouchShapeEvent, TouchGrab,
+    TouchInnerHandle, TouchTarget, UpEvent,
+};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -25,7 +29,7 @@ use smithay::reexports::wayland_server::backend::{
 };
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{BindError, Display, DisplayHandle, Resource, Weak};
-use smithay::utils::{Logical, Point, Size, Transform, SERIAL_COUNTER};
+use smithay::utils::{Logical, Point, Serial, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward, CompositorClientState, CompositorState,
     TraversalAction,
@@ -100,6 +104,104 @@ struct PendingToplevel {
     requested_fullscreen: Option<bool>,
 }
 
+struct ActiveTouchCancelGrab {
+    start_data: TouchGrabStartData<TychoCompositorState>,
+    slots: Vec<(TouchSlot, WlSurface)>,
+}
+
+impl TouchGrab<TychoCompositorState> for ActiveTouchCancelGrab {
+    fn down(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &DownEvent,
+        seq: Serial,
+    ) {
+        handle.down(data, focus, event, seq);
+    }
+
+    fn up(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        event: &UpEvent,
+        seq: Serial,
+    ) {
+        handle.up(data, event, seq);
+    }
+
+    fn motion(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        focus: Option<(WlSurface, Point<f64, Logical>)>,
+        event: &TouchMotionEvent,
+        seq: Serial,
+    ) {
+        handle.motion(data, focus, event, seq);
+    }
+
+    fn frame(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        seq: Serial,
+    ) {
+        handle.frame(data, seq);
+    }
+
+    fn cancel(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        seq: Serial,
+    ) {
+        handle.cancel(data, seq);
+        let seat = data.seat.clone();
+        for (slot, surface) in self.slots.drain(..) {
+            handle.down(
+                data,
+                None,
+                &DownEvent {
+                    slot,
+                    location: Point::from((0.0, 0.0)),
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time: 0,
+                },
+                seq,
+            );
+            <WlSurface as TouchTarget<TychoCompositorState>>::cancel(&surface, &seat, data, seq);
+        }
+    }
+
+    fn shape(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        event: &TouchShapeEvent,
+        seq: Serial,
+    ) {
+        handle.shape(data, event, seq);
+    }
+
+    fn orientation(
+        &mut self,
+        data: &mut TychoCompositorState,
+        handle: &mut TouchInnerHandle<'_, TychoCompositorState>,
+        event: &TouchOrientationEvent,
+        seq: Serial,
+    ) {
+        handle.orientation(data, event, seq);
+    }
+
+    fn start_data(&self) -> &TouchGrabStartData<TychoCompositorState> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, _data: &mut TychoCompositorState) {}
+}
+
 pub(crate) fn deduplicate_commits(
     commits: impl IntoIterator<Item = (TileId, u32, PixelRect)>,
 ) -> Vec<(TileId, PixelRect)> {
@@ -169,6 +271,7 @@ pub struct TychoCompositorState {
     pub(crate) floating_drag: Option<FloatingDragState>,
     suppressed_pointer_buttons: HashSet<u32>,
     intercepted_keycodes: HashSet<Keycode>,
+    active_touch_slots: HashMap<TouchSlot, WlSurface>,
     pub(crate) floating_z_order: Vec<TileId>,
     pub(crate) on_demand_layer_focus: Option<WlSurface>,
     fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
@@ -296,6 +399,7 @@ impl TychoCompositorState {
             floating_drag: None,
             suppressed_pointer_buttons: HashSet::new(),
             intercepted_keycodes: HashSet::new(),
+            active_touch_slots: HashMap::new(),
             floating_z_order: Vec::new(),
             on_demand_layer_focus: None,
             fractional_scale_surfaces: HashMap::new(),
@@ -345,6 +449,48 @@ impl TychoCompositorState {
     pub(crate) fn clear_session_lock_interrupted_state(&mut self) {
         self.floating_drag = None;
         self.on_demand_layer_focus = None;
+        self.suppressed_pointer_buttons.clear();
+        self.intercepted_keycodes.clear();
+        self.input_router.clear_chords();
+
+        if let Some(pointer) = self.seat.get_pointer() {
+            let location = Point::<f64, Logical>::from(self.input_router.pointer_position());
+            let serial = SERIAL_COUNTER.next_serial();
+            pointer.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location,
+                    serial,
+                    time: 0,
+                },
+            );
+            pointer.frame(self);
+        }
+
+        self.cancel_active_touch_contacts();
+    }
+
+    fn cancel_active_touch_contacts(&mut self) {
+        let cancelled_slots: Vec<(TouchSlot, WlSurface)> =
+            self.active_touch_slots.drain().collect();
+        if let Some(touch) = self.seat.get_touch() {
+            if cancelled_slots.is_empty() {
+                touch.cancel(self);
+                return;
+            }
+            let grab = ActiveTouchCancelGrab {
+                start_data: TouchGrabStartData {
+                    focus: None,
+                    slot: cancelled_slots[0].0,
+                    location: Point::from((0.0, 0.0)),
+                },
+                slots: cancelled_slots,
+            };
+            touch.set_grab(self, grab, SERIAL_COUNTER.next_serial());
+            touch.cancel(self);
+            touch.unset_grab(self);
+        }
     }
 
     /// Returns the live [`LockSurface`] for the primary output when the session is locked.
@@ -1367,6 +1513,11 @@ impl TychoCompositorState {
         self.request_redraw();
 
         let under = self.surface_under(location);
+        if let Some((surface, _)) = &under {
+            self.active_touch_slots.insert(slot, surface.clone());
+        } else {
+            self.active_touch_slots.remove(&slot);
+        }
         if let Some(touch) = self.seat.get_touch() {
             let serial = SERIAL_COUNTER.next_serial();
             touch.down(
@@ -1404,6 +1555,7 @@ impl TychoCompositorState {
     /// Processes a touch-up release for `slot` through the unified seat touch handle.
     pub fn handle_touch_up(&mut self, slot: TouchSlot, time_msec: u32) {
         self.notify_idle_activity();
+        self.active_touch_slots.remove(&slot);
         if let Some(touch) = self.seat.get_touch() {
             let serial = SERIAL_COUNTER.next_serial();
             touch.up(
@@ -1426,9 +1578,7 @@ impl TychoCompositorState {
 
     /// Cancels all active touch contacts on the unified seat touch handle.
     pub fn handle_touch_cancel(&mut self) {
-        if let Some(touch) = self.seat.get_touch() {
-            touch.cancel(self);
-        }
+        self.cancel_active_touch_contacts();
     }
 
     /// Snaps a dragged floating window using the active Sticky modifier mode

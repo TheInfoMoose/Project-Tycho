@@ -60,6 +60,7 @@ impl SessionLockHandler for TychoCompositorState {
     fn unlock(&mut self) {
         self.session_lock_status = SessionLockStatus::Unlocked;
         self.lock_surfaces.clear();
+        self.clear_session_lock_interrupted_state();
         self.refresh_keyboard_focus();
         self.request_redraw();
     }
@@ -137,20 +138,23 @@ delegate_ext_data_control!(TychoCompositorState);
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet};
+    use std::fs;
+    use std::os::fd::AsFd;
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::thread;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use smithay::backend::input::{KeyState, TouchSlot};
+    use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
     use smithay::input::keyboard::Keycode;
     use smithay::reexports::wayland_server::{Display, Resource};
     use wayland_client::protocol::{
-        wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
-        wl_data_source, wl_output, wl_registry, wl_seat, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager,
+        wl_data_offer, wl_data_source, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface, wl_touch,
     };
-    use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+    use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
     use wayland_protocols::ext::data_control::v1::client::{
         ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1,
         ext_data_control_source_v1,
@@ -171,13 +175,16 @@ mod tests {
         zwlr_data_control_source_v1,
     };
 
+    use crate::input::CompositorAction;
     use crate::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
     use crate::state::{init_headless_compositor, ClientState, TychoCompositorState};
 
     const XKB_SUPER_L: u32 = 125 + 8;
     const XKB_SHIFT_L: u32 = 42 + 8;
     const XKB_Q: u32 = 16 + 8;
+    const XKB_W: u32 = 17 + 8;
     const XKB_RIGHT: u32 = 106 + 8;
+    const BTN_LEFT: u32 = 0x110;
 
     fn parse_toplevel_states(bytes: &[u8]) -> Vec<u32> {
         bytes
@@ -193,6 +200,7 @@ mod tests {
     struct TestClient {
         globals: HashSet<String>,
         compositor: Option<wl_compositor::WlCompositor>,
+        shm: Option<wl_shm::WlShm>,
         wm_base: Option<xdg_wm_base::XdgWmBase>,
         output: Option<wl_output::WlOutput>,
         seat: Option<wl_seat::WlSeat>,
@@ -208,6 +216,15 @@ mod tests {
         lock_locked_count: usize,
         lock_finished_count: usize,
         lock_surface_configures: Vec<(u32, u32)>,
+
+        pointer_enter_count: usize,
+        pointer_leave_count: usize,
+        pointer_buttons: Vec<(u32, wl_pointer::ButtonState)>,
+
+        touch_down_count: usize,
+        touch_motion_count: usize,
+        touch_up_count: usize,
+        touch_cancel_count: usize,
 
         idle_idled_count: usize,
         idle_resumed_count: usize,
@@ -237,6 +254,9 @@ mod tests {
                 match interface.as_str() {
                     "wl_compositor" => {
                         state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                    }
+                    "wl_shm" => {
+                        state.shm = Some(registry.bind(name, version.min(1), qh, ()));
                     }
                     "xdg_wm_base" => {
                         state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
@@ -310,6 +330,9 @@ mod tests {
 
     noop_dispatch!(
         wl_compositor::WlCompositor,
+        wl_shm::WlShm,
+        wl_shm_pool::WlShmPool,
+        wl_buffer::WlBuffer,
         wl_surface::WlSurface,
         wl_output::WlOutput,
         wl_seat::WlSeat,
@@ -326,6 +349,47 @@ mod tests {
         ext_data_control_source_v1::ExtDataControlSourceV1,
         ext_data_control_offer_v1::ExtDataControlOfferV1,
     );
+
+    impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
+        fn event(
+            state: &mut Self,
+            _proxy: &wl_pointer::WlPointer,
+            event: wl_pointer::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            match event {
+                wl_pointer::Event::Enter { .. } => state.pointer_enter_count += 1,
+                wl_pointer::Event::Leave { .. } => state.pointer_leave_count += 1,
+                wl_pointer::Event::Button {
+                    button,
+                    state: WEnum::Value(btn_state),
+                    ..
+                } => state.pointer_buttons.push((button, btn_state)),
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<wl_touch::WlTouch, ()> for TestClient {
+        fn event(
+            state: &mut Self,
+            _proxy: &wl_touch::WlTouch,
+            event: wl_touch::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            match event {
+                wl_touch::Event::Down { .. } => state.touch_down_count += 1,
+                wl_touch::Event::Motion { .. } => state.touch_motion_count += 1,
+                wl_touch::Event::Up { .. } => state.touch_up_count += 1,
+                wl_touch::Event::Cancel => state.touch_cancel_count += 1,
+                _ => {}
+            }
+        }
+    }
 
     impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for TestClient {
         fn event(
@@ -1159,6 +1223,238 @@ mod tests {
             regular.state.primary_selections.len(),
             primary_count_before,
             "regular client must not receive primary selections while session is locked"
+        );
+    }
+
+    #[test]
+    fn session_lock_clears_pointer_focus_touch_contacts_and_suppressed_input() {
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            None,
+        );
+
+        let mut app = ClientHandle::connect(&mut display);
+        let mut locker = ClientHandle::connect(&mut display);
+        app.roundtrip(&mut display, &mut state);
+        locker.roundtrip(&mut display, &mut state);
+
+        // Bind wl_pointer and wl_touch on app's wl_seat.
+        let app_qh = app.queue.handle();
+        let app_seat = app.state.seat.as_ref().expect("wl_seat").clone();
+        let _app_pointer = app_seat.get_pointer(&app_qh, ());
+        let _app_touch = app_seat.get_touch(&app_qh, ());
+        app.roundtrip(&mut display, &mut state);
+
+        // Create a hit-testable wl_shm buffer and map an xdg_toplevel on app.
+        let compositor = app
+            .state
+            .compositor
+            .as_ref()
+            .expect("wl_compositor")
+            .clone();
+        let shm = app.state.shm.as_ref().expect("wl_shm").clone();
+        let wm_base = app.state.wm_base.as_ref().expect("xdg_wm_base").clone();
+
+        let buf_w = 1200i32;
+        let buf_h = 800i32;
+        let stride = buf_w * 4;
+        let buf_size = (stride * buf_h) as usize;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let shm_path = std::env::temp_dir().join(format!(
+            "tycho-session-lock-shm-{}-{}.bin",
+            std::process::id(),
+            nanos
+        ));
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("failed to create shm backing file");
+        shm_file
+            .set_len(buf_size as u64)
+            .expect("failed to size shm backing file");
+        let pool = shm.create_pool(shm_file.as_fd(), buf_size as i32, &app_qh, ());
+        let _ = fs::remove_file(&shm_path);
+        let buffer = pool.create_buffer(
+            0,
+            buf_w,
+            buf_h,
+            stride,
+            wl_shm::Format::Argb8888,
+            &app_qh,
+            (),
+        );
+
+        let app_surface = compositor.create_surface(&app_qh, ());
+        let app_xdg = wm_base.get_xdg_surface(&app_surface, &app_qh, ());
+        let _app_toplevel = app_xdg.get_toplevel(&app_qh, ());
+        app_surface.commit();
+        app.roundtrip(&mut display, &mut state);
+
+        app_surface.attach(Some(&buffer), 0, 0);
+        app_surface.commit();
+        app.roundtrip(&mut display, &mut state);
+        state.space.refresh();
+
+        // Move pointer onto (100.0, 100.0) and verify enter + pointer focus.
+        state.handle_pointer_motion_logical((100.0, 100.0), 1);
+        app.roundtrip(&mut display, &mut state);
+        assert!(
+            state
+                .seat
+                .get_pointer()
+                .expect("seat pointer")
+                .current_focus()
+                .is_some(),
+            "pointer focus must be set on mapped app surface"
+        );
+        assert_eq!(
+            app.state.pointer_enter_count, 1,
+            "app must receive wl_pointer.enter"
+        );
+
+        // Press a touch contact at (100.0, 100.0) and verify wl_touch.down.
+        let slot0 = TouchSlot::from(Some(0));
+        state.handle_touch_down(slot0, (100.0, 100.0), 2);
+        state.handle_touch_frame();
+        app.roundtrip(&mut display, &mut state);
+        assert_eq!(
+            app.state.touch_down_count, 1,
+            "app must receive wl_touch.down"
+        );
+
+        // Press Meta + W to populate intercepted_keycodes and InputRouter chord state.
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Pressed, 3));
+        assert!(
+            state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Pressed, 4),
+            "Meta + W must be intercepted as an edge-resize chord"
+        );
+
+        // Toggle floating and start a Meta + BTN_LEFT drag to populate suppressed_pointer_buttons
+        // and floating_drag.
+        let focused_tile = state
+            .workspaces
+            .focused_window()
+            .expect("mapped app window must be focused");
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        state.space.refresh();
+        let float_rect = state
+            .workspaces
+            .window_rect(focused_tile)
+            .expect("floating window must have rect");
+        let float_hit = (
+            f64::from(float_rect.x) + 20.0,
+            f64::from(float_rect.y) + 20.0,
+        );
+        state.handle_pointer_motion_logical(float_hit, 5);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 6);
+        app.roundtrip(&mut display, &mut state);
+        assert!(
+            app.state.pointer_buttons.is_empty(),
+            "Meta + BTN_LEFT floating drag press must be suppressed from app"
+        );
+
+        // Locker requests session lock -> pointer focus cleared, leave + touch cancel delivered.
+        let lock_qh = locker.queue.handle();
+        let lock = locker
+            .state
+            .lock_manager
+            .as_ref()
+            .expect("ext_session_lock_manager_v1")
+            .lock(&lock_qh, ());
+        locker.roundtrip(&mut display, &mut state);
+        app.roundtrip(&mut display, &mut state);
+
+        assert!(state.is_session_locked(), "session must be locked");
+        assert!(
+            state
+                .seat
+                .get_pointer()
+                .expect("seat pointer")
+                .current_focus()
+                .is_none(),
+            "seat pointer focus must be cleared on session lock"
+        );
+        assert_eq!(
+            app.state.pointer_leave_count, 1,
+            "app must receive wl_pointer.leave on session lock"
+        );
+        assert_eq!(
+            app.state.touch_cancel_count, 1,
+            "app must receive wl_touch.cancel on session lock"
+        );
+
+        // While locked (without moving pointer), pointer buttons and touch motion/up must NOT
+        // reach the unlocked desktop app.
+        let buttons_before = app.state.pointer_buttons.len();
+        let touch_motion_before = app.state.touch_motion_count;
+        let touch_up_before = app.state.touch_up_count;
+
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 7);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 8);
+        state.handle_touch_motion(slot0, (120.0, 120.0), 9);
+        state.handle_touch_up(slot0, 10);
+        state.handle_touch_frame();
+        app.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            app.state.pointer_buttons.len(),
+            buttons_before,
+            "app must receive zero wl_pointer.button events while locked"
+        );
+        assert_eq!(
+            app.state.touch_motion_count, touch_motion_before,
+            "app must receive zero wl_touch.motion events while locked"
+        );
+        assert_eq!(
+            app.state.touch_up_count, touch_up_before,
+            "app must receive zero wl_touch.up events while locked"
+        );
+
+        // Release W and Meta while locked.
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 11));
+        assert!(!state.process_seat_key_input(Keycode::new(XKB_SUPER_L), KeyState::Released, 12));
+
+        // Confirm lock and unlock_and_destroy.
+        assert!(state.confirm_pending_session_lock());
+        locker.roundtrip(&mut display, &mut state);
+        lock.unlock_and_destroy();
+        locker.roundtrip(&mut display, &mut state);
+        app.roundtrip(&mut display, &mut state);
+        assert!(!state.is_session_locked(), "session must be unlocked");
+
+        // Move pointer back onto app and send a normal BTN_LEFT press + release -> both must arrive.
+        state.handle_pointer_motion_logical(float_hit, 13);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 14);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 15);
+        app.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            app.state.pointer_buttons,
+            vec![
+                (BTN_LEFT, wl_pointer::ButtonState::Pressed),
+                (BTN_LEFT, wl_pointer::ButtonState::Released),
+            ],
+            "app must receive both normal BTN_LEFT press and release after unlock"
+        );
+
+        // Send a normal unlocked W press + release -> neither must be intercepted.
+        assert!(
+            !state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Pressed, 16),
+            "unlocked W press must not be intercepted"
+        );
+        assert!(
+            !state.process_seat_key_input(Keycode::new(XKB_W), KeyState::Released, 17),
+            "unlocked W release must not be intercepted"
         );
     }
 }
