@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0079"
 type = "task"
 title = "Upgrade container Xwayland to >= 23.1 or adapt STEP 2R for xwayland_shell_v1 requirement"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-07T05:22:22Z"
-updated_at = "2026-12-07T05:22:27Z"
+updated_at = "2026-12-07T05:44:58Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "de45fe6"
+summary = "Upgraded Orrery agent container image to orrery-cli-agents:cc2.1.337-agy1.5.25-rs1.100.1-trixie-neb-rktb (Debian 13 trixie, Xwayland 24.1.6 with xwayland_shell_v1, /tmp/.X11-unix mode 1777 under tmpfs, node 26.14.0, claude 2.1.337, agy 1.5.25, rustc 1.100.1, cargo-deny 0.22.3, cargo-llvm-cov 0.9.4, neb 0.2.0, rktb 0.1.0), updated all 6 ~/.config/orrery/agents/*.toml configs, verified tycho-compositor fmt/clippy/tests under --features xwayland, and restaged STEP 2R (Restaged: 2)"
