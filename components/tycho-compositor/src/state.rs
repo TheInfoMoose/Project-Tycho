@@ -10,7 +10,9 @@ use smithay::backend::allocator::{Format as DrmFormat, Fourcc};
 use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
-use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
+use smithay::input::keyboard::{
+    xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState,
+};
 use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::input::touch::{DownEvent, MotionEvent as TouchMotionEvent, UpEvent};
 use smithay::input::{Seat, SeatState};
@@ -816,6 +818,85 @@ impl TychoCompositorState {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Applies virtual keyboard modifier masks and layout group to the seat XKB state,
+    /// broadcasts `wl_keyboard.modifiers` to the focused client, and synchronizes
+    /// [`InputRouter`] modifier state (broadcasting any lock-change IPC event).
+    pub fn apply_virtual_keyboard_modifiers(
+        &mut self,
+        mods_depressed: u32,
+        mods_latched: u32,
+        mods_locked: u32,
+        group: u32,
+    ) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+
+        let Some((new_mods, effective_group)) = keyboard.with_xkb_state(self, |ctx| {
+            let Ok(xkb) = ctx.xkb().lock() else {
+                return None;
+            };
+            // SAFETY: `keymap` does not outlive the `xkb` MutexGuard, and `temp_state`
+            // is dropped before the guard is released.
+            let keymap = unsafe { xkb.keymap() };
+            let num_layouts = keymap.num_layouts();
+            let effective_group = if num_layouts == 0 {
+                0
+            } else {
+                group.min(num_layouts - 1)
+            };
+            let mut temp_state = xkb::State::new(keymap);
+            temp_state.update_mask(
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                0,
+                0,
+                effective_group,
+            );
+            let mut new_mods = ModifiersState::default();
+            new_mods.update_with(&temp_state);
+            Some((new_mods, effective_group))
+        }) else {
+            return;
+        };
+
+        let _ = keyboard.set_modifier_state(new_mods);
+
+        keyboard.with_xkb_state(self, |ctx| {
+            if let Ok(xkb) = ctx.xkb().lock() {
+                // SAFETY: `live_state` is dropped before the `xkb` MutexGuard is
+                // released, so its ref-count does not outlive `Xkb`.
+                let mut live_state = unsafe { xkb.state().clone() };
+                live_state.update_mask(
+                    mods_depressed,
+                    mods_latched,
+                    mods_locked,
+                    0,
+                    0,
+                    effective_group,
+                );
+            }
+        });
+
+        if let Some(focus) = keyboard.current_focus() {
+            let seat = self.seat.clone();
+            KeyboardTarget::modifiers(&focus, &seat, self, new_mods, SERIAL_COUNTER.next_serial());
+        }
+
+        let router_mods = ModifierState {
+            logo: new_mods.logo,
+            shift: new_mods.shift,
+            ctrl: new_mods.ctrl,
+            alt: new_mods.alt,
+            caps_lock: new_mods.caps_lock,
+            num_lock: new_mods.num_lock,
+        };
+        if let Some(ipc_event) = self.input_router.update_modifiers(router_mods) {
+            self.broadcast_ipc_event(&ipc_event);
         }
     }
 
