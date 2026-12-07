@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0081"
 type = "task"
 title = "Expose bound wayland_display in CompositorStateSnapshot (IpcCommand::GetState) across headless, drm-kms, and winit for race-free greeter/session-entry readiness handshakes (FEAT-0020)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-07T06:29:37Z"
-updated_at = "2026-12-07T06:29:37Z"
+updated_at = "2026-12-07T06:36:50Z"
 source_ref = "STEP 3B"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0081@2026-12-07T06:34:00Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-07"
+commit = "fe79bc8"
+summary = "STEP 3B: Expose Bound `wayland_display` in `CompositorStateSnapshot` for Race-Free Session Readiness (`FEAT-0020`) (phased check PASS)"

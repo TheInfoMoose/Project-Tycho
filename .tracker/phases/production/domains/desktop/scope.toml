@@ -113,7 +113,7 @@ created_at = "2026-12-07T04:48:38Z"
 [[items.tasks]]
 id = "TASK-0081"
 title = "Expose bound wayland_display in CompositorStateSnapshot (IpcCommand::GetState) across headless, drm-kms, and winit for race-free greeter/session-entry readiness handshakes (FEAT-0020)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T06:29:37Z"
 
