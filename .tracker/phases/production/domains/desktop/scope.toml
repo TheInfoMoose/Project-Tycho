@@ -162,7 +162,7 @@ created_at = "2026-12-07T12:16:30Z"
 [[items.tasks]]
 id = "TASK-0091"
 title = "Integrate keyring-secrets (keyring.conf, tycho-keyring-init supporting gnome-keyring/oo7 org.freedesktop.secrets + SSH_AUTH_SOCK systemd/D-Bus propagation, PAM handoff reference, user service, and --self-test verifier) (FEAT-0010, TASK-0015)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T12:16:30Z"
 
