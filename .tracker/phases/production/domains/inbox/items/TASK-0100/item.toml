@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0100"
 type = "task"
 title = "Reject Linux zombie/dead processes via /proc/{pid}/stat in session-entry is_process_alive (BUG-0065) and restrict keyring-secrets fallback ssh-agent unlink/respawn to ssh-add exit 2 (BUG-0066)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-08T02:32:37Z"
-updated_at = "2026-12-08T02:32:37Z"
+updated_at = "2026-12-08T02:36:55Z"
 source_ref = "STEP 3U"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0100@2026-12-08T02:34:07Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "db5e48b"
+summary = "STEP 3U: Fix `session-entry` Zombie Process Detection (`BUG-0065`) & `keyring-secrets` Missing `ssh-add` Guard (`BUG-0066`) (phased check PASS)"

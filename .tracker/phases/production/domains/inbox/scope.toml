@@ -53,6 +53,6 @@ created_at = "2026-12-07T12:16:30Z"
 [[items.tasks]]
 id = "TASK-0100"
 title = "Reject Linux zombie/dead processes via /proc/{pid}/stat in session-entry is_process_alive (BUG-0065) and restrict keyring-secrets fallback ssh-agent unlink/respawn to ssh-add exit 2 (BUG-0066)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T02:32:37Z"
