@@ -1,19 +1,27 @@
 use std::env;
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 
 use serde::Serialize;
 use tycho_sharing::{
-    build_remote_desktop_launch_argv, load_sharing_config_file, render_samba_shares_conf,
-    SharingConfig, SharingError, SharingManager, SystemCommandRunner, SHARING_CONTRACT_VERSION,
+    build_firewall_plan, build_remote_desktop_launch_argv, load_sharing_config_file,
+    render_samba_shares_conf, validate_sharing_unit, SharingConfig, SharingError, SharingManager,
+    SystemCommandRunner, MAX_SHARING_CONFIG_BYTES, SHARING_CONTRACT_VERSION,
 };
+
+const POLKIT_HELPER_PATH: &str = "/usr/libexec/tycho-sharing-helper";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliAction {
     Status { config: Option<PathBuf> },
     ValidateConfig { path: PathBuf },
     RenderSmb { path: PathBuf },
+    ApplySmb { config: PathBuf },
+    Service { unit: String, enable: bool },
     VncLaunchCmd { config: Option<PathBuf> },
+    FirewallPlan { config: PathBuf },
+    FirewallApply { config: PathBuf, confirm: bool },
     Help,
 }
 
@@ -45,6 +53,17 @@ struct VncLaunchPayload {
 }
 
 #[derive(Debug, Serialize)]
+struct ActionStatusPayload<'a> {
+    version: u32,
+    action: &'a str,
+    status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_count: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
 struct PlannedCommand {
     program: String,
     args: Vec<String>,
@@ -62,11 +81,15 @@ fn usage_text() -> &'static str {
     "Usage: tycho-sharing-ctl [--dry-run] <COMMAND>\n\
      \n\
      Commands:\n\
-       status [--config <PATH>]         Report versioned JSON SharingSnapshot\n\
-       validate-config <PATH>           Parse and validate sharing.toml\n\
-       render-smb <PATH>                Render deterministic /etc/samba/tycho-shares.conf\n\
-       vnc launch-cmd [--config <PATH>] Emit resolved remote-desktop launch argv as JSON\n\
-       -h, --help                       Show this help message"
+       status [--config <PATH>]                       Report versioned JSON SharingSnapshot\n\
+       validate-config <PATH>                         Parse and validate sharing.toml\n\
+       render-smb <PATH>                              Render deterministic /etc/samba/tycho-shares.conf\n\
+       apply-smb --config <PATH>                      Install Samba shares via Polkit helper\n\
+       service <UNIT> <enable|disable>                Enable or disable a whitelisted sharing unit via Polkit\n\
+       vnc launch-cmd [--config <PATH>]               Emit resolved remote-desktop launch argv as JSON\n\
+       firewall plan --config <PATH>                  Print JSON ufw FirewallPlan (read-only)\n\
+       firewall apply --config <PATH> [--confirm]     Apply ufw FirewallPlan via Polkit (requires --confirm)\n\
+       -h, --help                                     Show this help message"
 }
 
 fn parse_optional_config(args: &[String]) -> Result<Option<PathBuf>, String> {
@@ -74,6 +97,13 @@ fn parse_optional_config(args: &[String]) -> Result<Option<PathBuf>, String> {
         [] => Ok(None),
         [flag, path] if flag == "--config" => Ok(Some(PathBuf::from(path))),
         _ => Err(format!("unexpected arguments: {}", args.join(" "))),
+    }
+}
+
+fn parse_required_config(args: &[String], usage: &str) -> Result<PathBuf, String> {
+    match args {
+        [flag, path] if flag == "--config" => Ok(PathBuf::from(path)),
+        _ => Err(format!("expected '{usage}'")),
     }
 }
 
@@ -117,12 +147,86 @@ fn parse_args(raw_args: &[String]) -> Result<CliOptions, String> {
                 path: PathBuf::from(&positional[1]),
             }
         }
+        "apply-smb" => CliAction::ApplySmb {
+            config: parse_required_config(&positional[1..], "apply-smb --config <PATH>")?,
+        },
+        "service" => {
+            if positional.len() != 3 {
+                return Err("expected 'service <UNIT> <enable|disable>'".to_string());
+            }
+            let enable = match positional[2].as_str() {
+                "enable" => true,
+                "disable" => false,
+                other => {
+                    return Err(format!(
+                        "invalid service action '{other}' (expected 'enable' or 'disable')"
+                    ))
+                }
+            };
+            CliAction::Service {
+                unit: positional[1].clone(),
+                enable,
+            }
+        }
         "vnc" => {
             if positional.len() < 2 || positional[1] != "launch-cmd" {
                 return Err("expected 'vnc launch-cmd [--config <PATH>]'".to_string());
             }
             CliAction::VncLaunchCmd {
                 config: parse_optional_config(&positional[2..])?,
+            }
+        }
+        "firewall" => {
+            if positional.len() < 2 {
+                return Err(
+                    "expected 'firewall plan --config <PATH>' or 'firewall apply --config <PATH> [--confirm]'"
+                        .to_string(),
+                );
+            }
+            match positional[1].as_str() {
+                "plan" => CliAction::FirewallPlan {
+                    config: parse_required_config(
+                        &positional[2..],
+                        "firewall plan --config <PATH>",
+                    )?,
+                },
+                "apply" => {
+                    let mut config: Option<PathBuf> = None;
+                    let mut confirm = false;
+                    let mut idx = 2;
+                    while idx < positional.len() {
+                        match positional[idx].as_str() {
+                            "--config" => {
+                                if idx + 1 >= positional.len() {
+                                    return Err(
+                                        "firewall apply --config requires a <PATH> argument"
+                                            .to_string(),
+                                    );
+                                }
+                                config = Some(PathBuf::from(&positional[idx + 1]));
+                                idx += 2;
+                            }
+                            "--confirm" => {
+                                confirm = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "unexpected argument for firewall apply: '{other}'"
+                                ));
+                            }
+                        }
+                    }
+                    let config = config.ok_or_else(|| {
+                        "expected 'firewall apply --config <PATH> [--confirm]'".to_string()
+                    })?;
+                    CliAction::FirewallApply { config, confirm }
+                }
+                other => {
+                    return Err(format!(
+                        "unknown firewall subcommand '{other}' (expected 'plan' or 'apply')"
+                    ))
+                }
             }
         }
         other => return Err(format!("unknown command '{other}' (try --help)")),
@@ -140,6 +244,55 @@ fn load_or_default(config: Option<&PathBuf>) -> Result<SharingConfig, SharingErr
             Ok(cfg)
         }
     }
+}
+
+fn serialize_validated_config(cfg: &SharingConfig) -> Result<String, SharingError> {
+    let serialized =
+        toml::to_string(cfg).map_err(|err| SharingError::ParseError(err.to_string()))?;
+    if serialized.len() > MAX_SHARING_CONFIG_BYTES {
+        return Err(SharingError::Validation(format!(
+            "serialized sharing config exceeds {MAX_SHARING_CONFIG_BYTES} bytes"
+        )));
+    }
+    Ok(serialized)
+}
+
+fn run_polkit_helper(args: &[&str], stdin_payload: Option<&str>) -> Result<(), SharingError> {
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(POLKIT_HELPER_PATH)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if stdin_payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+
+    let mut child = cmd.spawn().map_err(|source| SharingError::CommandSpawn {
+        program: "pkexec".to_string(),
+        source,
+    })?;
+
+    if let Some(payload) = stdin_payload {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(payload.as_bytes())?;
+        }
+    }
+
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        let mut command = format!("pkexec {POLKIT_HELPER_PATH}");
+        for arg in args {
+            command.push(' ');
+            command.push_str(arg);
+        }
+        return Err(SharingError::CommandFailed {
+            command,
+            code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+
+    Ok(())
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<(), SharingError> {
@@ -231,6 +384,61 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
             print!("{rendered}");
             Ok(())
         }
+        CliAction::ApplySmb { config } => {
+            let cfg = load_sharing_config_file(&config)?;
+            let _ = render_samba_shares_conf(&cfg.smb)?;
+            let payload = serialize_validated_config(&cfg)?;
+            if opts.dry_run {
+                return print_json(&DryRunPayload {
+                    version: SHARING_CONTRACT_VERSION,
+                    dry_run: true,
+                    action: "apply-smb",
+                    commands: vec![PlannedCommand {
+                        program: "pkexec".to_string(),
+                        args: vec![
+                            POLKIT_HELPER_PATH.to_string(),
+                            "install-smb-conf".to_string(),
+                        ],
+                    }],
+                });
+            }
+            run_polkit_helper(&["install-smb-conf"], Some(&payload))?;
+            print_json(&ActionStatusPayload {
+                version: SHARING_CONTRACT_VERSION,
+                action: "apply-smb",
+                status: "applied",
+                unit: None,
+                rule_count: None,
+            })
+        }
+        CliAction::Service { unit, enable } => {
+            validate_sharing_unit(&unit)?;
+            let verb = if enable { "enable" } else { "disable" };
+            if opts.dry_run {
+                return print_json(&DryRunPayload {
+                    version: SHARING_CONTRACT_VERSION,
+                    dry_run: true,
+                    action: "service",
+                    commands: vec![PlannedCommand {
+                        program: "pkexec".to_string(),
+                        args: vec![
+                            POLKIT_HELPER_PATH.to_string(),
+                            "service".to_string(),
+                            unit,
+                            verb.to_string(),
+                        ],
+                    }],
+                });
+            }
+            run_polkit_helper(&["service", &unit, verb], None)?;
+            print_json(&ActionStatusPayload {
+                version: SHARING_CONTRACT_VERSION,
+                action: "service",
+                status: verb,
+                unit: Some(&unit),
+                rule_count: None,
+            })
+        }
         CliAction::VncLaunchCmd { config } => {
             let cfg = load_or_default(config.as_ref())?;
             let argv = build_remote_desktop_launch_argv(&cfg.remote_desktop)?;
@@ -238,6 +446,45 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
                 version: SHARING_CONTRACT_VERSION,
                 slot_command: cfg.remote_desktop.slot_command,
                 argv,
+            })
+        }
+        CliAction::FirewallPlan { config } => {
+            let cfg = load_sharing_config_file(&config)?;
+            let plan = build_firewall_plan(&cfg)?;
+            print_json(&plan)
+        }
+        CliAction::FirewallApply { config, confirm } => {
+            let cfg = load_sharing_config_file(&config)?;
+            let plan = build_firewall_plan(&cfg)?;
+            if !confirm {
+                return Err(SharingError::ConfirmationRequired(
+                    "firewall apply requires explicit --confirm after reviewing `tycho-sharing-ctl firewall plan`"
+                        .to_string(),
+                ));
+            }
+            let payload = serialize_validated_config(&cfg)?;
+            if opts.dry_run {
+                return print_json(&DryRunPayload {
+                    version: SHARING_CONTRACT_VERSION,
+                    dry_run: true,
+                    action: "firewall-apply",
+                    commands: vec![PlannedCommand {
+                        program: "pkexec".to_string(),
+                        args: vec![
+                            POLKIT_HELPER_PATH.to_string(),
+                            "apply-firewall".to_string(),
+                            "--confirm-firewall".to_string(),
+                        ],
+                    }],
+                });
+            }
+            run_polkit_helper(&["apply-firewall", "--confirm-firewall"], Some(&payload))?;
+            print_json(&ActionStatusPayload {
+                version: SHARING_CONTRACT_VERSION,
+                action: "firewall-apply",
+                status: "applied",
+                unit: None,
+                rule_count: Some(plan.rules.len()),
             })
         }
     }
@@ -262,6 +509,10 @@ fn main() -> ExitCode {
     match run_cli(opts) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
+            let exit_code = match err {
+                SharingError::ConfirmationRequired(_) => ExitCode::from(2),
+                _ => ExitCode::FAILURE,
+            };
             let payload = ErrorPayload {
                 version: SHARING_CONTRACT_VERSION,
                 error: err.to_string(),
@@ -269,7 +520,7 @@ fn main() -> ExitCode {
             if let Ok(line) = serde_json::to_string(&payload) {
                 eprintln!("{line}");
             }
-            ExitCode::FAILURE
+            exit_code
         }
     }
 }
@@ -305,6 +556,31 @@ mod tests {
             }
         );
 
+        let apply_smb = parse_args(&vec_s(&[
+            "apply-smb",
+            "--config",
+            "/tmp/sharing.toml",
+            "--dry-run",
+        ]))
+        .expect("apply-smb");
+        assert!(apply_smb.dry_run);
+        assert_eq!(
+            apply_smb.action,
+            CliAction::ApplySmb {
+                config: PathBuf::from("/tmp/sharing.toml")
+            }
+        );
+
+        let service =
+            parse_args(&vec_s(&["service", "smbd.service", "enable"])).expect("service enable");
+        assert_eq!(
+            service.action,
+            CliAction::Service {
+                unit: "smbd.service".to_string(),
+                enable: true,
+            }
+        );
+
         let vnc = parse_args(&vec_s(&[
             "vnc",
             "launch-cmd",
@@ -316,6 +592,53 @@ mod tests {
             vnc.action,
             CliAction::VncLaunchCmd {
                 config: Some(PathBuf::from("/tmp/sharing.toml"))
+            }
+        );
+
+        let fw_plan = parse_args(&vec_s(&[
+            "firewall",
+            "plan",
+            "--config",
+            "/tmp/sharing.toml",
+        ]))
+        .expect("firewall plan");
+        assert_eq!(
+            fw_plan.action,
+            CliAction::FirewallPlan {
+                config: PathBuf::from("/tmp/sharing.toml")
+            }
+        );
+
+        let fw_apply_unconfirmed = parse_args(&vec_s(&[
+            "firewall",
+            "apply",
+            "--config",
+            "/tmp/sharing.toml",
+        ]))
+        .expect("firewall apply unconfirmed");
+        assert_eq!(
+            fw_apply_unconfirmed.action,
+            CliAction::FirewallApply {
+                config: PathBuf::from("/tmp/sharing.toml"),
+                confirm: false,
+            }
+        );
+
+        let fw_apply_confirmed = parse_args(&vec_s(&[
+            "firewall",
+            "apply",
+            "--config",
+            "/tmp/sharing.toml",
+            "--confirm",
+            "--dry-run",
+        ]))
+        .expect("firewall apply confirmed");
+        assert!(fw_apply_confirmed.dry_run);
+        assert_eq!(
+            fw_apply_confirmed.action,
+            CliAction::FirewallApply {
+                config: PathBuf::from("/tmp/sharing.toml"),
+                confirm: true,
             }
         );
 

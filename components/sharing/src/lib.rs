@@ -1,4 +1,5 @@
 pub mod config;
+pub mod firewall;
 
 use std::process::Command;
 
@@ -9,6 +10,12 @@ pub use config::{
     load_sharing_config_file, load_sharing_config_from_str, render_resolved_mdns_conf,
     render_samba_shares_conf, validate_cidr, DiscoverabilityConfig, FtpSlotConfig,
     RemoteDesktopSlot, SharingConfig, SmbConfig, SmbShare, SshSftpConfig,
+};
+pub use firewall::{
+    apply_firewall_plan, build_firewall_plan, control_sharing_service,
+    install_resolved_mdns_conf_in_dir, install_samba_shares_conf_in_dir,
+    read_sharing_config_reader_capped, validate_sharing_unit, FirewallAction, FirewallPlan,
+    FirewallProto, UfwRuleSpec, ALLOWED_SHARING_UNITS, MAX_SHARING_CONFIG_BYTES,
 };
 
 pub const SHARING_CONTRACT_VERSION: u32 = 1;

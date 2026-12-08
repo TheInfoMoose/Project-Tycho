@@ -1,0 +1,39 @@
+# Project-Tycho Sharing Configuration (safe-off default template)
+# Validate with: tycho-sharing-ctl validate-config config/sharing.toml
+
+[discoverability]
+mdns_enabled = false
+wsdd_enabled = false
+# Optional CIDR scope applied to planned ufw firewall rules:
+# lan_cidr = "192.0.2.0/24"
+
+[remote_desktop]
+enabled = false
+slot_command = "wayvnc"
+bind_address = "127.0.0.1"
+port = 5900
+extra_args = []
+
+[ssh_sftp]
+enabled = false
+port = 22
+sftp_enabled = true
+
+[ftp]
+enabled = false
+service_unit = "vsftpd.service"
+port = 21
+require_tls = true
+
+[smb]
+enabled = false
+
+# Example declarative Samba share (uncomment and adjust path/users as needed):
+# [[smb.shares]]
+# name = "Public"
+# path = "/srv/public"
+# read_only = true
+# browseable = true
+# guest_ok = false
+# valid_users = ["testuser"]
+# comment = "Shared folder"
