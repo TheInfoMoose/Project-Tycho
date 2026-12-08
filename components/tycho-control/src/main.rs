@@ -5,8 +5,11 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use serde::Serialize;
+use tycho_control::gui::{run_gui, GUI_PAGE_IDS};
+use tycho_control::tui::run_tui;
 use tycho_control::{
     compile_configs, load_effective_slots, validate_slot_id, validate_slot_spec, ControlBackend,
     ControlConfig, ControlError, SlotCategory, SlotRegistry, SlotSpec, SystemControlBackend,
@@ -55,6 +58,14 @@ enum CliCommand {
         profile: String,
         dry_run: bool,
     },
+    Tui {
+        config_dir: Option<PathBuf>,
+        dry_run: bool,
+    },
+    Gui {
+        config_dir: Option<PathBuf>,
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -76,6 +87,15 @@ struct DryRunCompilePayload {
     version: u32,
     dry_run: bool,
     planned_files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Serialize)]
+struct DryRunUiPayload<'a> {
+    version: u32,
+    dry_run: bool,
+    mode: &'a str,
+    pages: [&'static str; 7],
+    config_dir: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -112,6 +132,10 @@ Commands:
       Toggle live compositor tearing policy via TYCHO_COMPOSITOR_SOCK.
   power set-profile <performance|balanced|power-saver> [--dry-run]
       Switch system power profile via tycho-power-session.
+  tui [--config-dir <DIR>] [--dry-run]
+      Launch the ratatui Control Deck terminal settings UI.
+  gui [--config-dir <DIR>] [--dry-run]
+      Launch the zero-animation GTK 4 settings UI (sway-settings port).
   -h, --help
       Show this help text."
 }
@@ -441,6 +465,41 @@ where
             }
             Ok(CliCommand::PowerSetProfile { profile, dry_run })
         }
+        "tui" | "gui" => {
+            let is_tui = args[0] == "tui";
+            let mut config_dir = None;
+            let mut dry_run = false;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--config-dir" => {
+                        let val = args
+                            .get(i + 1)
+                            .ok_or_else(|| "--config-dir requires a <DIR> argument".to_string())?;
+                        config_dir = Some(PathBuf::from(val));
+                        i += 2;
+                    }
+                    "--dry-run" => {
+                        dry_run = true;
+                        i += 1;
+                    }
+                    other => {
+                        return Err(format!("unexpected argument '{other}' for {}", args[0]));
+                    }
+                }
+            }
+            if is_tui {
+                Ok(CliCommand::Tui {
+                    config_dir,
+                    dry_run,
+                })
+            } else {
+                Ok(CliCommand::Gui {
+                    config_dir,
+                    dry_run,
+                })
+            }
+        }
         other => Err(format!(
             "unknown command '{other}' (run with --help for usage)"
         )),
@@ -692,6 +751,40 @@ fn execute_command(cmd: CliCommand, backend: &dyn ControlBackend) -> Result<Stri
             let view = backend.set_power_profile(&profile)?;
             emit_json(&view)
         }
+        CliCommand::Tui {
+            config_dir,
+            dry_run,
+        } => {
+            let dir = config_dir.unwrap_or_else(default_config_dir);
+            if dry_run {
+                return emit_json(&DryRunUiPayload {
+                    version: CONTROL_CONTRACT_VERSION,
+                    dry_run: true,
+                    mode: "tui",
+                    pages: GUI_PAGE_IDS,
+                    config_dir: dir,
+                });
+            }
+            run_tui(backend, &dir)?;
+            Ok(String::new())
+        }
+        CliCommand::Gui {
+            config_dir,
+            dry_run,
+        } => {
+            let dir = config_dir.unwrap_or_else(default_config_dir);
+            if dry_run {
+                return emit_json(&DryRunUiPayload {
+                    version: CONTROL_CONTRACT_VERSION,
+                    dry_run: true,
+                    mode: "gui",
+                    pages: GUI_PAGE_IDS,
+                    config_dir: dir,
+                });
+            }
+            run_gui(Arc::new(SystemControlBackend::new()), dir)?;
+            Ok(String::new())
+        }
     }
 }
 
@@ -717,7 +810,9 @@ fn main() -> ExitCode {
     let backend = SystemControlBackend::new();
     match execute_command(cmd, &backend) {
         Ok(output) => {
-            println!("{output}");
+            if !output.is_empty() {
+                println!("{output}");
+            }
             ExitCode::SUCCESS
         }
         Err(ControlError::Validation(msg)) => emit_error(&msg, 2),
@@ -846,6 +941,28 @@ mod tests {
         assert!(!dir.join("slots.toml").exists());
         assert!(!dir.join("outputs.toml").exists());
         assert!(!dir.join("input.conf").exists());
+
+        let tui_cmd = parse_args(to_strings(&[
+            "tui",
+            "--config-dir",
+            dir.to_str().expect("utf8 path"),
+            "--dry-run",
+        ]))
+        .expect("parse dry-run tui");
+        let tui_out = execute_command(tui_cmd, &backend).expect("execute dry-run tui");
+        assert!(tui_out.contains("\"mode\": \"tui\""));
+        assert!(tui_out.contains("\"display\""));
+
+        let gui_cmd = parse_args(to_strings(&[
+            "gui",
+            "--config-dir",
+            dir.to_str().expect("utf8 path"),
+            "--dry-run",
+        ]))
+        .expect("parse dry-run gui");
+        let gui_out = execute_command(gui_cmd, &backend).expect("execute dry-run gui");
+        assert!(gui_out.contains("\"mode\": \"gui\""));
+        assert!(gui_out.contains("\"slots\""));
 
         let _ = fs::remove_dir_all(&dir);
     }

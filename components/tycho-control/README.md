@@ -37,6 +37,24 @@ Any files inside `<config-dir>/user.d/` remain byte-for-byte untouched. When res
 2. `<config-dir>/slots.toml`
 3. `<config-dir>/user.d/*.toml` (sorted lexicographically)
 
+## Dual Settings UI (`tui` & `gui`)
+
+`tycho-control` provides feature parity across two settings interfaces covering all 7 pages (`display`, `audio`, `power`, `input`, `network`, `sharing`, `slots`):
+
+- **Terminal Control Deck (`tycho-control tui`):** Built on `ratatui` + `crossterm` with full keyboard navigation (`Tab`/`Shift+Tab`/`1`–`7`, `j`/`k`, `Enter`/`Space`, `+`/`-` for audio volume, `r` refresh, `q`/`Esc` quit) and an explicit `'y'` confirmation step before applying sharing firewall rules.
+- **GTK 4 Settings App (`tycho-control gui`, `sway-settings` port):** Built on `gtk4` (`org.tycho.Control`) behind the default `gtk4-ui` feature. Strictly enforces Project-Tycho's **zero-animation policy** (`StackTransitionType::None`, transition duration `0`, `gtk-enable-animations = false`, and CSS `transition: none; animation: none;`).
+
+### Building Without GTK 4
+
+To build a headless/TUI-only binary without GTK 4 system libraries:
+
+```bash
+cargo build --no-default-features
+cargo test --no-default-features
+```
+
+When compiled with `--no-default-features`, `tycho-control gui` returns a validation error stating that `gtk4-ui` is not enabled.
+
 ## CLI Usage
 
 ```bash
@@ -48,6 +66,8 @@ tycho-control compile [--config <FILE>] [--output-dir <DIR>] [--dry-run]
 tycho-control display set-vrr <off|on|fullscreen-only> [--output <NAME>] [--dry-run]
 tycho-control display set-tearing <on|off> [--output <NAME>] [--dry-run]
 tycho-control power set-profile <performance|balanced|power-saver> [--dry-run]
+tycho-control tui [--config-dir <DIR>] [--dry-run]
+tycho-control gui [--config-dir <DIR>] [--dry-run]
 ```
 
 Exit codes:

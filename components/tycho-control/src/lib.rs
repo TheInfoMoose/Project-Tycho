@@ -1,6 +1,8 @@
 pub mod bridge;
 pub mod compiler;
+pub mod gui;
 pub mod slots;
+pub mod tui;
 
 use thiserror::Error;
 

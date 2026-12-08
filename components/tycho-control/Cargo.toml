@@ -12,8 +12,15 @@ path = "src/lib.rs"
 name = "tycho-control"
 path = "src/main.rs"
 
+[features]
+default = ["gtk4-ui"]
+gtk4-ui = ["dep:gtk4"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 thiserror = "2"
+ratatui = "0.29"
+crossterm = "0.28"
+gtk4 = { version = "0.9", optional = true }
