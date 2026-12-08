@@ -420,19 +420,47 @@ impl NetworkBackend for SystemdIwdBackend<'_> {
 
     fn snapshot(&self) -> Result<NetworkSnapshot, NetworkError> {
         let links = self.list_links()?;
-        let wifi_interface = links
+        let (preferred_wlans, other_wlans): (Vec<&NetworkLink>, Vec<&NetworkLink>) = links
             .iter()
-            .find(|link| link.link_type == "wlan")
-            .map(|link| link.name.clone());
-        let active_ssid = match wifi_interface.as_deref() {
-            Some(iface) => self
-                .get_wifi_networks(iface)?
-                .into_iter()
-                .find(|net| net.connected)
-                .map(|net| net.ssid),
-            None => None,
+            .filter(|link| link.link_type == "wlan")
+            .partition(|link| matches!(link.operational_state.as_str(), "routable" | "carrier"));
+        let wlan_candidates: Vec<&NetworkLink> =
+            preferred_wlans.into_iter().chain(other_wlans).collect();
+
+        let mut wifi_interface = None;
+        let mut active_ssid = None;
+        for link in &wlan_candidates {
+            match self.get_wifi_networks(&link.name) {
+                Ok(networks) => {
+                    if let Some(net) = networks.into_iter().find(|net| net.connected) {
+                        wifi_interface = Some(link.name.clone());
+                        active_ssid = Some(net.ssid);
+                        break;
+                    }
+                }
+                Err(NetworkError::CommandSpawn { .. } | NetworkError::CommandFailed { .. }) => {
+                    continue;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if wifi_interface.is_none() {
+            wifi_interface = wlan_candidates.first().map(|link| link.name.clone());
+        }
+
+        let tui_command = resolve_bluetooth_tui_command(self.bluetooth_tui_override.as_deref())?;
+        let bluetooth = match self.bluetooth_status() {
+            Ok(status) => status,
+            Err(NetworkError::CommandSpawn { .. } | NetworkError::CommandFailed { .. }) => {
+                BluetoothStatus {
+                    powered: false,
+                    discoverable: false,
+                    connected_devices: Vec::new(),
+                    tui_command,
+                }
+            }
+            Err(err) => return Err(err),
         };
-        let bluetooth = self.bluetooth_status()?;
 
         Ok(NetworkSnapshot {
             version: NETWORK_CONTRACT_VERSION,
@@ -453,19 +481,32 @@ mod tests {
     use super::*;
     use crate::CommandOutput;
 
+    type MockResponse = (String, Vec<String>, Result<CommandOutput, NetworkError>);
+
     struct MockRunner {
-        responses: RefCell<VecDeque<(String, Vec<String>, CommandOutput)>>,
+        responses: RefCell<VecDeque<MockResponse>>,
     }
 
     impl MockRunner {
         fn new(responses: Vec<(&str, Vec<&str>, CommandOutput)>) -> Self {
+            Self::with_results(
+                responses
+                    .into_iter()
+                    .map(|(prog, args, out)| (prog, args, Ok(out)))
+                    .collect(),
+            )
+        }
+
+        fn with_results(
+            responses: Vec<(&str, Vec<&str>, Result<CommandOutput, NetworkError>)>,
+        ) -> Self {
             let queue = responses
                 .into_iter()
-                .map(|(prog, args, out)| {
+                .map(|(prog, args, res)| {
                     (
                         prog.to_owned(),
                         args.into_iter().map(str::to_owned).collect(),
-                        out,
+                        res,
                     )
                 })
                 .collect();
@@ -482,7 +523,7 @@ mod tests {
             args: &[&str],
             _stdin: Option<&[u8]>,
         ) -> Result<CommandOutput, NetworkError> {
-            let (expected_prog, expected_args, out) = self
+            let (expected_prog, expected_args, res) = self
                 .responses
                 .borrow_mut()
                 .pop_front()
@@ -490,7 +531,7 @@ mod tests {
             let actual_args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
             assert_eq!(program, expected_prog);
             assert_eq!(actual_args, expected_args);
-            Ok(out)
+            res
         }
     }
 
@@ -719,5 +760,226 @@ Device 02:00:00:00:00:03 Example Mouse
         assert!(resolve_bluetooth_tui_command(Some("")).is_err());
         assert!(resolve_bluetooth_tui_command(Some("   ")).is_err());
         assert!(resolve_bluetooth_tui_command(Some("bluetui\n--bad")).is_err());
+    }
+
+    #[test]
+    fn snapshot_degrades_on_unavailable_wifi_and_bluetooth_and_scans_multiple_wlans() {
+        // 1a. Multi-wlan: wlan0 is no-carrier, wlan1 is routable and connected.
+        // `routable` is preferred over `no-carrier`, so wlan1 is probed first and selected.
+        let multi_wlan_runner = MockRunner::new(vec![
+            (
+                "networkctl",
+                vec!["list", "--no-legend", "--no-pager"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "\
+  1 lo    loopback carrier    unmanaged
+  2 wlan0 wlan     no-carrier configuring
+  3 wlan1 wlan     routable   configured
+"
+                    .to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "iwctl",
+                vec!["station", "wlan1", "get-networks"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "\
+--------------------------------------------------------------------------------
+      Network name                      Security            Signal
+--------------------------------------------------------------------------------
+  \x1b[1;90m>\x1b[0m   Office Guest Net                  psk                 ****
+"
+                    .to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "bluetoothctl",
+                vec!["show"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "Controller 02:00:00:00:00:01\n\tPowered: yes\n\tDiscoverable: no\n"
+                        .to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "bluetoothctl",
+                vec!["devices", "Connected"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+            ),
+        ]);
+        let snap = SystemdIwdBackend::new(&multi_wlan_runner)
+            .snapshot()
+            .expect("multi-wlan snapshot should succeed");
+        assert_eq!(snap.wifi_interface.as_deref(), Some("wlan1"));
+        assert_eq!(snap.active_ssid.as_deref(), Some("Office Guest Net"));
+
+        // 1b. Multi-wlan fallback when first preferred wlan fails iwctl and second succeeds.
+        let multi_wlan_fallback_runner = MockRunner::new(vec![
+            (
+                "networkctl",
+                vec!["list", "--no-legend", "--no-pager"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "\
+  1 lo    loopback carrier  unmanaged
+  2 wlan0 wlan     carrier  unmanaged
+  3 wlan1 wlan     routable configured
+"
+                    .to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "iwctl",
+                vec!["station", "wlan0", "get-networks"],
+                CommandOutput {
+                    status_code: 1,
+                    stdout: String::new(),
+                    stderr: "Device wlan0 not found".to_owned(),
+                },
+            ),
+            (
+                "iwctl",
+                vec!["station", "wlan1", "get-networks"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "\
+--------------------------------------------------------------------------------
+      Network name                      Security            Signal
+--------------------------------------------------------------------------------
+  \x1b[1;90m>\x1b[0m   Office Guest Net                  psk                 ****
+"
+                    .to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "bluetoothctl",
+                vec!["show"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "No default controller available\n".to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+        ]);
+        let snap = SystemdIwdBackend::new(&multi_wlan_fallback_runner)
+            .snapshot()
+            .expect("multi-wlan fallback snapshot should succeed");
+        assert_eq!(snap.wifi_interface.as_deref(), Some("wlan1"));
+        assert_eq!(snap.active_ssid.as_deref(), Some("Office Guest Net"));
+
+        // 2. Stopped iwd (CommandFailed) + missing bluetoothctl (CommandSpawn NotFound).
+        let spawn_err_runner = MockRunner::with_results(vec![
+            (
+                "networkctl",
+                vec!["list", "--no-legend", "--no-pager"],
+                Ok(CommandOutput {
+                    status_code: 0,
+                    stdout: "\
+  1 lo    loopback carrier    unmanaged
+  2 wlan0 wlan     no-carrier configuring
+"
+                    .to_owned(),
+                    stderr: String::new(),
+                }),
+            ),
+            (
+                "iwctl",
+                vec!["station", "wlan0", "get-networks"],
+                Err(NetworkError::CommandSpawn {
+                    program: "iwctl".to_owned(),
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, "iwctl not found"),
+                }),
+            ),
+            (
+                "bluetoothctl",
+                vec!["show"],
+                Err(NetworkError::CommandSpawn {
+                    program: "bluetoothctl".to_owned(),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "bluetoothctl not found",
+                    ),
+                }),
+            ),
+        ]);
+        let snap = SystemdIwdBackend::new(&spawn_err_runner)
+            .snapshot()
+            .expect("snapshot should degrade cleanly when iwctl/bluetoothctl cannot spawn");
+        assert_eq!(snap.wifi_interface.as_deref(), Some("wlan0"));
+        assert_eq!(snap.active_ssid, None);
+        assert_eq!(
+            snap.bluetooth,
+            BluetoothStatus {
+                powered: false,
+                discoverable: false,
+                connected_devices: Vec::new(),
+                tui_command: "bluetui".to_owned(),
+            }
+        );
+
+        // 3. Inactive bluetooth.service (CommandFailed without "no default controller") degrades
+        // to offline BluetoothStatus, while invalid bluetooth_tui_override still returns Validation.
+        let inactive_bt_runner = MockRunner::new(vec![
+            (
+                "networkctl",
+                vec!["list", "--no-legend", "--no-pager"],
+                CommandOutput {
+                    status_code: 0,
+                    stdout: "  1 lo    loopback carrier unmanaged\n".to_owned(),
+                    stderr: String::new(),
+                },
+            ),
+            (
+                "bluetoothctl",
+                vec!["show"],
+                CommandOutput {
+                    status_code: 1,
+                    stdout: String::new(),
+                    stderr: "Failed to connect to org.bluez".to_owned(),
+                },
+            ),
+        ]);
+        let snap = SystemdIwdBackend::new(&inactive_bt_runner)
+            .snapshot()
+            .expect("snapshot should degrade cleanly when bluetooth.service is inactive");
+        assert_eq!(snap.wifi_interface, None);
+        assert_eq!(snap.active_ssid, None);
+        assert_eq!(
+            snap.bluetooth,
+            BluetoothStatus {
+                powered: false,
+                discoverable: false,
+                connected_devices: Vec::new(),
+                tui_command: "bluetui".to_owned(),
+            }
+        );
+
+        let invalid_override_runner = MockRunner::new(vec![(
+            "networkctl",
+            vec!["list", "--no-legend", "--no-pager"],
+            CommandOutput {
+                status_code: 0,
+                stdout: "  1 lo    loopback carrier unmanaged\n".to_owned(),
+                stderr: String::new(),
+            },
+        )]);
+        let err = SystemdIwdBackend::with_bluetooth_tui_override(
+            &invalid_override_runner,
+            Some("bluetui\n--bad".to_owned()),
+        )
+        .snapshot()
+        .expect_err("invalid bluetooth_tui_override must still fail validation");
+        assert!(matches!(err, NetworkError::Validation(_)));
     }
 }
