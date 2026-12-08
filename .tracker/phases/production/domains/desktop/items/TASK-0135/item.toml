@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0135"
 type = "task"
 title = "Implement standalone components/launcher core crate (tycho-launcher lib: sway-apps-menu XDG .desktop parser ported to $XDG_CURRENT_DESKTOP, layered slots.toml/user.d/ loader, SpotlightItem ranked search + > Run mode + Tycho-native builtin actions, and hardened 0o600 toggle socket) (FEAT-0011, TASK-0004)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T20:39:41Z"
-updated_at = "2026-12-08T20:39:41Z"
+updated_at = "2026-12-08T22:31:51Z"
 source_ref = "STEP 4V"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 5
 iteration_count = 1
+last_timer_session = "TASK-0135@2026-12-08T22:26:30Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "2338d45"
+summary = "STEP 4V: Implement `components/launcher` Core Crate (XDG `.desktop` Parser, `$XDG_CURRENT_DESKTOP`, Spotlight Search, Slot Loader & Toggle Socket) (phased check PASS)"

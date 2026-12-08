@@ -421,7 +421,7 @@ created_at = "2026-12-08T20:39:41Z"
 [[items.tasks]]
 id = "TASK-0135"
 title = "Implement standalone components/launcher core crate (tycho-launcher lib: sway-apps-menu XDG .desktop parser ported to $XDG_CURRENT_DESKTOP, layered slots.toml/user.d/ loader, SpotlightItem ranked search + > Run mode + Tycho-native builtin actions, and hardened 0o600 toggle socket) (FEAT-0011, TASK-0004)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T20:39:41Z"
 
