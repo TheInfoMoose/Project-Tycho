@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0128"
 type = "task"
 title = "Implement components/tui-suite pinned Phase 4 app & TUI companion slots (rio, Debian chromium Wayland flags + hardening policy, btop, bluetui, temporary file_manager slot, tycho-slot-launch, --self-test) and align desktop-compat tycho-mimeapps.list to chromium.desktop primary (FEAT-0022, TASK-0008)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:54:32Z"
-updated_at = "2026-12-08T12:54:32Z"
+updated_at = "2026-12-08T13:24:47Z"
 source_ref = "STEP 4O"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0128@2026-12-08T13:21:48Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "1b0bed6"
+summary = "STEP 4O: Pin Phase 4 App & `tui-suite` Slots (`rio`, `chromium`, `btop`, `bluetui`, Temp `file_manager`) & Align `desktop-compat` MIME Defaults (phased check PASS)"
