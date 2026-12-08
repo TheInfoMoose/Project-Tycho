@@ -22,16 +22,17 @@ pub use drm_backend::{
 pub use input::{CompositorAction, InputOutcome, InputRouter, ModifierState};
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
-    IpcRequest, IpcResponse, IpcServer, OutputInfo, TouchAction, WorkspaceSummary,
-    IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
+    IpcRequest, IpcResponse, IpcServer, OutputDisplayState, OutputInfo, TouchAction,
+    WorkspaceSummary, IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
 };
 pub use layout_bridge::{
     BridgeError, OverflowPolicy, SavedMode, WindowMode, WorkspaceSet, DEFAULT_OUTPUT_HEIGHT,
     DEFAULT_OUTPUT_WIDTH,
 };
 pub use output_config::{
-    arrange_outputs, CommitDecision, FramePacer, OutputConfigError, OutputProfileConfig,
-    ResolvedOutput, MIN_REFRESH_MHZ,
+    arrange_outputs, load_output_profiles_file, load_output_profiles_from_str, CommitDecision,
+    FramePacer, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode, VrrSupportState,
+    MIN_REFRESH_MHZ,
 };
 pub use session::SessionLockStatus;
 pub use state::{

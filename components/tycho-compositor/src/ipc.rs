@@ -11,6 +11,7 @@ use thiserror::Error;
 use tycho_tiler::{Direction, Edge, PixelRect, TileId, ZonePreset};
 
 use crate::layout_bridge::{BridgeError, WorkspaceSet};
+use crate::output_config::{VrrMode, VrrSupportState};
 
 /// Current version of the `TYCHO_COMPOSITOR_SOCK` newline-delimited JSON protocol.
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
@@ -61,17 +62,66 @@ pub enum IpcCommand {
     GetState,
     GetWorkspaces,
     GetOutputs,
-    SwitchWorkspace { index: u32 },
-    FocusWindow { window_id: u64 },
-    ResizeActive { edge: Edge, direction: Direction },
-    MoveActive { direction: Direction },
-    EdgeJumpActive { direction: Direction },
+    SwitchWorkspace {
+        index: u32,
+    },
+    FocusWindow {
+        window_id: u64,
+    },
+    ResizeActive {
+        edge: Edge,
+        direction: Direction,
+    },
+    MoveActive {
+        direction: Direction,
+    },
+    EdgeJumpActive {
+        direction: Direction,
+    },
     ToggleFloating,
     ToggleFullscreen,
-    ApplyZonePreset { preset: ZonePreset },
+    ApplyZonePreset {
+        preset: ZonePreset,
+    },
     SubscribeEvents,
     ExitSession,
-    InjectTouch { action: TouchAction },
+    InjectTouch {
+        action: TouchAction,
+    },
+    SetOutputVrr {
+        output: Option<String>,
+        mode: VrrMode,
+    },
+    SetOutputTearing {
+        output: Option<String>,
+        allow_tearing: bool,
+    },
+}
+
+/// Live output VRR/tearing policy and hardware telemetry tracked by [`IpcServer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputDisplayState {
+    pub name: String,
+    pub vrr_mode: VrrMode,
+    pub vrr_support: VrrSupportState,
+    pub vrr_enabled: bool,
+    pub allow_tearing: bool,
+    pub tearing_supported: bool,
+    pub tearing_active: bool,
+}
+
+impl Default for OutputDisplayState {
+    fn default() -> Self {
+        Self {
+            name: "primary".to_string(),
+            vrr_mode: VrrMode::Off,
+            vrr_support: VrrSupportState::NotSupported,
+            vrr_enabled: false,
+            allow_tearing: false,
+            tearing_supported: false,
+            tearing_active: false,
+        }
+    }
 }
 
 /// Summary of a single workspace returned by `GetWorkspaces`.
@@ -90,6 +140,18 @@ pub struct OutputInfo {
     pub width: u32,
     pub height: u32,
     pub usable_area: PixelRect,
+    #[serde(default)]
+    pub vrr_mode: VrrMode,
+    #[serde(default)]
+    pub vrr_support: VrrSupportState,
+    #[serde(default)]
+    pub vrr_enabled: bool,
+    #[serde(default)]
+    pub allow_tearing: bool,
+    #[serde(default)]
+    pub tearing_supported: bool,
+    #[serde(default)]
+    pub tearing_active: bool,
 }
 
 /// Snapshot of compositor workspace/focus state returned by `GetState`.
@@ -193,6 +255,7 @@ pub struct IpcServer {
     wayland_display: Option<String>,
     focus_window_requested: bool,
     pending_touch_actions: Vec<TouchAction>,
+    output_display: OutputDisplayState,
 }
 
 impl IpcServer {
@@ -242,6 +305,7 @@ impl IpcServer {
             wayland_display: None,
             focus_window_requested: false,
             pending_touch_actions: Vec::new(),
+            output_display: OutputDisplayState::default(),
         })
     }
 
@@ -283,6 +347,34 @@ impl IpcServer {
     /// the last poll.
     pub fn take_pending_touch_actions(&mut self) -> Vec<TouchAction> {
         std::mem::take(&mut self.pending_touch_actions)
+    }
+
+    /// Synchronizes live output connector name and VRR/tearing hardware telemetry while
+    /// preserving the active `vrr_mode` and `allow_tearing` policy settings.
+    pub fn sync_output_hardware_state(
+        &mut self,
+        name: impl Into<String>,
+        vrr_support: VrrSupportState,
+        vrr_enabled: bool,
+        tearing_supported: bool,
+        tearing_active: bool,
+    ) {
+        self.output_display.name = name.into();
+        self.output_display.vrr_support = vrr_support;
+        self.output_display.vrr_enabled = vrr_enabled;
+        self.output_display.tearing_supported = tearing_supported;
+        self.output_display.tearing_active = tearing_active;
+    }
+
+    /// Sets the initial or configured output VRR and tearing policy.
+    pub fn set_output_display_policy(&mut self, vrr_mode: VrrMode, allow_tearing: bool) {
+        self.output_display.vrr_mode = vrr_mode;
+        self.output_display.allow_tearing = allow_tearing;
+    }
+
+    /// Returns the current [`OutputDisplayState`] tracked by this IPC server.
+    pub fn output_display_state(&self) -> &OutputDisplayState {
+        &self.output_display
     }
 
     /// Accepts pending connections, processes complete client requests against `workspaces`,
@@ -462,6 +554,8 @@ impl IpcServer {
                     | IpcCommand::ToggleFullscreen
                     | IpcCommand::ApplyZonePreset { .. }
                     | IpcCommand::ExitSession
+                    | IpcCommand::SetOutputVrr { .. }
+                    | IpcCommand::SetOutputTearing { .. }
             )
         {
             return (
@@ -535,10 +629,16 @@ impl IpcServer {
             IpcCommand::GetOutputs => {
                 let (width, height) = workspaces.output_dimensions();
                 let outputs = vec![OutputInfo {
-                    name: "primary".to_string(),
+                    name: self.output_display.name.clone(),
                     width,
                     height,
                     usable_area: workspaces.usable_area(),
+                    vrr_mode: self.output_display.vrr_mode,
+                    vrr_support: self.output_display.vrr_support,
+                    vrr_enabled: self.output_display.vrr_enabled,
+                    allow_tearing: self.output_display.allow_tearing,
+                    tearing_supported: self.output_display.tearing_supported,
+                    tearing_active: self.output_display.tearing_active,
                 }];
                 (
                     IpcResponse::Ok {
@@ -749,6 +849,71 @@ impl IpcServer {
                         payload: IpcPayload::Ack,
                     },
                     Vec::new(),
+                    false,
+                )
+            }
+            IpcCommand::SetOutputVrr { output, mode } => {
+                if let Some(ref wanted) = output {
+                    if wanted != &self.output_display.name && wanted != "primary" {
+                        return (
+                            IpcResponse::Error {
+                                version: IPC_PROTOCOL_VERSION,
+                                code: "output_not_found".to_string(),
+                                message: format!(
+                                    "unknown output `{wanted}` (active output is `{}`)",
+                                    self.output_display.name
+                                ),
+                            },
+                            Vec::new(),
+                            false,
+                        );
+                    }
+                }
+                let mut events = Vec::new();
+                if self.output_display.vrr_mode != mode {
+                    self.output_display.vrr_mode = mode;
+                    events.push(IpcEvent::OutputsChanged);
+                }
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    events,
+                    false,
+                )
+            }
+            IpcCommand::SetOutputTearing {
+                output,
+                allow_tearing,
+            } => {
+                if let Some(ref wanted) = output {
+                    if wanted != &self.output_display.name && wanted != "primary" {
+                        return (
+                            IpcResponse::Error {
+                                version: IPC_PROTOCOL_VERSION,
+                                code: "output_not_found".to_string(),
+                                message: format!(
+                                    "unknown output `{wanted}` (active output is `{}`)",
+                                    self.output_display.name
+                                ),
+                            },
+                            Vec::new(),
+                            false,
+                        );
+                    }
+                }
+                let mut events = Vec::new();
+                if self.output_display.allow_tearing != allow_tearing {
+                    self.output_display.allow_tearing = allow_tearing;
+                    events.push(IpcEvent::OutputsChanged);
+                }
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    events,
                     false,
                 )
             }
@@ -1505,6 +1670,234 @@ mod tests {
         let legacy_snapshot: CompositorStateSnapshot =
             serde_json::from_str(legacy_json).expect("legacy snapshot JSON should deserialize");
         assert_eq!(legacy_snapshot.wayland_display, None);
+
+        drop(server);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_set_output_vrr_and_tearing_updates_get_outputs_and_broadcasts_event() {
+        let dir = unique_temp_dir("ipc-vrr-tearing");
+        let sock_path = dir.join("tycho-compositor.sock");
+
+        let mut server = IpcServer::bind(&sock_path).expect("failed to bind IpcServer");
+        let mut workspaces = WorkspaceSet::default();
+
+        server.sync_output_hardware_state("DP-1", VrrSupportState::Supported, true, true, false);
+        assert_eq!(server.output_display_state().name, "DP-1");
+        assert_eq!(server.output_display_state().vrr_mode, VrrMode::Off);
+        assert!(!server.output_display_state().allow_tearing);
+
+        // Connect an event subscriber.
+        let mut sub_stream = UnixStream::connect(&sock_path).expect("subscriber connect failed");
+        sub_stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set_read_timeout failed");
+        write_json_line(
+            &mut sub_stream,
+            &IpcRequest {
+                version: IPC_PROTOCOL_VERSION,
+                command: IpcCommand::SubscribeEvents,
+            },
+        )
+        .expect("failed to send SubscribeEvents");
+        server
+            .poll_once(&mut workspaces)
+            .expect("poll_once failed for SubscribeEvents");
+
+        let mut sub_reader = BufReader::new(sub_stream);
+        let mut ack_line = String::new();
+        sub_reader
+            .read_line(&mut ack_line)
+            .expect("failed to read Subscribed ack");
+        assert_eq!(
+            serde_json::from_str::<IpcResponse>(&ack_line).expect("invalid Subscribed ack JSON"),
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Subscribed,
+            }
+        );
+
+        let send_and_poll = |server: &mut IpcServer,
+                             workspaces: &mut WorkspaceSet,
+                             command: IpcCommand|
+         -> IpcResponse {
+            let mut client = UnixStream::connect(&sock_path).expect("client connect failed");
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set_read_timeout failed");
+            write_json_line(
+                &mut client,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command,
+                },
+            )
+            .expect("failed to write request");
+            server
+                .poll_once(workspaces)
+                .expect("poll_once failed for client request");
+            let mut reader = BufReader::new(client);
+            let mut line = String::new();
+            reader
+                .read_line(&mut line)
+                .expect("failed to read response");
+            serde_json::from_str(&line).expect("invalid response JSON")
+        };
+
+        // 1. SetOutputVrr { output: None, mode: FullscreenOnly } -> Ack + OutputsChanged.
+        let resp = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputVrr {
+                output: None,
+                mode: VrrMode::FullscreenOnly,
+            },
+        );
+        assert_eq!(
+            resp,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        );
+        let mut ev_line = String::new();
+        sub_reader
+            .read_line(&mut ev_line)
+            .expect("failed to read OutputsChanged for VRR");
+        assert_eq!(
+            serde_json::from_str::<IpcEvent>(&ev_line).expect("invalid VRR event JSON"),
+            IpcEvent::OutputsChanged
+        );
+
+        // 2. SetOutputTearing { output: Some("DP-1"), allow_tearing: true } -> Ack + OutputsChanged.
+        let resp = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputTearing {
+                output: Some("DP-1".to_string()),
+                allow_tearing: true,
+            },
+        );
+        assert_eq!(
+            resp,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        );
+        ev_line.clear();
+        sub_reader
+            .read_line(&mut ev_line)
+            .expect("failed to read OutputsChanged for tearing");
+        assert_eq!(
+            serde_json::from_str::<IpcEvent>(&ev_line).expect("invalid tearing event JSON"),
+            IpcEvent::OutputsChanged
+        );
+
+        // 3. GetOutputs reflects updated policy + hardware state.
+        let outputs_resp = send_and_poll(&mut server, &mut workspaces, IpcCommand::GetOutputs);
+        match outputs_resp {
+            IpcResponse::Ok {
+                version,
+                payload: IpcPayload::Outputs(outputs),
+            } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(outputs.len(), 1);
+                let out = &outputs[0];
+                assert_eq!(out.name, "DP-1");
+                assert_eq!(out.vrr_mode, VrrMode::FullscreenOnly);
+                assert_eq!(out.vrr_support, VrrSupportState::Supported);
+                assert!(out.vrr_enabled);
+                assert!(out.allow_tearing);
+                assert!(out.tearing_supported);
+                assert!(!out.tearing_active);
+            }
+            other => panic!("expected Ok(Outputs), got {other:?}"),
+        }
+
+        // 4. Unknown connector -> output_not_found.
+        let unknown_vrr = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputVrr {
+                output: Some("HDMI-A-9".to_string()),
+                mode: VrrMode::On,
+            },
+        );
+        match unknown_vrr {
+            IpcResponse::Error { version, code, .. } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(code, "output_not_found");
+            }
+            other => panic!("expected output_not_found error, got {other:?}"),
+        }
+
+        let unknown_tearing = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputTearing {
+                output: Some("HDMI-A-9".to_string()),
+                allow_tearing: false,
+            },
+        );
+        match unknown_tearing {
+            IpcResponse::Error { version, code, .. } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(code, "output_not_found");
+            }
+            other => panic!("expected output_not_found error, got {other:?}"),
+        }
+
+        // 5. Session-locked gating rejects both SetOutputVrr and SetOutputTearing.
+        server.sync_runtime_flags(false, false, true);
+        let locked_vrr = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputVrr {
+                output: None,
+                mode: VrrMode::Off,
+            },
+        );
+        match locked_vrr {
+            IpcResponse::Error { version, code, .. } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(code, "session_locked");
+            }
+            other => panic!("expected session_locked error for SetOutputVrr, got {other:?}"),
+        }
+
+        let locked_tearing = send_and_poll(
+            &mut server,
+            &mut workspaces,
+            IpcCommand::SetOutputTearing {
+                output: Some("primary".to_string()),
+                allow_tearing: false,
+            },
+        );
+        match locked_tearing {
+            IpcResponse::Error { version, code, .. } => {
+                assert_eq!(version, IPC_PROTOCOL_VERSION);
+                assert_eq!(code, "session_locked");
+            }
+            other => panic!("expected session_locked error for SetOutputTearing, got {other:?}"),
+        }
+
+        // 6. Legacy OutputInfo JSON omitting VRR/tearing fields deserializes with defaults.
+        let legacy_json = r#"{
+            "name": "primary",
+            "width": 1920,
+            "height": 1080,
+            "usable_area": { "x": 0, "y": 32, "width": 1920, "height": 1048 }
+        }"#;
+        let legacy_output: OutputInfo =
+            serde_json::from_str(legacy_json).expect("legacy OutputInfo JSON should deserialize");
+        assert_eq!(legacy_output.vrr_mode, VrrMode::Off);
+        assert_eq!(legacy_output.vrr_support, VrrSupportState::NotSupported);
+        assert!(!legacy_output.vrr_enabled);
+        assert!(!legacy_output.allow_tearing);
+        assert!(!legacy_output.tearing_supported);
+        assert!(!legacy_output.tearing_active);
 
         drop(server);
         let _ = fs::remove_dir_all(&dir);

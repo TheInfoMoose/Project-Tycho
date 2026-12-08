@@ -1941,6 +1941,8 @@ mod tests {
                 refresh_mhz: 120_000,
                 scale: 0.0,
                 position: None,
+                vrr: crate::output_config::VrrMode::Off,
+                allow_tearing: false,
             }],
             ipc_socket_path: None,
             enable_xwayland: false,

@@ -1,4 +1,6 @@
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,26 @@ pub const MIN_REFRESH_MHZ: u32 = 1_000;
 /// Nanoseconds per second multiplied by `1_000` (since refresh rate is in millihertz).
 const NS_PER_MILLIHERTZ_SEC: u64 = 1_000_000_000_000;
 
+/// Per-output Variable Refresh Rate (VRR / Adaptive Sync) policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VrrMode {
+    #[default]
+    Off,
+    On,
+    FullscreenOnly,
+}
+
+/// Hardware VRR capability reported by the DRM/KMS output backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VrrSupportState {
+    #[default]
+    NotSupported,
+    RequiresModeset,
+    Supported,
+}
+
 /// Declarative physical/HiDPI output configuration prior to multi-output arrangement.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutputProfileConfig {
@@ -19,6 +41,10 @@ pub struct OutputProfileConfig {
     pub refresh_mhz: u32,
     pub scale: f64,
     pub position: Option<(i32, i32)>,
+    #[serde(default)]
+    pub vrr: VrrMode,
+    #[serde(default)]
+    pub allow_tearing: bool,
 }
 
 /// Validated, arranged output geometry in logical coordinates with its resolved
@@ -31,6 +57,10 @@ pub struct ResolvedOutput {
     pub scale: f64,
     pub logical_rect: PixelRect,
     pub aspect_profile: AspectProfile,
+    #[serde(default)]
+    pub vrr: VrrMode,
+    #[serde(default)]
+    pub allow_tearing: bool,
 }
 
 /// Structured errors returned when validating or arranging outputs.
@@ -60,6 +90,36 @@ pub enum OutputConfigError {
     },
     #[error("auto-placed output `{connector}` exceeds i32 coordinate range")]
     CoordinateOverflow { connector: String },
+    #[error("failed to read output config file: {0}")]
+    Io(String),
+    #[error("failed to parse output config TOML: {0}")]
+    TomlParse(String),
+}
+
+#[derive(Deserialize)]
+struct OutputProfilesFile {
+    #[serde(default)]
+    outputs: Vec<OutputProfileConfig>,
+}
+
+/// Parses an `outputs.toml` document containing `[[outputs]]` entries, validates them
+/// via [`arrange_outputs`], and returns the parsed profiles.
+pub fn load_output_profiles_from_str(
+    contents: &str,
+) -> Result<Vec<OutputProfileConfig>, OutputConfigError> {
+    let file: OutputProfilesFile =
+        toml::from_str(contents).map_err(|err| OutputConfigError::TomlParse(err.to_string()))?;
+    arrange_outputs(&file.outputs)?;
+    Ok(file.outputs)
+}
+
+/// Reads an `outputs.toml` file from `path` and parses/validates its `[[outputs]]` entries.
+pub fn load_output_profiles_file(
+    path: &Path,
+) -> Result<Vec<OutputProfileConfig>, OutputConfigError> {
+    let contents =
+        fs::read_to_string(path).map_err(|err| OutputConfigError::Io(err.to_string()))?;
+    load_output_profiles_from_str(&contents)
 }
 
 impl OutputProfileConfig {
@@ -141,6 +201,8 @@ pub fn arrange_outputs(
                 scale: cfg.scale,
                 logical_rect: rect,
                 aspect_profile: AspectProfile::from_dimensions(logical_w, logical_h),
+                vrr: cfg.vrr,
+                allow_tearing: cfg.allow_tearing,
             });
         }
     }
@@ -178,6 +240,8 @@ pub fn arrange_outputs(
             scale: cfg.scale,
             logical_rect: rect,
             aspect_profile: AspectProfile::from_dimensions(logical_w, logical_h),
+            vrr: cfg.vrr,
+            allow_tearing: cfg.allow_tearing,
         });
     }
 
@@ -310,6 +374,8 @@ mod tests {
                 refresh_mhz: 120_000,
                 scale: 1.0,
                 position: Some((0, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
             },
             OutputProfileConfig {
                 connector: "DP-2".to_string(),
@@ -317,6 +383,8 @@ mod tests {
                 refresh_mhz: 60_000,
                 scale: 2.0,
                 position: None,
+                vrr: VrrMode::Off,
+                allow_tearing: false,
             },
         ];
 
@@ -370,6 +438,8 @@ mod tests {
             refresh_mhz: 60_000,
             scale: 0.0,
             position: None,
+            vrr: VrrMode::Off,
+            allow_tearing: false,
         }];
         let err = arrange_outputs(&zero_scale).expect_err("scale = 0.0 must be rejected");
         assert!(matches!(
@@ -386,6 +456,8 @@ mod tests {
             refresh_mhz: 60_000,
             scale: f64::NAN,
             position: None,
+            vrr: VrrMode::Off,
+            allow_tearing: false,
         }];
         assert!(matches!(
             arrange_outputs(&nan_scale),
@@ -399,6 +471,8 @@ mod tests {
                 refresh_mhz: 60_000,
                 scale: 1.0,
                 position: Some((0, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
             },
             OutputProfileConfig {
                 connector: "DP-2".to_string(),
@@ -406,10 +480,100 @@ mod tests {
                 refresh_mhz: 60_000,
                 scale: 1.0,
                 position: Some((2000, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
             },
         ];
         assert!(matches!(
             arrange_outputs(&overlapping),
+            Err(OutputConfigError::OverlappingExplicitOutputs { .. })
+        ));
+    }
+
+    #[test]
+    fn load_output_profiles_parses_defaults_and_vrr_tearing_fields() {
+        let valid_toml = r#"
+[[outputs]]
+connector = "DP-1"
+physical_px = [2560, 1440]
+refresh_mhz = 144000
+scale = 1.0
+position = [0, 0]
+
+[[outputs]]
+connector = "DP-2"
+physical_px = [3840, 2160]
+refresh_mhz = 120000
+scale = 2.0
+vrr = "fullscreen-only"
+allow_tearing = true
+"#;
+        let profiles =
+            load_output_profiles_from_str(valid_toml).expect("valid outputs.toml must parse");
+        assert_eq!(profiles.len(), 2);
+
+        assert_eq!(profiles[0].connector, "DP-1");
+        assert_eq!(profiles[0].vrr, VrrMode::Off);
+        assert!(!profiles[0].allow_tearing);
+
+        assert_eq!(profiles[1].connector, "DP-2");
+        assert_eq!(profiles[1].vrr, VrrMode::FullscreenOnly);
+        assert!(profiles[1].allow_tearing);
+
+        let arranged = arrange_outputs(&profiles).expect("parsed profiles must arrange");
+        assert_eq!(arranged[0].vrr, VrrMode::Off);
+        assert!(!arranged[0].allow_tearing);
+        assert_eq!(arranged[1].vrr, VrrMode::FullscreenOnly);
+        assert!(arranged[1].allow_tearing);
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let temp_file = std::env::temp_dir().join(format!(
+            "tycho-outputs-test-{}-{nanos}.toml",
+            std::process::id()
+        ));
+        fs::write(&temp_file, valid_toml).expect("failed to write temp outputs.toml");
+        let loaded_from_file =
+            load_output_profiles_file(&temp_file).expect("file loader must parse valid TOML");
+        assert_eq!(loaded_from_file, profiles);
+        let _ = fs::remove_file(&temp_file);
+
+        let missing_err = load_output_profiles_file(&temp_file)
+            .expect_err("missing outputs.toml must return Io error");
+        assert!(matches!(missing_err, OutputConfigError::Io(_)));
+
+        let invalid_vrr = r#"
+[[outputs]]
+connector = "DP-1"
+physical_px = [1920, 1080]
+refresh_mhz = 60000
+scale = 1.0
+vrr = "bogus"
+"#;
+        assert!(matches!(
+            load_output_profiles_from_str(invalid_vrr),
+            Err(OutputConfigError::TomlParse(_))
+        ));
+
+        let overlapping_toml = r#"
+[[outputs]]
+connector = "DP-1"
+physical_px = [2560, 1440]
+refresh_mhz = 60000
+scale = 1.0
+position = [0, 0]
+
+[[outputs]]
+connector = "DP-2"
+physical_px = [1920, 1080]
+refresh_mhz = 60000
+scale = 1.0
+position = [2000, 0]
+"#;
+        assert!(matches!(
+            load_output_profiles_from_str(overlapping_toml),
             Err(OutputConfigError::OverlappingExplicitOutputs { .. })
         ));
     }
