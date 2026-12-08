@@ -288,6 +288,6 @@ created_at = "2026-12-08T03:20:48Z"
 [[items.tasks]]
 id = "TASK-0112"
 title = "Align display-wallpaper config/outputs.toml, tycho-display-wallpaper-verify.sh, display-wallpaper/README.md, and tycho-compositor/README.md with VRR (vrr) and allow_tearing output schema, --outputs-config, and wp-tearing-control-v1 / IPC docs (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"

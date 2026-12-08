@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0112"
 type = "task"
 title = "Align display-wallpaper config/outputs.toml, tycho-display-wallpaper-verify.sh, display-wallpaper/README.md, and tycho-compositor/README.md with VRR (vrr) and allow_tearing output schema, --outputs-config, and wp-tearing-control-v1 / IPC docs (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T03:20:48Z"
-updated_at = "2026-12-08T03:20:48Z"
+updated_at = "2026-12-08T03:44:57Z"
 source_ref = "STEP 3AF"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0112@2026-12-08T03:42:36Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "53cb5d8"
+summary = "STEP 3AF: Align `display-wallpaper` `outputs.toml`, Verifier, and Compositor/Display READMEs with VRR & Tearing Schema (phased check PASS)"
