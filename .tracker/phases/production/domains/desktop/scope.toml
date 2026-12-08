@@ -442,6 +442,6 @@ created_at = "2026-12-08T20:39:41Z"
 [[items.tasks]]
 id = "TASK-0138"
 title = "Implement standalone components/osd transient overlay daemon (tycho-osd: OsdEnvelope v1 JSON over 0o600 Unix socket + stdin, tycho-compositor IPC CapsLock subscription, auto-hide state machine, zero-animation GTK 4 gtk4-layer-shell Layer::Overlay pill, CLI, and README) (FEAT-0014)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T20:39:41Z"
