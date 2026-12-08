@@ -253,7 +253,7 @@ created_at = "2026-12-08T02:32:37Z"
 [[items.tasks]]
 id = "TASK-0107"
 title = "Route power-session sysfs profile reads/writes through ActionRunner so --key power-profile-cycle --dry-run never mutates files (BUG-0072), and drain GMainContext + call gdk::Display::sync() before deferred GTK 4 menu actions (BUG-0075)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
 
