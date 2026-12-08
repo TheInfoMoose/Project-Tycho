@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod compiler;
 pub mod slots;
 
@@ -35,6 +36,12 @@ pub enum ControlError {
     Ipc(String),
 }
 
+pub use bridge::{
+    build_sharing_firewall_apply_args, AudioStatusView, ControlBackend, ControlSnapshot,
+    DisplayOutputView, NetworkSummaryView, PowerProfileView, SharingSummaryView,
+    SystemControlBackend, VpnProfilesView, COMPOSITOR_IPC_VERSION, IPC_SOCKET_ENV,
+    MAX_IPC_LINE_BYTES,
+};
 pub use compiler::{
     compile_configs, load_effective_slots, CompileReport, ControlConfig, InputSettings, OutputEntry,
 };
