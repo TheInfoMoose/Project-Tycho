@@ -323,7 +323,7 @@ created_at = "2026-12-08T04:11:05Z"
 [[items.tasks]]
 id = "TASK-0119"
 title = "Harden validate_openvpn_conf (reject quoted/escaped directive tokens, block config/file-write/management/chroot/env directives, validate <connection> blocks & restrict opaque inline tags) and add IPv6 [addr]:port endpoint validation in render_wireguard_manual_config (BUG-0085, BUG-0089)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:08:46Z"
 
