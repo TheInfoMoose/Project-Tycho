@@ -24,8 +24,9 @@ Runs offline validation of the Project-Tycho tui-suite component:
     lazygit, nvim) and tycho-control SlotRegistry TOML compatibility
   - chromium-flags.conf Wayland/PipeWire/keyring flags and chromium-policy.json
     JSON validity and hardening defaults
-  - tycho-slot-launch --dry-run (direct, --in-terminal, custom --slots-file override)
-    and exit 2 on invalid/unknown slot IDs and unrecognized flags
+  - tycho-slot-launch --dry-run (direct, --in-terminal, custom --slots-file override,
+    single/multi-line args, [slots.<id>.env], partial XDG overlay, user.d/*.toml
+    precedence), real stub execution, and exit 2 on invalid/unknown inputs
 EOF
 }
 
@@ -189,7 +190,160 @@ out_override="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$CUSTOM_SLOTS" -
 [[ "$out_override" == "ungoogled-chromium" ]] || fail "expected 'ungoogled-chromium' from custom --slots-file override, got '$out_override'"
 pass "tycho-slot-launch --dry-run direct, --in-terminal, and custom override verified"
 
-# 6. Validation rejection checks (expect exit 2)
+# 6. Configured args (single-line, multi-line, --in-terminal) and [slots.<id>.env]
+ARGS_ENV_SLOTS="$TMP_DIR/args-env-slots.toml"
+cat >"$ARGS_ENV_SLOTS" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "rio"
+args = ["--title", "TychoTerm"]
+
+[slots.terminal.env]
+TERM_ONLY = "1"
+SHARED_KEY = "from_terminal"
+
+[slots.power_menu]
+id = "power_menu"
+category = "session"
+command = "tycho-power-session"
+args = ["--menu"]
+
+[slots.multi_tui]
+id = "multi_tui"
+category = "tui_suite"
+command = "btop"
+args = [
+    "--utf-force",
+    "--preset",
+    "1",
+]
+
+[slots.multi_tui.env]
+Z_VAR = "last"
+SHARED_KEY = "from_slot"
+A_VAR = "first"
+EOF
+
+out_power="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$ARGS_ENV_SLOTS" --dry-run power_menu)"
+[[ "$out_power" == "tycho-power-session --menu" ]] || fail "expected 'tycho-power-session --menu', got '$out_power'"
+
+out_multi="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$ARGS_ENV_SLOTS" --dry-run multi_tui)"
+[[ "$out_multi" == "A_VAR=first SHARED_KEY=from_slot Z_VAR=last btop --utf-force --preset 1" ]] || fail "unexpected multi-line args/env dry-run output: '$out_multi'"
+
+out_term_merge="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$ARGS_ENV_SLOTS" --dry-run --in-terminal multi_tui -- --extra)"
+[[ "$out_term_merge" == "A_VAR=first SHARED_KEY=from_slot TERM_ONLY=1 Z_VAR=last rio --title TychoTerm -e btop --utf-force --preset 1 --extra" ]] || fail "unexpected --in-terminal merged args/env output: '$out_term_merge'"
+pass "configured single/multi-line args, --in-terminal args, and [slots.<id>.env] merging verified"
+
+# 7. Partial XDG overlay and user.d/*.toml precedence
+XDG_TEST_DIR="$TMP_DIR/xdg-config"
+mkdir -p "$XDG_TEST_DIR/tycho"
+cat >"$XDG_TEST_DIR/tycho/slots.toml" <<'EOF'
+version = 1
+
+[slots.browser]
+id = "browser"
+category = "app"
+command = "librewolf"
+args = ["--new-window"]
+EOF
+
+out_xdg_browser="$(env -i PATH="$PATH" XDG_CONFIG_HOME="$XDG_TEST_DIR" "$LAUNCH_BIN" --dry-run browser)"
+[[ "$out_xdg_browser" == "librewolf --new-window" ]] || fail "expected partial XDG browser override 'librewolf --new-window', got '$out_xdg_browser'"
+
+out_xdg_btop="$(env -i PATH="$PATH" XDG_CONFIG_HOME="$XDG_TEST_DIR" "$LAUNCH_BIN" --dry-run system_monitor)"
+[[ "$out_xdg_btop" == "btop" ]] || fail "expected fallback 'btop' for unoverridden system_monitor, got '$out_xdg_btop'"
+
+out_xdg_term_btop="$(env -i PATH="$PATH" XDG_CONFIG_HOME="$XDG_TEST_DIR" "$LAUNCH_BIN" --dry-run --in-terminal system_monitor)"
+[[ "$out_xdg_term_btop" == "rio -e btop" ]] || fail "expected fallback 'rio -e btop' under partial XDG overlay, got '$out_xdg_term_btop'"
+
+mkdir -p "$XDG_TEST_DIR/tycho/user.d"
+cat >"$XDG_TEST_DIR/tycho/user.d/10-base.toml" <<'EOF'
+version = 1
+
+[slots.browser]
+id = "browser"
+category = "app"
+command = "firefox"
+args = ["--profile", "base"]
+
+[slots.editor]
+id = "editor"
+category = "tui_suite"
+command = "hx"
+args = []
+EOF
+
+cat >"$XDG_TEST_DIR/tycho/user.d/90-override.toml" <<'EOF'
+version = 1
+
+[slots.browser]
+id = "browser"
+category = "app"
+command = "ungoogled-chromium"
+args = ["--incognito"]
+EOF
+
+out_userd_browser="$(env -i PATH="$PATH" XDG_CONFIG_HOME="$XDG_TEST_DIR" "$LAUNCH_BIN" --dry-run browser)"
+[[ "$out_userd_browser" == "ungoogled-chromium --incognito" ]] || fail "expected 90-override.toml to win for browser, got '$out_userd_browser'"
+
+out_userd_editor="$(env -i PATH="$PATH" XDG_CONFIG_HOME="$XDG_TEST_DIR" "$LAUNCH_BIN" --dry-run editor)"
+[[ "$out_userd_editor" == "hx" ]] || fail "expected 10-base.toml to win for editor, got '$out_userd_editor'"
+
+out_explicit_userd="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$XDG_TEST_DIR/tycho/slots.toml" --dry-run browser)"
+[[ "$out_explicit_userd" == "ungoogled-chromium --incognito" ]] || fail "expected explicit slots.toml to honor sibling user.d/*.toml, got '$out_explicit_userd'"
+pass "partial XDG overlay and user.d/*.toml lexicographical precedence verified"
+
+# 8. Real execution against a temporary stub script on PATH
+STUB_BIN_DIR="$TMP_DIR/stub-bin"
+STUB_OUT="$TMP_DIR/stub-out.txt"
+mkdir -p "$STUB_BIN_DIR"
+cat >"$STUB_BIN_DIR/tycho-stub-app" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'ENV_GREETING=%s\n' "${TYCHO_TEST_GREETING:-}"
+printf 'ENV_QUOTED=%s\n' "${TYCHO_TEST_QUOTED:-}"
+printf 'ARGC=%s\n' "$#"
+idx=1
+for a in "$@"; do
+    printf 'ARG%s=%s\n' "$idx" "$a"
+    idx=$((idx + 1))
+done
+EOF
+chmod 0755 "$STUB_BIN_DIR/tycho-stub-app"
+
+STUB_SLOTS="$TMP_DIR/stub-slots.toml"
+cat >"$STUB_SLOTS" <<'EOF'
+version = 1
+
+[slots.stub]
+id = "stub"
+category = "app"
+command = "tycho-stub-app"
+args = [
+    "--title",
+    "Power Menu",
+    "--flag=a\\b",
+]
+
+[slots.stub.env]
+TYCHO_TEST_GREETING = "hello world"
+TYCHO_TEST_QUOTED = "say \"hi\""
+EOF
+
+env -i PATH="$STUB_BIN_DIR:$PATH" "$LAUNCH_BIN" --slots-file "$STUB_SLOTS" stub -- "extra arg" >"$STUB_OUT"
+grep -qxF 'ENV_GREETING=hello world' "$STUB_OUT" || fail "stub missing expected TYCHO_TEST_GREETING"
+grep -qxF 'ENV_QUOTED=say "hi"' "$STUB_OUT" || fail "stub missing expected TYCHO_TEST_QUOTED"
+grep -qxF 'ARGC=4' "$STUB_OUT" || fail "stub received wrong argument count: $(cat "$STUB_OUT")"
+grep -qxF 'ARG1=--title' "$STUB_OUT" || fail "stub ARG1 mismatch"
+grep -qxF 'ARG2=Power Menu' "$STUB_OUT" || fail "stub ARG2 (with spaces) mismatch"
+grep -qxF 'ARG3=--flag=a\b' "$STUB_OUT" || fail "stub ARG3 (escaped backslash) mismatch"
+grep -qxF 'ARG4=extra arg' "$STUB_OUT" || fail "stub ARG4 (extra arg with space) mismatch"
+pass "real stub execution with spaced args and env verified"
+
+# 9. Validation rejection checks (expect exit 2)
 expect_exit2() {
     local desc="$1"
     shift

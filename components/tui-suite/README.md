@@ -25,7 +25,7 @@ tycho-control slots list
 tycho-control slots set browser ungoogled-chromium --category app
 ```
 
-Per-user overrides are stored in `${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml` and overlay `/etc/tycho/slots.toml`.
+Per-user overrides live in `${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml` and `${XDG_CONFIG_HOME:-~/.config}/tycho/user.d/*.toml`, layering cleanly over `/etc/tycho/user.d/*.toml`, `/etc/tycho/slots.toml`, and built-in defaults.
 
 ## Chromium Wayland Flags & Hardening Policy
 
@@ -50,12 +50,23 @@ Per-user overrides are stored in `${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml
 tycho-slot-launch [--slots-file <PATH>] [--dry-run] [--in-terminal] <SLOT_ID> [-- <EXTRA_ARGS>...]
 ```
 
-Slots file precedence (highest to lowest):
-1. `--slots-file <PATH>`
-2. `$TYCHO_SLOTS_FILE`
-3. `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/slots.toml`
-4. `/etc/tycho/slots.toml`
-5. `<script_dir>/../config/slots.toml`
+`tycho-slot-launch` honors the full `tycho-control` `SlotSpec` TOML contract (`command`, single- and multi-line `args = [...]`, and `[slots.<id>.env]`) without `eval` or Python:
+
+- **Direct launch:** `<slot_cmd> [<slot_args>...] [<extra_args>...]`
+- **`--in-terminal` launch:** `<term_cmd> [<term_args>...] -e <slot_cmd> [<slot_args>...] [<extra_args>...]`
+- **Environment variables:** Entries from `[slots.<id>.env]` (and `[slots.terminal.env]` under `--in-terminal`, with `<SLOT_ID>` winning on key collisions) are merged in deterministic key order and passed via `exec env` (or prefixed as `KEY=VALUE ...` under `--dry-run`).
+
+Layered resolution precedence (highest to lowest, resolved independently per slot ID so partial user overrides fall back cleanly for unoverridden slots):
+
+- **Default mode** (no `--slots-file` or `$TYCHO_SLOTS_FILE`):
+  1. `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/user.d/*.toml` (reverse lexicographical order, matching `tycho-control::load_effective_slots`)
+  2. `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/slots.toml`
+  3. `/etc/tycho/user.d/*.toml` (reverse lexicographical order)
+  4. `/etc/tycho/slots.toml`
+  5. `<script_dir>/../config/slots.toml`
+- **Explicit mode** (`--slots-file <PATH>` or `$TYCHO_SLOTS_FILE`):
+  1. `<dirname(PATH)>/user.d/*.toml` (reverse lexicographical order when `basename(PATH) == "slots.toml"`)
+  2. `<PATH>`
 
 Examples:
 
