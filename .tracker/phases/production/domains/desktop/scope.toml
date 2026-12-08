@@ -309,7 +309,7 @@ created_at = "2026-12-08T04:11:05Z"
 [[items.tasks]]
 id = "TASK-0116"
 title = "Implement standalone components/sharing core crate (tycho-sharing lib + tycho-sharing-ctl CLI): declarative sharing.toml schema/validator, deterministic Samba tycho-shares.conf & mDNS renderers, pluggable wayvnc/FTP slots, and versioned JSON SharingSnapshot (D8)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T04:11:05Z"
 
