@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0101"
+type = "task"
+title = "Fix power-session GTK 4 connect_destroy (BUG-0067) + post-dismissal action execution (BUG-0068) and add Performance / Balanced / Power-Saver profile switching (powerprofilesctl + ACPI platform_profile sysfs fallback, OsdEvent::PowerProfile, --profile) (D9)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T02:32:37Z"
+updated_at = "2026-12-08T02:32:37Z"
+source_ref = "STEP 3V"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

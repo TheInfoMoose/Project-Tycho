@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0105"
+type = "task"
+title = 'Scaffold .rocket/ + components/{network,sharing,tycho-files} manifests/READMEs and adopt parent_id = "desktop" + matching kind = "contains" hierarchy across all 24 child components in .rocket/project.toml (D7, D8, D10, D11)'
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T02:32:37Z"
+updated_at = "2026-12-08T02:32:37Z"
+source_ref = "STEP 3Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

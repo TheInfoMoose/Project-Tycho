@@ -214,3 +214,38 @@ title = "Integrate desktop-compat (desktop-compat.conf XWayland/DPI/cursor/dark-
 status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
+
+[[items.tasks]]
+id = "TASK-0101"
+title = "Fix power-session GTK 4 connect_destroy (BUG-0067) + post-dismissal action execution (BUG-0068) and add Performance / Balanced / Power-Saver profile switching (powerprofilesctl + ACPI platform_profile sysfs fallback, OsdEvent::PowerProfile, --profile) (D9)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T02:32:37Z"
+
+[[items.tasks]]
+id = "TASK-0102"
+title = "Integrate screenshot-capture (screenshot-capture.conf, tycho-capture full/region/output/window screenshots over grim/slurp + wl-copy clipboard handoff & wf-recorder PipeWire recording lifecycle, README, and --self-test verifier) (FEAT-0019, TASK-0016)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T02:32:37Z"
+
+[[items.tasks]]
+id = "TASK-0103"
+title = "Integrate removable-media (removable-media.conf, headless udiskie daemon + systemd user unit, tycho-removable-media-ctl safe udisksctl mount/unmount/eject CLI, README, and --self-test verifier) (FEAT-0018, TASK-0021)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T02:32:37Z"
+
+[[items.tasks]]
+id = "TASK-0104"
+title = "Refine audio-media with gaming dynamic PipeWire clock rates (44.1/48/88.2/96 kHz, min-quantum = 64), libspa-0.2-bluetooth WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and --self-test verifier (D9)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T02:32:37Z"
+
+[[items.tasks]]
+id = "TASK-0105"
+title = 'Scaffold .rocket/ + components/{network,sharing,tycho-files} manifests/READMEs and adopt parent_id = "desktop" + matching kind = "contains" hierarchy across all 24 child components in .rocket/project.toml (D7, D8, D10, D11)'
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T02:32:37Z"

@@ -28,18 +28,18 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 3C):** Close all 6 Phase 3B review findings (`BUG-0058`/`BUG-0059` `session-entry` + `greeter` `SO_PEERCRED` peer-PID and live-socket race protection -> closes `FEAT-0020`/`TASK-0007`/`FEAT-0008`; `BUG-0057`/`BUG-0061` `keyring-secrets` non-blocking `oo7-daemon` + stale fallback `ssh-agent` socket recovery -> closes `FEAT-0010`; `BUG-0060` `clipboard` picker error exit propagation -> closes `FEAT-0003`; `BUG-0062` `portals-polkit` `Secret` portal route), build the GTK 4 + `gtk4-layer-shell` `power-session` popup UI (`--menu`, ported from `sway-power-menu`, zero animations -> closes `FEAT-0016`/`TASK-0017`), and integrate three core Wayland plumbing components (`display-wallpaper` `FEAT-0007`/`TASK-0011`, `input-config` `FEAT-0009`/`TASK-0019`, and `desktop-compat` `FEAT-0004`/`FEAT-0005`/`TASK-0018`), leaving only `screenshot-capture` and `removable-media` for Phase 3D before Phase 4 shell chrome.
+**Phase goal (Phase 3D):** Close all 4 medium Phase 3C review follow-ups (`BUG-0065` `session-entry` Linux zombie detection in `is_process_alive`; `BUG-0066` `keyring-secrets` fallback `ssh-agent` `126`/`127` socket preservation; `BUG-0067` + `BUG-0068` `power-session` GTK 4 `connect_destroy` and post-dismissal action dispatch), extend `power-session` with Performance / Balanced / Power-Saver profile switching (`D9`), complete the final two Phase 3 plumbing components (`screenshot-capture` `FEAT-0019`/`TASK-0016` and `removable-media` `FEAT-0018`/`TASK-0021`), tune `audio-media` for gaming dynamic PipeWire clock rates (`44.1`–`96 kHz`, `min-quantum = 64`) + `libspa-0.2-bluetooth` codecs (`D9`), and scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests while adopting the `parent_id = "desktop"` + `kind = "contains"` hierarchy across `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 3O** | `/goal` | Harden `session-entry` with pre-spawn live-socket probe, Linux `SO_PEERCRED` peer-PID verification, and `wait-ready --pid <u32>`, and wire `greeter` to pass `--pid` + verify socket ownership (`BUG-0059`, `BUG-0058`, closes `FEAT-0020`, `TASK-0007`, `FEAT-0008`) | `components/session-entry/{Cargo.toml,Cargo.lock,src/ipc.rs,src/main.rs}`, `components/greeter/bin/{tycho-greeter-session,tycho-greeter-verify.sh}` | — |
-| 2 | **STEP 3P** | `/goal` | Fix `keyring-secrets` non-blocking `oo7-daemon` startup + missing-binary error & stale fallback `ssh-agent` socket probe (`BUG-0057`, `BUG-0061`, closes `FEAT-0010`), `clipboard` picker error exit propagation (`BUG-0060`, closes `FEAT-0003`), and `portals-polkit` `Secret` portal routing (`BUG-0062`) | `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}`, `components/clipboard/bin/{tycho-clipboard-ctl,tycho-clipboard-verify.sh}`, `components/portals-polkit/{config/tycho-portals.conf,bin/tycho-portals-verify.sh}` | — |
-| 3 | **STEP 3Q** | `/boost` | Add GTK 4 + `gtk4-layer-shell` popup UI (`--menu`, ported from `sway-power-menu`, zero animations, top-right `Layer::Top` / `KeyboardMode::Exclusive`, `Escape`/focus-out/toggle-socket dismissal) to `components/power-session/` (`FEAT-0016`, `TASK-0017`) | `components/power-session/{Cargo.toml,Cargo.lock,README.md}`, `components/power-session/src/{lib,ui,main}.rs` | — |
-| 4 | **STEP 3R** | `/goal` | Integrate `display-wallpaper` (`display-wallpaper.conf`, multi-aspect `outputs.toml` aligned with `tycho-compositor`, `tycho-wallpaper-daemon` over `wlr-layer-shell` background layer, user service, and `--self-test` verifier) (`FEAT-0007`, `TASK-0011`) | `components/display-wallpaper/{README.md,config/display-wallpaper.conf,config/outputs.toml,systemd/tycho-wallpaper.service,bin/tycho-wallpaper-daemon,bin/tycho-display-wallpaper-verify.sh}` | — |
-| 5 | **STEP 3S** | `/goal` | Integrate `input-config` (`input.conf` declarative XKB/repeat/`libinput`/optional `fcitx5` IME config, `tycho-input-apply` validator + env propagator + non-blocking IME launcher, user service, and `--self-test` verifier) (`FEAT-0009`, `TASK-0019`) | `components/input-config/{README.md,config/input.conf,systemd/tycho-input.service,bin/tycho-input-apply,bin/tycho-input-verify.sh}` | — |
-| 6 | **STEP 3T** | `/goal` | Integrate `desktop-compat` (`desktop-compat.conf` XWayland/DPI/cursor/dark-mode/zero-animation env, `tycho-mimeapps.list`, `60-tycho-fonts.conf`, `tycho-desktop-compat-init`, user service, and `--self-test` verifier) (`FEAT-0004`, `FEAT-0005`, `TASK-0018`) | `components/desktop-compat/{README.md,config/desktop-compat.conf,config/tycho-mimeapps.list,config/60-tycho-fonts.conf,systemd/tycho-desktop-compat.service,bin/tycho-desktop-compat-init,bin/tycho-desktop-compat-verify.sh}` | — |
+| 1 | **STEP 3U** | `/goal` | Reject Linux zombie/dead processes via `/proc/{pid}/stat` in `session-entry` `is_process_alive` (`BUG-0065`) and restrict `keyring-secrets` fallback `ssh-agent` unlink/respawn to `ssh-add` exit `2` (`BUG-0066`) | `components/session-entry/src/ipc.rs`, `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}` | — |
+| 2 | **STEP 3V** | `/boost` | Fix `power-session` GTK 4 `connect_destroy` (`BUG-0067`) + post-dismissal action execution (`BUG-0068`) and add Performance / Balanced / Power-Saver profile switching (`powerprofilesctl` + ACPI `platform_profile` sysfs fallback, `OsdEvent::PowerProfile`, `--profile`) (`D9`) | `components/power-session/{README.md,src/{lib,actions,ui,main}.rs}` | — |
+| 3 | **STEP 3W** | `/goal` | Integrate `screenshot-capture` (`screenshot-capture.conf`, `tycho-capture` full/region/output/window screenshots over `grim`/`slurp` + `wl-copy` clipboard handoff & `wf-recorder` PipeWire recording lifecycle, README, and `--self-test` verifier) (`FEAT-0019`, `TASK-0016`) | `components/screenshot-capture/{README.md,config/screenshot-capture.conf,bin/tycho-capture,bin/tycho-capture-verify.sh}` | — |
+| 4 | **STEP 3X** | `/goal` | Integrate `removable-media` (`removable-media.conf`, headless `udiskie` daemon + systemd user unit, `tycho-removable-media-ctl` safe `udisksctl` mount/unmount/eject CLI, README, and `--self-test` verifier) (`FEAT-0018`, `TASK-0021`) | `components/removable-media/{README.md,config/removable-media.conf,systemd/tycho-removable-media.service,bin/tycho-removable-media-daemon,bin/tycho-removable-media-ctl,bin/tycho-removable-media-verify.sh}` | — |
+| 5 | **STEP 3Y** | `/goal` | Refine `audio-media` with gaming dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`), `libspa-0.2-bluetooth` WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and `--self-test` verifier (`D9`) | `components/audio-media/{README.md,config/{pipewire-tycho.conf,wireplumber-bluetooth-tycho.conf,wireplumber-tycho.conf},bin/tycho-audio-verify.sh}` | — |
+| 6 | **STEP 3Z** | `/goal` | Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across all 24 child components in `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`) | `.rocket/project.toml`, `.rocket/components/*.toml` (24 children), `components/{network,sharing,tycho-files}/{nebulous.component.toml,README.md}` | — |
 
 ### Completed
 
@@ -99,18 +99,14 @@
 | 52 | **STEP 3L** | `COMPLETED (2026-12-07)` | Integrate `keyring-secrets` (`keyring.conf`, `tycho-keyring-init` supporting `gnome-keyring`/`oo7` `org.freedesktop.secrets` + `SSH_AUTH_SOCK` systemd/D-Bus propagation, PAM handoff reference, user service, and `--self-test` verifier) (`TASK-0015`, advances `FEAT-0010`) | `components/keyring-secrets/{README.md,config/keyring.conf,pam/tycho-keyring-handoff.conf,systemd/tycho-keyring.service,bin/tycho-keyring-init,bin/tycho-keyring-verify.sh}` |
 | 53 | **STEP 3M** | `COMPLETED (2026-12-07)` | Integrate `clipboard` (`clipboard.conf`, `tycho-clipboard-daemon` over `wlr-data-control-v1`/`ext-data-control-v1`, `tycho-clipboard-ctl` `list`/`pick`/`copy-id`/`clear` CLI, user service, and `--self-test` verifier) (`TASK-0010`, advances `FEAT-0003`) | `components/clipboard/{README.md,config/clipboard.conf,systemd/tycho-clipboard.service,bin/tycho-clipboard-daemon,bin/tycho-clipboard-ctl,bin/tycho-clipboard-verify.sh}` |
 | 54 | **[USER] 3N** | `COMPLETED (2026-12-07)` | Provision `libgtk4-layer-shell-dev` (`gtk4-layer-shell-0` 1.0.4) and pre-fetch `gtk4` (`0.9.7`/`0.10.3`/`0.11.5`) + `gtk4-layer-shell` (`0.5.0`/`0.7.1`/`0.9.0`) Rust crates into `~/.cargo/registry` for offline Phase 3C/4 builds (`FEAT-0016`) | Host `/usr/local` / container image + `~/.cargo/registry` cache |
+| 55 | **STEP 3O** | `COMPLETED (2026-12-07)` | Harden `session-entry` with pre-spawn live-socket probe, Linux `SO_PEERCRED` peer-PID verification, and `wait-ready --pid <u32>`, and wire `greeter` to pass `--pid` + verify socket ownership (`BUG-0059`, `BUG-0058`, closes `FEAT-0020`, `TASK-0007`, `FEAT-0008`) | `components/session-entry/{Cargo.toml,Cargo.lock,src/ipc.rs,src/main.rs}`, `components/greeter/bin/{tycho-greeter-session,tycho-greeter-verify.sh}` |
+| 56 | **STEP 3P** | `COMPLETED (2026-12-07)` | Fix `keyring-secrets` non-blocking `oo7-daemon` startup + missing-binary error & stale fallback `ssh-agent` socket probe (`BUG-0057`, `BUG-0061`, closes `FEAT-0010`), `clipboard` picker error exit propagation (`BUG-0060`, closes `FEAT-0003`), and `portals-polkit` `Secret` portal routing (`BUG-0062`) | `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}`, `components/clipboard/bin/{tycho-clipboard-ctl,tycho-clipboard-verify.sh}`, `components/portals-polkit/{config/tycho-portals.conf,bin/tycho-portals-verify.sh}` |
+| 57 | **STEP 3Q** | `COMPLETED (2026-12-07)` | Add GTK 4 + `gtk4-layer-shell` popup UI (`--menu`, ported from `sway-power-menu`, zero animations, top-right `Layer::Top` / `KeyboardMode::Exclusive`, `Escape`/focus-out/toggle-socket dismissal) to `components/power-session/` (`FEAT-0016`, `TASK-0017`) | `components/power-session/{Cargo.toml,Cargo.lock,README.md}`, `components/power-session/src/{lib,ui,main}.rs` |
+| 58 | **STEP 3R** | `COMPLETED (2026-12-07)` | Integrate `display-wallpaper` (`display-wallpaper.conf`, multi-aspect `outputs.toml` aligned with `tycho-compositor`, `tycho-wallpaper-daemon` over `wlr-layer-shell` background layer, user service, and `--self-test` verifier) (`FEAT-0007`, `TASK-0011`) | `components/display-wallpaper/{README.md,config/display-wallpaper.conf,config/outputs.toml,systemd/tycho-wallpaper.service,bin/tycho-wallpaper-daemon,bin/tycho-display-wallpaper-verify.sh}` |
+| 59 | **STEP 3S** | `COMPLETED (2026-12-07)` | Integrate `input-config` (`input.conf` declarative XKB/repeat/`libinput`/optional `fcitx5` IME config, `tycho-input-apply` validator + env propagator + non-blocking IME launcher, user service, and `--self-test` verifier) (`FEAT-0009`, `TASK-0019`) | `components/input-config/{README.md,config/input.conf,systemd/tycho-input.service,bin/tycho-input-apply,bin/tycho-input-verify.sh}` |
+| 60 | **STEP 3T** | `COMPLETED (2026-12-07)` | Integrate `desktop-compat` (`desktop-compat.conf` XWayland/DPI/cursor/dark-mode/zero-animation env, `tycho-mimeapps.list`, `60-tycho-fonts.conf`, `tycho-desktop-compat-init`, user service, and `--self-test` verifier) (`FEAT-0004`, `FEAT-0005`, `TASK-0018`) | `components/desktop-compat/{README.md,config/desktop-compat.conf,config/tycho-mimeapps.list,config/60-tycho-fonts.conf,systemd/tycho-desktop-compat.service,bin/tycho-desktop-compat-init,bin/tycho-desktop-compat-verify.sh}` |
 
 ### Future phases
-
-- **Phase 3D — Final Plumbing, Gaming Audio Tuning, Power Profiles & `.rocket/` Alignment (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
-  - **Goal:** Complete the final two Phase 3 plumbing components (`screenshot-capture`, `removable-media`), tune `audio-media` for gaming dynamic clock rates + Bluetooth headsets, add power/performance profile switching to `power-session`, and scaffold `.rocket/` manifests + `desktop` containment hierarchy (`parent_id` + `kind = "contains"`) for `network`, `sharing`, and `tycho-files`.
-  - **Done looks like:** `screenshot-capture` (`FEAT-0019`, `TASK-0016`) and `removable-media` (`FEAT-0018`, `TASK-0021`) pass `--self-test`, `audio-media` runs dynamic `44.1`–`96 kHz` rates + `libspa-0.2-bluetooth`, `power-session` switches Performance/Balanced/Power-Saver profiles, and `rktb --path . audit --strict` passes with zero errors and zero `[WARN] HierarchyDrift`.
-  - **Step titles:**
-    1. Integrate `screenshot-capture` (`zwlr_screencopy_manager_v1` + `grim`/`slurp` + PipeWire screen recording + `clipboard` handoff) (`FEAT-0019`, `TASK-0016`)
-    2. Integrate `removable-media` (headless `udisks2` + Polkit USB/external drive automount & safe ejection) (`FEAT-0018`, `TASK-0021`)
-    3. Refine `audio-media` with dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, low `min-quantum`) and `libspa-0.2-bluetooth` codec config (`D9`)
-    4. Extend `power-session` with Performance / Balanced / Power-Saver profile switching (`power-profiles-daemon` / sysfs backend) (`D9`)
-    5. Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + `kind = "contains"` hierarchy across `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`)
 
 - **Phase 3E — High-Priority Gaming Display: `tycho-compositor` VRR & Tearing Control (`Carbon` escalation candidate; Nebulous stage: `production`):**
   - **Goal:** Add per-output DRM/KMS Adaptive Sync (VRR) and `wp-tearing-control-v1` low-latency tearing support into `tycho-compositor` (plus `display-wallpaper` `outputs.toml` and IPC toggles) ahead of Phase 4 shell chrome.
@@ -3948,6 +3944,497 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && components/desktop-compat/bin/tycho-desktop-compat-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/desktop-compat/systemd/tycho-desktop-compat.service && grep -qE '^\[Default Applications\]$' components/desktop-compat/config/tycho-mimeapps.list && grep -qE '<fontconfig>' components/desktop-compat/config/60-tycho-fonts.conf
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 3U: Fix `session-entry` Zombie Process Detection (`BUG-0065`) & `keyring-secrets` Missing `ssh-add` Guard (`BUG-0066`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3U: Reject Linux zombie/dead processes via `/proc/{pid}/stat` in `session-entry` `is_process_alive` (`BUG-0065`) and restrict `keyring-secrets` fallback `ssh-agent` unlink/respawn strictly to `ssh-add` exit `2` (`BUG-0066`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/session-entry/src/ipc.rs
+  - components/keyring-secrets/bin/tycho-keyring-init
+  - components/keyring-secrets/bin/tycho-keyring-verify.sh
+READ_ONLY_REFS:
+  - components/session-entry/src/ipc.rs:134-158 (is_process_alive)
+  - components/session-entry/src/ipc.rs:710-722 (is_process_alive_validates_self_zero_and_exited_child)
+  - components/keyring-secrets/bin/tycho-keyring-init:210-245 (ensure_fallback_ssh_agent)
+  - components/keyring-secrets/bin/tycho-keyring-verify.sh:372-493 (fallback ssh-agent tests)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.rocket/*`, `.tracker/*`, `.orrery/*`, `.phased/*`, or any `Cargo.toml`/`Cargo.lock`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure `tycho-session wait-ready --pid` fails fast with `CompositorExited` even when an exited compositor child has not yet been reaped by its parent (Linux zombie state `'Z'`/`'X'`), and ensure `tycho-keyring-init` never deletes a live fallback `ssh-agent` socket when `ssh-add` is absent (`127`) or non-executable (`126`).
+
+Contract & Behavior:
+  1. `components/session-entry/src/ipc.rs` (`BUG-0065`):
+     - Add `pub(crate) fn parse_proc_stat_state(stat_contents: &str) -> Option<char>`: locates the **last** `')'` in `stat_contents` (so process `comm` names containing spaces or nested parentheses parse accurately), trims leading ASCII whitespace after `')'`, and returns the first character as the kernel process state byte (or `None` if malformed/empty).
+     - Update `pub fn is_process_alive(pid: u32) -> Result<(), String>`:
+       - Keep existing `pid == 0`, `pid_t` conversion, and `libc::kill(raw_pid, 0)` behavior (`ESRCH` -> `Err(...)`).
+       - On `#[cfg(target_os = "linux")]`, after `kill(raw_pid, 0) == 0` or `EPERM`, read `/proc/{pid}/stat`:
+         - On `Ok(contents)`: if `parse_proc_stat_state(&contents)` is `Some('Z') | Some('X')`, return `Err(format!("process {pid} is no longer running (state {state})"))`.
+         - On `Err(err)` with `ErrorKind::NotFound`: return `Err(format!("process {pid} is no longer running"))`.
+         - On any other `/proc` read error (e.g., `PermissionDenied` under `hidepid` or missing `/proc`), fall back to the `kill(raw_pid, 0)` result (`Ok(())`).
+  2. `components/keyring-secrets/bin/tycho-keyring-init` (`BUG-0066`):
+     - In `ensure_fallback_ssh_agent`, when `[[ -S "$fallback_sock" ]]`:
+       - Probe via `SSH_AUTH_SOCK="$fallback_sock" "$SSH_ADD_BIN" -l >/dev/null 2>&1 || probe_rc=$?`.
+       - If `probe_rc == 0` or `probe_rc == 1`: reuse `$fallback_sock` without unlinking or respawning.
+       - If `probe_rc == 2`: stale/unreachable agent socket — unlink `rm -f -- "$fallback_sock"` and spawn `"$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null`.
+       - For any other non-zero exit code (specifically `126` non-executable or `127` missing `$SSH_ADD_BIN`): **do NOT unlink `$fallback_sock` and do NOT spawn `$SSH_AGENT_BIN`**; print a stderr warning containing `preserving existing fallback ssh-agent socket` (naming `$SSH_ADD_BIN` and `$probe_rc`), and keep `export SSH_AUTH_SOCK="$fallback_sock"`.
+     - Preserve existing symlink and non-socket regular-file refusal (exit `1` without unlinking) and zero-`eval` / zero-`python` invariants.
+  3. `components/keyring-secrets/bin/tycho-keyring-verify.sh`:
+     - Extend step `[8/8]` with sub-test `(f)` covering both missing (`exit 127`) and non-executable (`chmod 0644`, `exit 126`) `TYCHO_SSH_ADD_BIN` against an existing fallback Unix socket: verify `tycho-keyring-init --no-systemd --print-env` succeeds, emits the `preserving existing fallback ssh-agent socket` warning on stderr, leaves the original socket inode intact (`stat -c '%i'`), does **not** invoke `$TYCHO_SSH_AGENT_BIN`, and outputs `SSH_AUTH_SOCK=<fallback_sock>`.
+
+Must still work:
+  - Existing `session-entry` IPC, `SO_PEERCRED`, `wait-ready --pid`, and `tycho-session` tests continue passing unchanged.
+  - Existing `tycho-keyring-verify.sh --self-test` checks (stale socket respawn on `ssh-add` exit `2`, live socket reuse on exit `0`/`1`, symlink/file refusal, `oo7-daemon` non-blocking launch) continue passing.
+
+Drops: none
+
+Tests:
+  - `parse_proc_stat_state_handles_spaces_and_parentheses_in_comm` (`components/session-entry/src/ipc.rs`): parses `"1234 (my (app) 1) Z 1000 1234"` -> `Some('Z')`, `"42 (tycho) S 1"` -> `Some('S')`, `"99 (dead) X 1"` -> `Some('X')`, and `"malformed"` -> `None`.
+  - `is_process_alive_rejects_unreaped_zombie_child` (`components/session-entry/src/ipc.rs`): spawns `true` without calling `child.wait()`, polls until `/proc/{pid}/stat` enters state `'Z'`, verifies `is_process_alive(pid).is_err()`, verifies `wait_for_compositor_ready_for_pid` against a missing socket path with `1500ms` timeout fails fast (`< 1000ms`) with `IpcClientError::CompositorExited(_)`, then reaps the child via `child.wait()`.
+  - `keyring_secrets_missing_and_nonexec_ssh_add_preserve_socket` (`components/keyring-secrets/bin/tycho-keyring-verify.sh --self-test`): runs sub-test `(f)` with missing and `0644` `TYCHO_SSH_ADD_BIN` -> exits `0`, socket inode unchanged, mock `ssh-agent` never invoked, stderr warns `preserving existing fallback ssh-agent socket`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/session-entry && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && bash -n components/keyring-secrets/bin/tycho-keyring-init && bash -n components/keyring-secrets/bin/tycho-keyring-verify.sh && components/keyring-secrets/bin/tycho-keyring-verify.sh --self-test && grep -qE 'fn parse_proc_stat_state' components/session-entry/src/ipc.rs && grep -qE 'fn is_process_alive_rejects_unreaped_zombie_child' components/session-entry/src/ipc.rs && grep -qE 'preserving existing fallback ssh-agent socket' components/keyring-secrets/bin/tycho-keyring-init
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3V: Fix `power-session` GTK 4 Lifecycle (`BUG-0067`, `BUG-0068`) & Add Power Profiles (`D9`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 3V: Fix `power-session` GTK 4 `connect_destroy` (`BUG-0067`) and post-dismissal action dispatch (`BUG-0068`), and add Performance / Balanced / Power-Saver profile switching (`powerprofilesctl` + ACPI `platform_profile` sysfs fallback, `OsdEvent::PowerProfile`, `--profile`) per D9.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/power-session/src/lib.rs
+  - components/power-session/src/actions.rs
+  - components/power-session/src/ui.rs
+  - components/power-session/src/main.rs
+  - components/power-session/README.md
+READ_ONLY_REFS:
+  - components/power-session/Cargo.toml:1-25 (gtk4-ui default feature & no-default-features)
+  - components/power-session/src/lib.rs:23-143 (OsdEvent, PowerError, PowerSessionConfig)
+  - components/power-session/src/actions.rs:23-490 (PowerAction, HardwareKey, ActionRunner, PowerDispatcher)
+  - components/power-session/src/ui.rs:195-441 (run_power_menu)
+  - components/power-session/src/main.rs:14-286 (CLI parsing and dispatch)
+  - docs/DE_ARCHITECTURE.md:31,63 (D9 Performance/Balanced/Power-Saver profiles)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not add new Cargo dependencies (`Cargo.toml` and `Cargo.lock` must remain unchanged). Do not modify `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.rocket/*`, `.tracker/*`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Eliminate lingering `tycho-power-session --menu` processes on compositor `zwlr_layer_surface_v1.closed`, dismiss the exclusive-keyboard popup before executing blocking power actions (`Suspend`/`Lock`/`Reboot`/`Shutdown`), and provide a tested, toolkit-agnostic Performance / Balanced / Power-Saver profile controller (`--profile` CLI + `HardwareKey::PowerProfileCycle` OSD event) ready for `tycho-control`, `bar`, and `osd`.
+
+Contract & Behavior:
+  1. `components/power-session/src/ui.rs` (`BUG-0067` & `BUG-0068`):
+     - Export toolkit-independent helper `pub fn run_deferred_menu_action<R: ActionRunner>(selected: Option<PowerAction>, dispatcher: &mut PowerDispatcher<R>, compositor_socket: Option<&Path>) -> Result<(), PowerError>`: when `selected` is `Some(action)`, executes `dispatcher.execute_action(action, compositor_socket)`; when `None`, returns `Ok(())` without invoking `dispatcher`.
+     - In `run_power_menu` (`#[cfg(feature = "gtk4-ui")]`):
+       - Attach `window.connect_destroy(...)` in addition to `window.connect_close_request(...)`, calling `clear_active_window()` and quitting `main_loop` idempotently (`if main_loop.is_running() { main_loop.quit(); }`) so compositor-initiated `zwlr_layer_surface_v1.closed` teardown always exits `main_loop.run()`.
+       - In `button.connect_clicked`, do **not** run `PowerDispatcher::execute_action` synchronously while the window is open. Instead, store the parsed `PowerAction` in a shared `Rc<Cell<Option<PowerAction>>>` (only recording if currently `None`) and immediately call `win.close()`.
+       - After `main_loop.run()` returns, clear `ACTIVE_WINDOW`, drop the GTK window / toggle guard so the popup surface and toggle socket are released, and then execute the captured action via `run_deferred_menu_action` (using `MenuDryRunRunner` when `dry_run` is true and `SystemActionRunner` otherwise), returning its `Result<(), PowerError>`.
+  2. `components/power-session/src/actions.rs` & `components/power-session/src/lib.rs` (`D9` Power Profiles):
+     - Define and re-export from `lib.rs`:
+       - `pub const POWER_PROFILE_CONTRACT_VERSION: u32 = 1;`
+       - `pub enum PowerProfile { Performance, Balanced, PowerSaver }` (`#[serde(rename_all = "kebab-case")]`, `Debug, Clone, Copy, PartialEq, Eq, Hash`) with:
+         - `pub const ALL: [Self; 3]` (`[Self::Performance, Self::Balanced, Self::PowerSaver]`)
+         - `pub const fn as_id(self) -> &'static str` (`"performance"`, `"balanced"`, `"power-saver"`)
+         - `pub const fn label(self) -> &'static str` (`"Performance"`, `"Balanced"`, `"Power Saver"`)
+         - `pub const fn as_sysfs_name(self) -> &'static str` (`"performance"`, `"balanced"`, `"low-power"`)
+         - `pub const fn next(self) -> Self` (`Performance -> Balanced -> PowerSaver -> Performance`)
+         - `FromStr` accepting `"performance"`, `"balanced"`, `"power-saver"`, and kernel sysfs alias `"low-power"` (`PowerSaver`).
+       - `pub enum PowerProfileBackendKind { Auto, PowerProfilesCtl, Sysfs }` (`#[serde(rename_all = "kebab-case")]`, default `Auto`).
+       - `pub struct PowerProfileStatus { pub version: u32, pub profile: PowerProfile, pub backend: String, pub available: Vec<PowerProfile> }` (`Serialize, Deserialize`, `version = POWER_PROFILE_CONTRACT_VERSION`).
+     - Extend `OsdEvent` with `PowerProfile { profile: PowerProfile }` (serializes as `{"kind":"power_profile","profile":"performance"|"balanced"|"power-saver"}`) and extend `HardwareKey` with `PowerProfileCycle` (`FromStr` `"power-profile-cycle"`).
+     - Extend `PowerSessionConfig` (preserving `#[serde(default)]` backwards compatibility so existing TOML configs continue parsing unchanged):
+       - `pub power_profile_backend: PowerProfileBackendKind` (default `PowerProfileBackendKind::Auto`)
+       - `pub power_profiles_ctl_command: String` (default `"powerprofilesctl"`)
+       - `pub platform_profile_sysfs_path: PathBuf` (default `PathBuf::from("/sys/firmware/acpi/platform_profile")`)
+       - `pub platform_profile_choices_sysfs_path: PathBuf` (default `PathBuf::from("/sys/firmware/acpi/platform_profile_choices")`)
+     - Add `PowerDispatcher<R>` methods:
+       - `pub fn get_power_profile(&mut self) -> Result<PowerProfileStatus, PowerError>`:
+         - `PowerProfilesCtl` (or `Auto` primary): runs `<power_profiles_ctl_command> get` and parses `PowerProfile`; best-effort queries `list` to populate `available` (defaulting to `PowerProfile::ALL` when unavailable); returns `backend = "power-profiles-daemon"`.
+         - `Auto` fallback (when `powerprofilesctl` returns `CommandSpawn` or `CommandFailed`) or `Sysfs`: reads `platform_profile_sysfs_path` (trimmed) and parses `PowerProfile`; best-effort reads whitespace-separated tokens from `platform_profile_choices_sysfs_path` mapping known profiles (`low-power` -> `PowerSaver`, `balanced` -> `Balanced`, `performance` -> `Performance`); returns `backend = "sysfs"`.
+       - `pub fn set_power_profile(&mut self, profile: PowerProfile) -> Result<PowerProfileStatus, PowerError>`:
+         - `PowerProfilesCtl` (or `Auto` primary): runs `<power_profiles_ctl_command> set <profile.as_id()>`, then returns status (`backend = "power-profiles-daemon"`).
+         - `Auto` fallback (on `powerprofilesctl` spawn/command failure) or `Sysfs`: writes `format!("{}\n", profile.as_sysfs_name())` to `platform_profile_sysfs_path` (verifying against `platform_profile_choices_sysfs_path` if readable, returning `PowerError::ParseOutput` if unsupported), then returns status (`backend = "sysfs"`).
+       - `pub fn cycle_power_profile(&mut self) -> Result<PowerProfileStatus, PowerError>`: reads current profile via `get_power_profile()`, picks the next profile in `status.available` (wrapping around, falling back to `status.profile.next()` if `available` is empty), and applies it via `set_power_profile(...)`.
+     - Wire `HardwareKey::PowerProfileCycle` in `PowerDispatcher::handle_key` to call `self.cycle_power_profile()` and emit `Ok(Some(OsdEvent::PowerProfile { profile: status.profile }))`.
+  3. `components/power-session/src/main.rs` & `components/power-session/README.md`:
+     - Add `--profile <get | set <performance|balanced|power-saver> | cycle>` CLI mode (mutually exclusive with `--action`, `--key`, `--menu`, `--list-actions`): prints single-line `PowerProfileStatus` JSON to stdout.
+     - Support `--profile ... --dry-run` without touching host `powerprofilesctl` or `/sys/firmware/acpi/platform_profile` (logs `[dry-run]` to stderr and prints deterministic JSON status to stdout).
+     - Update `--help` output and `components/power-session/README.md` to document `--profile`, `--key power-profile-cycle`, `OsdEvent::PowerProfile`, and the new TOML config fields.
+
+Must still work:
+  - Both default (`gtk4-ui`) and `--no-default-features` builds, clippy checks, and tests pass cleanly.
+  - All existing `PowerAction`, `HardwareKey`, `ToggleGuard`, `build_menu_items`, `format_menu_dry_run_summary`, and `OsdEnvelope` contracts remain backward compatible.
+
+Drops: none
+
+Tests:
+  - `deferred_menu_action_executes_only_when_selected` (`components/power-session/src/ui.rs`): invokes `run_deferred_menu_action(None, ...)` -> zero `MockRunner` calls; invokes `run_deferred_menu_action(Some(PowerAction::Suspend), ...)` -> executes `systemctl suspend` once; invokes `run_deferred_menu_action(Some(PowerAction::Logout), Some(sock))` -> calls `exit_compositor`.
+  - `power_profile_ppd_and_sysfs_fallback_round_trip` (`components/power-session/src/actions.rs`): verifies `PowerProfile` parsing/cycling, `powerprofilesctl` `get`/`set`/`cycle` via `MockRunner`, `Auto` fallback to temp sysfs `platform_profile` + `platform_profile_choices` (`low-power` <-> `PowerSaver` mapping), and `HardwareKey::PowerProfileCycle` returning `OsdEvent::PowerProfile`.
+  - `parse_profile_cli_flags` (`components/power-session/src/main.rs`): verifies `--profile get`, `--profile set performance`, `--profile set power-saver`, `--profile cycle --dry-run`, rejects unknown profile names, and rejects combining `--profile` with `--action`/`--menu`/`--key`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/power-session && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'connect_destroy' components/power-session/src/ui.rs && grep -qE 'fn run_deferred_menu_action' components/power-session/src/ui.rs && grep -qE 'enum PowerProfile\b' components/power-session/src/actions.rs && grep -qE 'fn power_profile_ppd_and_sysfs_fallback_round_trip' components/power-session/src/actions.rs && grep -qE 'fn deferred_menu_action_executes_only_when_selected' components/power-session/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3W: Integrate `screenshot-capture` (`FEAT-0019`, `TASK-0016`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3W: Integrate `screenshot-capture` (`screenshot-capture.conf`, `tycho-capture` full/region/output/window screenshots via `grim`/`slurp` + `wl-copy` clipboard handoff & `wf-recorder` PipeWire screen recording lifecycle, README, and `--self-test` verifier) (`FEAT-0019`, `TASK-0016`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/screenshot-capture/README.md (NEW)
+  - components/screenshot-capture/config/screenshot-capture.conf (NEW)
+  - components/screenshot-capture/bin/tycho-capture (NEW)
+  - components/screenshot-capture/bin/tycho-capture-verify.sh (NEW)
+READ_ONLY_REFS:
+  - components/screenshot-capture/nebulous.component.toml:1-22 (component metadata)
+  - .rocket/components/screenshot-capture.toml:1-40 (FEAT-0019, TASK-0016)
+  - components/display-wallpaper/bin/tycho-wallpaper-daemon:1-100 (safe config parser and binary check pattern)
+  - components/clipboard/bin/tycho-clipboard-ctl:1-120 (clipboard handoff & CLI conventions)
+  - docs/DE_ARCHITECTURE.md:72,110,133 (screenshot-capture contract)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/`, `components/clipboard/`, `components/portals-polkit/`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`. Zero Python invocations anywhere.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver the standalone `screenshot-capture` CLI and configuration supporting full-screen, region, output, and window screenshots over `zwlr_screencopy_manager_v1` (`grim`/`slurp`) with `clipboard` (`wl-copy`) handoff plus PipeWire-compatible screen recording (`wf-recorder`) start/stop/status lifecycle, verified offline via `--self-test`.
+
+Contract & Behavior:
+  1. `components/screenshot-capture/config/screenshot-capture.conf`:
+     - Install path documented in header comments: `/etc/tycho/screenshot-capture.conf` (user override `${XDG_CONFIG_HOME:-~/.config}/tycho/screenshot-capture.conf`).
+     - Declarative `KEY="VALUE"` defaults (slot-swappable):
+       - `TYCHO_SCREENSHOT_BIN="grim"`
+       - `TYCHO_REGION_SELECTOR_BIN="slurp"`
+       - `TYCHO_WL_COPY_BIN="wl-copy"`
+       - `TYCHO_RECORDER_BIN="wf-recorder"`
+       - `TYCHO_SCREENSHOT_DIR=""` (defaults at runtime to `${XDG_PICTURES_DIR:-${HOME}/Pictures}/Screenshots`)
+       - `TYCHO_RECORDING_DIR=""` (defaults at runtime to `${XDG_VIDEOS_DIR:-${HOME}/Videos}/Recordings`)
+       - `TYCHO_CAPTURE_FORMAT="png"` (`png|jpeg|ppm`)
+       - `TYCHO_CAPTURE_COPY_CLIPBOARD="1"` (`0|1`)
+       - `TYCHO_RECORD_AUDIO="0"` (`0|1`)
+       - `TYCHO_RECORD_AUDIO_DEVICE=""` (optional PipeWire source name passed to `--audio=<dev>` when non-empty)
+       - `TYCHO_RECORD_FORMAT="mp4"` (`mp4|mkv|webm`)
+  2. `components/screenshot-capture/bin/tycho-capture` (executable `chmod 0755`, Bash, zero `eval`, zero Python):
+     - Strict allowlisted `KEY=VALUE` config loader matching precedence: built-in defaults < `/etc/tycho/screenshot-capture.conf` < user config (or solely `$TYCHO_SCREENSHOT_CONFIG` when set) < process environment variables.
+     - Safe binary resolution helper: if `$bin == */*`, require `[[ -f "$bin" && -x "$bin" ]]`; otherwise require `command -v "$bin" >/dev/null 2>&1`.
+     - Subcommands & options:
+       - `screenshot <full|region|output <NAME>|window> [--geometry <X,Y WxH>] [--output <PATH>] [--clipboard|--save|--both] [--format <png|jpeg|ppm>] [--dry-run]`
+       - `record start [--region | --geometry <X,Y WxH> | --output-name <NAME>] [--audio | --no-audio] [--output <PATH>] [--dry-run]`
+       - `record stop [--dry-run]`
+       - `record status`
+       - `-h | --help`
+     - Validation (exit `2` on invalid input):
+       - Reject unknown subcommands/flags, invalid `0|1` booleans, invalid capture/record formats, invalid geometry not matching `^[0-9]+,[0-9]+[[:space:]]+[1-9][0-9]*x[1-9][0-9]*$`, or empty output name.
+     - Screenshot behavior:
+       - For `region` (when `--geometry` is omitted) and `window` (when `--geometry` is omitted), invoke `$TYCHO_REGION_SELECTOR_BIN` to obtain `<X,Y WxH>`; if the selector exits non-zero or returns empty output, propagate non-zero exit status without creating an output file or invoking `grim`.
+       - For `--dry-run`, print deterministic `screenshot_cmd=<argv>` and `clipboard=<0|1>` / `output_path=<path>` without creating directories, files, or spawning external binaries.
+       - In live mode: create target parent directory when saving, run `$TYCHO_SCREENSHOT_BIN` (`-t <format>`, optional `-o <NAME>` or `-g <GEOM>`) writing to target file (for `--save`/`--both`) or stdout (for `--clipboard`), and when clipboard copy is active pipe the captured bytes into `"$TYCHO_WL_COPY_BIN" --type "image/${format}"`. Print the saved path to stdout when saved.
+     - Recording lifecycle behavior:
+       - Track active recording state in `${XDG_RUNTIME_DIR:-/tmp}/tycho-capture-record.pid` (refusing symlinks or non-regular files at the PID path with exit `1`).
+       - `record start`: if PID file exists and recorded PID is alive (`kill -0`), fail with exit `1` (`recording already active`); if PID file is stale (dead PID), remove it cleanly. In `--dry-run`, print `record_cmd=<argv>` and `output_path=<path>` without touching the PID file. In live mode, spawn `$TYCHO_RECORDER_BIN` (`-f <path>`, optional `-g <geom>` / `-o <output>`, optional `--audio` / `--audio=<dev>`) in background, wait briefly (`0.1s`) to catch immediate startup failure, write `PID=<pid>` and `OUTPUT=<path>` to the state file, and print `recording=1 pid=<pid> output=<path>`.
+       - `record stop`: read state file; if missing or PID is not alive, remove stale file (if present) and exit `1`. Send `SIGINT` to the recorder PID, poll up to 3s for exit, remove the state file, and print `stopped=1 output=<path>`.
+       - `record status`: if active PID is alive, print `recording=1 pid=<pid> output=<path>`; otherwise remove stale state file if present and print `recording=0` (exit `0`).
+  3. `components/screenshot-capture/bin/tycho-capture-verify.sh` (executable `chmod 0755`, `--self-test` / `--help`) & `components/screenshot-capture/README.md`:
+     - `--self-test` validates required files/permissions, `screenshot-capture.conf` defaults, `bash -n`, zero-`eval`/zero-`python`, `--dry-run` for `screenshot` (`full`, `region --geometry`, `output`, `window`) and `record` (`start`, `stop`), exit `2` on invalid subcommands/flags/formats/geometries, mock live `grim` + `slurp` + `wl-copy` screenshot with `--both` (proving saved PNG file AND exact bytes piped to mock `wl-copy --type image/png`), mock `slurp` failure exit propagation without creating output file, and mock live `wf-recorder` `record start` -> `status` -> double-start rejection -> `stop` -> `status` + stale PID recovery and symlink refusal.
+     - `README.md` documents `zwlr_screencopy_manager_v1` (`grim`/`slurp`/`wf-recorder`) + `clipboard` + PipeWire integration, slot swappability, CLI usage, install paths, and `--self-test`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - No files outside `components/screenshot-capture/` are modified.
+
+Drops: none
+
+Tests:
+  - `screenshot_capture_self_test`: run `components/screenshot-capture/bin/tycho-capture-verify.sh --self-test` -> exits `0`, covering config defaults, `--dry-run`, exit `2` rejections, mock `grim`/`slurp`/`wl-copy` capture + clipboard handoff, selector cancel propagation, and mock `wf-recorder` start/status/double-start/stop/stale-PID/symlink checks.
+
+[POST_GATE]
+rktb --path . audit --strict && bash -n components/screenshot-capture/bin/tycho-capture && bash -n components/screenshot-capture/bin/tycho-capture-verify.sh && components/screenshot-capture/bin/tycho-capture-verify.sh --self-test && grep -qE '^TYCHO_SCREENSHOT_BIN="grim"$' components/screenshot-capture/config/screenshot-capture.conf && grep -qE '^TYCHO_RECORDER_BIN="wf-recorder"$' components/screenshot-capture/config/screenshot-capture.conf
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3X: Integrate `removable-media` (`FEAT-0018`, `TASK-0021`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3X: Integrate `removable-media` (`removable-media.conf`, headless `udiskie` automount daemon + systemd user unit, `tycho-removable-media-ctl` safe `udisksctl` mount/unmount/eject CLI, README, and `--self-test` verifier) (`FEAT-0018`, `TASK-0021`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/removable-media/README.md (NEW)
+  - components/removable-media/config/removable-media.conf (NEW)
+  - components/removable-media/systemd/tycho-removable-media.service (NEW)
+  - components/removable-media/bin/tycho-removable-media-daemon (NEW)
+  - components/removable-media/bin/tycho-removable-media-ctl (NEW)
+  - components/removable-media/bin/tycho-removable-media-verify.sh (NEW)
+READ_ONLY_REFS:
+  - components/removable-media/nebulous.component.toml:1-20 (component metadata)
+  - .rocket/components/removable-media.toml:1-38 (FEAT-0018, TASK-0021)
+  - components/portals-polkit/systemd/tycho-polkit-agent.service:1-13 (systemd user unit alignment)
+  - components/display-wallpaper/bin/tycho-wallpaper-daemon:1-100 (safe config parser and binary check pattern)
+  - docs/DE_ARCHITECTURE.md:73,133 (removable-media contract)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/portals-polkit/`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`. Zero Python invocations anywhere.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver headless `udisks2` + Polkit USB/external drive automounting (`udiskie --no-tray` default, slot-swappable) and safe mount/unmount/eject CLI tooling for `file_manager` (`tycho-files`) and `bar`, verified offline via `--self-test`.
+
+Contract & Behavior:
+  1. `components/removable-media/config/removable-media.conf`:
+     - Install path documented in header comments: `/etc/tycho/removable-media.conf` (user override `${XDG_CONFIG_HOME:-~/.config}/tycho/removable-media.conf`).
+     - Declarative `KEY="VALUE"` defaults:
+       - `TYCHO_AUTOMOUNT_BIN="udiskie"`
+       - `TYCHO_AUTOMOUNT_ENABLE="1"` (`0|1`)
+       - `TYCHO_AUTOMOUNT_NOTIFY="1"` (`0|1`)
+       - `TYCHO_AUTOMOUNT_SMART_TRAY="0"` (`0|1`, `0` passes `--no-tray` for lean headless operation)
+       - `TYCHO_UDISKSCTL_BIN="udisksctl"`
+       - `TYCHO_MOUNT_ROOT="/run/media"`
+  2. `components/removable-media/systemd/tycho-removable-media.service`:
+     - `[Unit]` with `Description=Project-Tycho Headless Removable Media Automount Daemon`, `PartOf=tycho-session.target`, `After=tycho-session.target tycho-polkit-agent.service`.
+     - `[Service]` with `Type=simple`, `ExecStart=/usr/bin/tycho-removable-media-daemon`, `Restart=on-failure`, `RestartSec=2`.
+     - `[Install]` with `WantedBy=tycho-session.target`.
+  3. `components/removable-media/bin/tycho-removable-media-daemon` (executable `chmod 0755`, Bash, zero `eval`, zero Python):
+     - Strict allowlisted `KEY=VALUE` config loader (precedence: defaults < `/etc/tycho/removable-media.conf` < user config or solely `$TYCHO_REMOVABLE_MEDIA_CONFIG` < env overrides).
+     - Validates `TYCHO_AUTOMOUNT_ENABLE`, `TYCHO_AUTOMOUNT_NOTIFY`, `TYCHO_AUTOMOUNT_SMART_TRAY` in `0|1`, exiting `2` on invalid values or unknown flags.
+     - Safe binary check (`== */*` -> `[[ -f && -x ]]`; bare name -> `command -v`), exiting `1` with stderr diagnostic if missing/non-executable or directory.
+     - Resolves `udiskie` arguments: `--automount` or `--no-automount`, `--notify` or `--no-notify`, `--no-tray` or `--smart-tray`, plus `--no-file-manager` (never auto-launches an external file manager).
+     - Supports `--dry-run` (prints `automount_cmd=<resolved argv>` and `mount_root=<TYCHO_MOUNT_ROOT>` and exits `0` without spawning) and `-h`/`--help`. In live mode, `exec`s the resolved command.
+  4. `components/removable-media/bin/tycho-removable-media-ctl` (executable `chmod 0755`, Bash, zero `eval`, zero Python):
+     - Shares the same allowlisted config loader and safe binary check for `$TYCHO_UDISKSCTL_BIN`.
+     - Subcommands:
+       - `list [--dry-run]`: invokes `"$TYCHO_UDISKSCTL_BIN" status`.
+       - `mount <BLOCK_DEV> [--no-user-interaction] [--dry-run]`: invokes `"$TYCHO_UDISKSCTL_BIN" mount [optional --no-user-interaction] -b <BLOCK_DEV>`.
+       - `unmount <BLOCK_DEV> [--no-user-interaction] [--dry-run]`: invokes `"$TYCHO_UDISKSCTL_BIN" unmount [optional --no-user-interaction] -b <BLOCK_DEV>`.
+       - `eject <BLOCK_DEV> [--no-user-interaction] [--dry-run]`: runs `unmount` first and **only if `unmount` exits `0`** runs `"$TYCHO_UDISKSCTL_BIN" power-off [optional --no-user-interaction] -b <BLOCK_DEV>` (if `unmount` fails because the device is busy, propagates the non-zero exit code immediately without calling `power-off`).
+       - `-h | --help`
+     - Strict `<BLOCK_DEV>` validation: must match `^/dev/[A-Za-z0-9._/-]+$` and must NOT contain `..`; invalid device paths or unknown flags exit `2`.
+  5. `components/removable-media/bin/tycho-removable-media-verify.sh` (executable `chmod 0755`, `--self-test` / `--help`) & `components/removable-media/README.md`:
+     - `--self-test` validates files/permissions, `removable-media.conf` defaults, `tycho-removable-media.service` directives, `bash -n`, zero-`eval`/zero-`python`, `--dry-run` for daemon & ctl (`list`, `mount`, `unmount`, `eject`), exit `2` on invalid flags/booleans/device paths (including `/dev/../etc/passwd` and bare `sdb1`), exit `1` on missing/directory binary paths, mock live `udiskie` argv verification (`--automount --notify --no-tray --no-file-manager`), and mock live `udisksctl` verifying `mount`, `unmount`, `eject` (`unmount` followed by `power-off` on success), and `eject` aborting `power-off` when `unmount` returns busy (non-zero).
+     - `README.md` documents headless `udisks2` + `udiskie` + Polkit architecture, `/run/media/<user>` mount layout for `tycho-files`, CLI/service install paths, and `--self-test`.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`.
+  - No files outside `components/removable-media/` are modified.
+
+Drops: none
+
+Tests:
+  - `removable_media_self_test`: run `components/removable-media/bin/tycho-removable-media-verify.sh --self-test` -> exits `0`, verifying config defaults, systemd unit, `--dry-run`, exit `2` device/flag validation, binary path validation, mock `udiskie` invocation, and mock `udisksctl` mount/unmount/eject + busy-eject safety.
+
+[POST_GATE]
+rktb --path . audit --strict && bash -n components/removable-media/bin/tycho-removable-media-daemon && bash -n components/removable-media/bin/tycho-removable-media-ctl && bash -n components/removable-media/bin/tycho-removable-media-verify.sh && components/removable-media/bin/tycho-removable-media-verify.sh --self-test && grep -qE '^PartOf=tycho-session\.target$' components/removable-media/systemd/tycho-removable-media.service && grep -qE '^TYCHO_AUTOMOUNT_BIN="udiskie"$' components/removable-media/config/removable-media.conf && grep -qE 'power-off' components/removable-media/bin/tycho-removable-media-ctl
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3Y: Refine `audio-media` for Gaming Dynamic PipeWire Clock Rates & Bluetooth Codecs (`D9`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3Y: Refine `audio-media` with gaming dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`), WirePlumber 0.5 `libspa-0.2-bluetooth` headset codec drop-in, aligned low-latency ALSA quantum defaults, updated README, and `--self-test` verifier (`D9`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/audio-media/config/pipewire-tycho.conf (NEW)
+  - components/audio-media/config/wireplumber-bluetooth-tycho.conf (NEW)
+  - components/audio-media/config/wireplumber-tycho.conf
+  - components/audio-media/bin/tycho-audio-verify.sh (NEW)
+  - components/audio-media/README.md
+READ_ONLY_REFS:
+  - components/audio-media/config/wireplumber-tycho.conf:1-99 (existing WirePlumber 0.5 drop-in)
+  - components/audio-media/config/pipewire-client-tycho.conf:1-25 (existing PipeWire client drop-in)
+  - components/audio-media/systemd/tycho-audio.target:1-8 (existing systemd target)
+  - components/audio-media/src/lib.rs:1-40 (tycho-audio-ctl v1 JSON contract)
+  - docs/DE_ARCHITECTURE.md:31,64,127 (D9 audio-media gaming & Bluetooth requirements)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/audio-media/Cargo.toml`, `Cargo.lock`, `src/*.rs`, `systemd/tycho-audio.target`, or `config/pipewire-client-tycho.conf`. Do not introduce legacy WirePlumber 0.4 `node.rules` or `.lua` config syntax. Zero Python invocations anywhere.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Configure PipeWire and WirePlumber 0.5 for low-latency gaming audio with dynamic sample-rate switching (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`) and `libspa-0.2-bluetooth` headset codec support (keeping heavy DSP opt-in) with an offline SPA-JSON verifier.
+
+Contract & Behavior:
+  1. `components/audio-media/config/pipewire-tycho.conf`:
+     - Header documents install target: `/etc/pipewire/pipewire.conf.d/50-tycho-gaming.conf` (or `~/.config/pipewire/pipewire.conf.d/50-tycho-gaming.conf`) and notes that heavy DSP chains remain user opt-in per D9.
+     - Valid PipeWire 1.x SPA-JSON `context.properties = { ... }` containing:
+       - `default.clock.rate = 48000`
+       - `default.clock.allowed-rates = [ 44100 48000 88200 96000 ]`
+       - `default.clock.quantum = 256`
+       - `default.clock.min-quantum = 64`
+       - `default.clock.max-quantum = 2048`
+  2. `components/audio-media/config/wireplumber-bluetooth-tycho.conf`:
+     - Header documents install target: `/etc/wireplumber/wireplumber.conf.d/51-tycho-bluetooth.conf` (or `~/.config/wireplumber/wireplumber.conf.d/51-tycho-bluetooth.conf`) and runtime dependency on `libspa-0.2-bluetooth` + `bluez`.
+     - Valid WirePlumber 0.5 SPA-JSON containing:
+       - `monitor.bluez.properties = { ... }` enabling `bluez5.enable-sbc-xq = true`, `bluez5.enable-msbc = true`, `bluez5.enable-hw-volume = true`, `bluez5.hfphsp-backend = "native"`, `bluez5.roles = [ a2dp_sink a2dp_source hfp_hf hfp_ag hsp_hs hsp_ag ]`, and `bluez5.codecs = [ ldac aptx_hd aptx aac sbc_xq sbc ]`.
+       - `monitor.bluez.rules = [ ... ]` matching `device.name = "~bluez_card.*"` with `update-props` setting `bluez5.auto-connect = [ a2dp_sink hfp_hf ]` and `bluez5.hw-volume = [ a2dp_sink hfp_hf ]`.
+  3. `components/audio-media/config/wireplumber-tycho.conf`:
+     - Update `monitor.alsa.rules` `node.latency` from `"512/48000"` to `"256/48000"` to align with `pipewire-tycho.conf` (`default.clock.quantum = 256`), preserving `node.pause-on-idle = false`, `session.suspend-timeout-seconds = 0`, all `wireplumber.settings`, `monitor.v4l2.rules`, `monitor.libcamera.rules`, and `stream.rules`.
+  4. `components/audio-media/bin/tycho-audio-verify.sh` (executable `chmod 0755`, Bash + `awk`, zero `eval`, zero Python):
+     - Supports `--self-test` and `-h`/`--help` (exit `2` on invalid args).
+     - Verifies all 4 SPA-JSON drop-ins (`pipewire-tycho.conf`, `pipewire-client-tycho.conf`, `wireplumber-tycho.conf`, `wireplumber-bluetooth-tycho.conf`), `systemd/tycho-audio.target`, and `README.md` exist.
+     - Runs a pure-`awk` structural balance check (ignoring `#` comments and quoted strings) verifying matched `{}` and `[]` delimiters across every `.conf` file.
+     - Asserts required gaming clock properties (`44100`, `48000`, `88200`, `96000`, `default.clock.quantum = 256`, `default.clock.min-quantum = 64`), aligned ALSA latency (`"256/48000"`), valid WirePlumber 0.5 Bluetooth sections (`monitor.bluez.properties`, `monitor.bluez.rules`, `bluez5.codecs`), and verifies legacy WirePlumber 0.4 `node.rules =` is absent from all `.conf` files.
+  5. `components/audio-media/README.md`:
+     - Document dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`), low `min-quantum` (`64`), `libspa-0.2-bluetooth` headset codecs, opt-in heavy DSP policy (`D9`), install paths for all 4 config drop-ins, `tycho-audio-ctl` v1 JSON CLI, and `tycho-audio-verify.sh --self-test`.
+
+Must still work:
+  - `components/audio-media` Rust crate (`tycho-audio-ctl`) passes `cargo fmt`, `cargo clippy`, and `cargo test` unchanged.
+  - Existing WirePlumber 0.5 screencast rules in `wireplumber-tycho.conf` and `pipewire-client-tycho.conf` remain intact (`BUG-0054`).
+
+Drops: none
+
+Tests:
+  - `audio_media_self_test`: run `components/audio-media/bin/tycho-audio-verify.sh --self-test` -> exits `0`, confirming balanced SPA-JSON delimiters across all 4 drop-ins, dynamic `44.1`–`96 kHz` clock rates, `min-quantum = 64`, WirePlumber 0.5 Bluetooth codec rules, `"256/48000"` ALSA quantum alignment, and absence of legacy `node.rules`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/audio-media && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && bash -n components/audio-media/bin/tycho-audio-verify.sh && components/audio-media/bin/tycho-audio-verify.sh --self-test && grep -qE 'default\.clock\.allowed-rates = \[ 44100 48000 88200 96000 \]' components/audio-media/config/pipewire-tycho.conf && grep -qE 'default\.clock\.min-quantum = 64' components/audio-media/config/pipewire-tycho.conf && grep -qE '^monitor\.bluez\.properties = \{' components/audio-media/config/wireplumber-bluetooth-tycho.conf && grep -qE 'node\.latency = "256/48000"' components/audio-media/config/wireplumber-tycho.conf
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3Z: Scaffold `network`, `sharing`, `tycho-files` & Adopt `desktop` `.rocket/` Containment Hierarchy (`D7`, `D8`, `D10`, `D11`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3Z: Scaffold `.rocket/` and `components/{network,sharing,tycho-files}` manifests/READMEs and adopt the `parent_id = "desktop"` + matching `kind = "contains"` containment hierarchy across all 24 child components in `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - .rocket/project.toml
+  - .rocket/components/network.toml (NEW)
+  - .rocket/components/sharing.toml (NEW)
+  - .rocket/components/tycho-files.toml (NEW)
+  - components/network/nebulous.component.toml (NEW)
+  - components/network/README.md (NEW)
+  - components/sharing/nebulous.component.toml (NEW)
+  - components/sharing/README.md (NEW)
+  - components/tycho-files/nebulous.component.toml (NEW)
+  - components/tycho-files/README.md (NEW)
+  - .rocket/components/audio-media.toml
+  - .rocket/components/bar.toml
+  - .rocket/components/clipboard.toml
+  - .rocket/components/desktop-compat.toml
+  - .rocket/components/display-wallpaper.toml
+  - .rocket/components/greeter.toml
+  - .rocket/components/input-config.toml
+  - .rocket/components/keyring-secrets.toml
+  - .rocket/components/launcher.toml
+  - .rocket/components/lock-idle.toml
+  - .rocket/components/notifications.toml
+  - .rocket/components/osd.toml
+  - .rocket/components/portals-polkit.toml
+  - .rocket/components/power-session.toml
+  - .rocket/components/removable-media.toml
+  - .rocket/components/screenshot-capture.toml
+  - .rocket/components/session-entry.toml
+  - .rocket/components/tui-suite.toml
+  - .rocket/components/tycho-compositor.toml
+  - .rocket/components/tycho-control.toml
+  - .rocket/components/tycho-tiler.toml
+READ_ONLY_REFS:
+  - .rocket/project.toml:1-259 (existing 8x6 grid and functional connections)
+  - .rocket/components/desktop.toml:1-66 (umbrella root component — must NOT receive parent_id)
+  - .rocket/components/audio-media.toml:1-39 (schema reference for .rocket/components/*.toml)
+  - components/audio-media/nebulous.component.toml:1-25 (schema reference for nebulous.component.toml)
+  - docs/DE_ARCHITECTURE.md:29-34,54-85 (D7-D11 and 24-component catalog)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `.rocket/components/desktop.toml`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`. Do not create any `Cargo.toml` in this step. Do not alter existing `[[features]]`, `[[external_tasks]]`, or `[position]` entries in the 21 existing `.rocket/components/*.toml` files.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Register the 3 new replaceable components (`network`, `sharing`, `tycho-files`) in `.rocket/` and `components/` and satisfy the `rocket-bench` dual sub-component containment invariant (`parent_id = "desktop"` + matching `kind = "contains"` edges) across all 24 child components with zero audit errors and zero `[WARN] HierarchyDrift` findings.
+
+Contract & Behavior:
+  1. Create the 3 new `.rocket/components/<id>.toml` manifests (with `parent_id = "desktop"`, unique unoccupied coordinates within `[grid]` `cols = 8, rows = 6`, `pushed = false` on `[[features]]`, no `external_id`, and `external_tasks = []`), matching `components/<id>/nebulous.component.toml` (`component_type = "rust_crate"`, matching `id`, `name`, `relative_path`, `description`, `tech_stack`, `tags`, `flags`, `files`), and concise `components/<id>/README.md` (covering responsibility, out-of-scope boundaries, non-workspace isolation, and target phase):
+     - `network`: `name = "Networking & Bluetooth"`, `kind = "service_core"`, `parent_id = "desktop"`, `relative_path = "components/network"`, `[position] col = 4, row = 4`, `tech_stack = ["rust", "systemd-networkd", "iwd", "wireguard", "openvpn", "bluez", "polkit"]`, `tags = ["plumbing", "network", "vpn", "bluetooth", "replaceable", "phase-4"]`, `files = []`, `flags = ["placeholder"]`. Feature: `id = "network_f1"`, `title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"`, `pushed = false`.
+     - `sharing`: `name = "Local & Remote Sharing"`, `kind = "service_core"`, `parent_id = "desktop"`, `relative_path = "components/sharing"`, `[position] col = 5, row = 4`, `tech_stack = ["rust", "systemd-resolved", "wayvnc", "openssh", "samba", "ufw", "polkit"]`, `tags = ["plumbing", "sharing", "vnc", "smb", "ssh", "replaceable", "phase-4"]`, `files = []`, `flags = ["placeholder"]`. Feature: `id = "sharing_f1"`, `title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"`, `pushed = false`.
+     - `tycho-files`: `name = "Tycho Files (TUI File Manager)"`, `kind = "cli_tool"`, `parent_id = "desktop"`, `relative_path = "components/tycho-files"`, `[position] col = 3, row = 0`, `tech_stack = ["rust", "ratatui", "kitty-graphics", "udisks2"]`, `tags = ["app", "tui", "files", "replaceable", "phase-5"]`, `files = []`, `flags = ["placeholder"]`. Feature: `id = "tycho_files_f1"`, `title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"`, `pushed = false`.
+  2. Enforce `rocket-bench` dual sub-component containment invariant across all 24 child components:
+     - Add `parent_id = "desktop"` to all 21 existing child `.rocket/components/*.toml` files listed in `ALLOWED_FILES`, preserving all other fields, `[[features]]`, `[[external_tasks]]`, and `[position]` coordinates verbatim.
+     - Keep `.rocket/components/desktop.toml` completely untouched as the root node (no `parent_id`, no self-connection).
+     - In `.rocket/project.toml`, preserve all existing functional `[[connections]]`, keep `[grid]` `cols = 8, rows = 6`, and add:
+       - Exactly 24 structural containment edges (`from = "desktop"`, `to = "<child_id>"`, `kind = "contains"`), one for each of the 24 child components (`audio-media`, `bar`, `clipboard`, `desktop-compat`, `display-wallpaper`, `greeter`, `input-config`, `keyring-secrets`, `launcher`, `lock-idle`, `network`, `notifications`, `osd`, `portals-polkit`, `power-session`, `removable-media`, `screenshot-capture`, `session-entry`, `sharing`, `tui-suite`, `tycho-compositor`, `tycho-control`, `tycho-files`, `tycho-tiler`).
+       - Functional dependency edges for the 3 new components:
+         - `network` -> `portals-polkit` (`depends_on`, `label = "polkit-helper"`)
+         - `tycho-control` -> `network` (`data_flow`, `label = "network-settings"`)
+         - `bar` -> `network` (`invokes`, `label = "quick-network"`)
+         - `sharing` -> `portals-polkit` (`depends_on`, `label = "polkit-helper"`)
+         - `sharing` -> `tycho-compositor` (`depends_on`, `label = "wayvnc-capture"`)
+         - `tycho-control` -> `sharing` (`data_flow`, `label = "sharing-settings"`)
+         - `tycho-files` -> `removable-media` (`depends_on`, `label = "udisks2-mounts"`)
+         - `tycho-control` -> `tycho-files` (`data_flow`, `label = "slot-contract"`)
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0` with zero `[ERROR]` findings AND zero `[WARN] HierarchyDrift` lines in stdout/stderr.
+  - All existing functional edges and component positions remain valid with zero grid overlaps or out-of-bounds positions.
+
+Drops: none
+
+Tests:
+  - `rktb_audit_strict_zero_hierarchy_drift`: run `rktb --path . audit --strict` -> exits `0` with zero `[ERROR]` findings and zero `HierarchyDrift` warnings, exactly 24 `kind = "contains"` edges in `.rocket/project.toml`, exactly 24 child `.rocket/components/*.toml` files declaring `parent_id = "desktop"`, and zero `parent_id` on `.rocket/components/desktop.toml`.
+
+[POST_GATE]
+rktb --path . audit --strict && ! rktb --path . audit --strict 2>&1 | grep -q 'HierarchyDrift' && test "$(grep -c 'kind = "contains"' .rocket/project.toml)" -eq 24 && test "$(grep -l '^parent_id = "desktop"$' .rocket/components/*.toml | wc -l)" -eq 24 && ! grep -q '^parent_id' .rocket/components/desktop.toml && test -f components/network/nebulous.component.toml && test -f components/sharing/nebulous.component.toml && test -f components/tycho-files/nebulous.component.toml
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
