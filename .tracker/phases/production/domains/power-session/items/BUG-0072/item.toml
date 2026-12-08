@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0072"
+type = "bug"
+title = "power-session: --key power-profile-cycle --dry-run mutates live platform_profile sysfs file"
+status = "pending"
+severity = "medium"
+scope_ref = "power-session"
+created_at = "2026-12-08T03:06:31Z"
+updated_at = "2026-12-08T03:08:34Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

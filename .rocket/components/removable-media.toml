@@ -31,9 +31,9 @@ external_id = "FEAT-0018"
 [[external_tasks]]
 external_id = "FEAT-0018"
 title = "Headless udisks2 + Polkit USB/external drive automount and safe ejection"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
-external_id = "TASK-0021"
-title = "Research: Removable Media Automount (removable-media) udiskie/gvfs integration"
+external_id = "BUG-0074"
+title = "removable-media: validate_block_dev rejects colons in /dev/disk/by-id and /dev/disk/by-path paths"
 status = "pending"

@@ -2,11 +2,11 @@
 id = "BUG-0067"
 type = "bug"
 title = "run_power_menu never exits glib::MainLoop on compositor zwlr_layer_surface_v1.closed (missing connect_destroy)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "power-session"
 created_at = "2026-12-08T00:34:57Z"
-updated_at = "2026-12-08T00:42:01Z"
+updated_at = "2026-12-08T03:08:34Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6e2dc57"
+summary = "Phase 3D STEP 3V: attach GTK 4 connect_destroy handler in run_power_menu for compositor layer-surface teardown"

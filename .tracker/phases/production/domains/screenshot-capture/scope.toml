@@ -8,19 +8,23 @@ tech_stack = [
 description = "Wayland region, window, and full-screen screenshot capture (e.g., grim + slurp + wl-copy / satty) and quick screen recording (wf-recorder / wl-screenrec)."
 bound_component = "screenshot-capture"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0073"
+title = "screenshot-capture: record stop deletes PID file and exits 0 while recorder is still alive"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T03:07:30Z"
 
 [[items.features]]
 id = "FEAT-0019"
 title = "zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 + PipeWire region/window/full-screen capture over tycho-compositor"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0016"
 title = "Research: Screenshots & Screen Capture (screenshot-capture) Wayland tool selection"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T03:08:25Z"

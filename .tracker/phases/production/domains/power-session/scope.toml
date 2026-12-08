@@ -12,16 +12,30 @@ bound_component = "power-session"
 [[items.bugs]]
 id = "BUG-0067"
 title = "run_power_menu never exits glib::MainLoop on compositor zwlr_layer_surface_v1.closed (missing connect_destroy)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T00:34:57Z"
 
 [[items.bugs]]
 id = "BUG-0068"
 title = "button.connect_clicked executes blocking power actions before dismissing popup window"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T00:34:58Z"
+
+[[items.bugs]]
+id = "BUG-0072"
+title = "power-session: --key power-profile-cycle --dry-run mutates live platform_profile sysfs file"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T03:06:31Z"
+
+[[items.bugs]]
+id = "BUG-0075"
+title = "power-session: run_power_menu omits gdk::Display::flush/sync before deferred action execution"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T03:08:17Z"
 
 [[items.features]]
 id = "FEAT-0016"

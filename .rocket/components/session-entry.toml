@@ -57,4 +57,9 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0065"
 title = "is_process_alive treats Linux zombie processes as alive in wait-ready --pid"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0076"
+title = "session-entry: is_process_alive regresses EPERM handling under Linux /proc hidepid=2"
 status = "pending"

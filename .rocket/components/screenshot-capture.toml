@@ -33,9 +33,14 @@ external_id = "FEAT-0019"
 [[external_tasks]]
 external_id = "FEAT-0019"
 title = "zwlr_screencopy_manager_v1/ext-image-copy-capture-v1 + PipeWire region/window/full-screen capture over tycho-compositor"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0073"
+title = "screenshot-capture: record stop deletes PID file and exits 0 while recorder is still alive"
 status = "pending"
 
 [[external_tasks]]
-external_id = "TASK-0016"
-title = "Research: Screenshots & Screen Capture (screenshot-capture) Wayland tool selection"
+external_id = "TASK-0106"
+title = "screenshot-capture: add live --clipboard, --save, and immediate recorder crash tests to tycho-capture-verify.sh"
 status = "pending"

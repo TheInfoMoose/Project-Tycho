@@ -1,0 +1,21 @@
+[scope]
+id = "screenshot-capture"
+target = "crates/screenshot-capture"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0077"
+title = "screenshot-capture: predictable un-namespaced /tmp PID fallback and check-then-write TOCTOU"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T03:08:17Z"
+
+[[items.tasks]]
+id = "TASK-0106"
+title = "screenshot-capture: add live --clipboard, --save, and immediate recorder crash tests to tycho-capture-verify.sh"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T03:08:17Z"

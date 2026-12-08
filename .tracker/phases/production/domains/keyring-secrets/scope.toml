@@ -25,7 +25,7 @@ created_at = "2026-12-07T19:24:59Z"
 [[items.bugs]]
 id = "BUG-0066"
 title = "ensure_fallback_ssh_agent unlinks live socket when ssh-add is missing or non-executable (exit 126/127)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T00:34:56Z"
 

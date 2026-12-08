@@ -2,11 +2,11 @@
 id = "BUG-0065"
 type = "bug"
 title = "is_process_alive treats Linux zombie processes as alive in wait-ready --pid"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "session-entry"
 created_at = "2026-12-08T00:34:55Z"
-updated_at = "2026-12-08T00:41:59Z"
+updated_at = "2026-12-08T03:08:34Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "db5e48b"
+summary = "Phase 3D STEP 3U: reject Linux zombie/dead processes via /proc/{pid}/stat in is_process_alive"
