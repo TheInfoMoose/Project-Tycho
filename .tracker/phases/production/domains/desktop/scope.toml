@@ -365,7 +365,7 @@ created_at = "2026-12-08T12:54:32Z"
 [[items.tasks]]
 id = "TASK-0125"
 title = "Implement standalone components/tycho-control core (SlotRegistry with all canonical shell/session/app/TUI slots, user.d/-preserving atomic compile_configs for slots.toml/outputs.toml/input.conf, and load_effective_slots overlay) (FEAT-0025, FEAT-0026, TASK-0025)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:54:32Z"
 
