@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0099"
 type = "task"
 title = "Integrate desktop-compat (desktop-compat.conf XWayland/DPI/cursor/dark-mode/zero-animation env, tycho-mimeapps.list, 60-tycho-fonts.conf, tycho-desktop-compat-init, user service, and --self-test verifier) (FEAT-0004, FEAT-0005, TASK-0018)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-07T19:42:35Z"
-updated_at = "2026-12-07T19:42:35Z"
+updated_at = "2026-12-08T00:01:52Z"
 source_ref = "STEP 3T"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0099@2026-12-07T23:58:16Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "8c8d3ac"
+summary = "STEP 3T: Integrate `desktop-compat` (XWayland DPI/GLAMOR, Dark-Mode/Cursor/Font Stack & `xdg-mime` Defaults) (phased check PASS)"

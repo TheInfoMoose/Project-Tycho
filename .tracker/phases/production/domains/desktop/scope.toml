@@ -211,6 +211,6 @@ created_at = "2026-12-07T19:42:35Z"
 [[items.tasks]]
 id = "TASK-0099"
 title = "Integrate desktop-compat (desktop-compat.conf XWayland/DPI/cursor/dark-mode/zero-animation env, tycho-mimeapps.list, 60-tycho-fonts.conf, tycho-desktop-compat-init, user service, and --self-test verifier) (FEAT-0004, FEAT-0005, TASK-0018)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:42:35Z"
