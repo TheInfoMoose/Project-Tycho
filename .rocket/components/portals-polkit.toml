@@ -37,7 +37,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0062"
 title = "tycho-portals.conf omits org.freedesktop.impl.portal.Secret routing under XDG_CURRENT_DESKTOP=Tycho"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0093"

@@ -11,21 +11,28 @@ bound_component = "keyring-secrets"
 [[items.bugs]]
 id = "BUG-0057"
 title = "tycho-keyring-init invokes foreground oo7-daemon synchronously in Type=oneshot and silently succeeds when missing"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-07T19:24:47Z"
 
 [[items.bugs]]
 id = "BUG-0061"
 title = "tycho-keyring-init exports dead SSH_AUTH_SOCK when a stale fallback ssh-agent socket file exists"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:24:59Z"
+
+[[items.bugs]]
+id = "BUG-0066"
+title = "ensure_fallback_ssh_agent unlinks live socket when ssh-add is missing or non-executable (exit 126/127)"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T00:34:56Z"
 
 [[items.features]]
 id = "FEAT-0010"
 title = "org.freedesktop.secrets (gnome-keyring/oo7) and SSH_AUTH_SOCK unlock via PAM/greetd handoff"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 

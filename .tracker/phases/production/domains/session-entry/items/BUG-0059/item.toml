@@ -2,11 +2,11 @@
 id = "BUG-0059"
 type = "bug"
 title = "tycho-session start races pre-existing live socket in wait_for_compositor_ready_while without pre-probe or SO_PEERCRED check"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "session-entry"
 created_at = "2026-12-07T19:24:53Z"
-updated_at = "2026-12-07T19:25:49Z"
+updated_at = "2026-12-08T00:44:29Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "d859482"
+summary = "Resolved in Phase 3C STEP 3O (session-entry & greeter SO_PEERCRED + live-socket hardening)"

@@ -11,7 +11,7 @@ bound_component = "portals-polkit"
 [[items.bugs]]
 id = "BUG-0062"
 title = "tycho-portals.conf omits org.freedesktop.impl.portal.Secret routing under XDG_CURRENT_DESKTOP=Tycho"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-07T19:25:01Z"
 

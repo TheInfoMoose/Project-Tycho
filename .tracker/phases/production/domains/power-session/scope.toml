@@ -9,13 +9,24 @@ tech_stack = [
 description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown via systemd-logind) and hardware volume/brightness/media key bindings feeding osd-notifications."
 bound_component = "power-session"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0067"
+title = "run_power_menu never exits glib::MainLoop on compositor zwlr_layer_surface_v1.closed (missing connect_destroy)"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T00:34:57Z"
+
+[[items.bugs]]
+id = "BUG-0068"
+title = "button.connect_clicked executes blocking power actions before dismissing popup window"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T00:34:58Z"
 
 [[items.features]]
 id = "FEAT-0016"
 title = "GTK 4 port of sway-power-menu over gtk4-layer-shell wired to systemd-logind and tycho-compositor IPC session exit"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
@@ -29,6 +40,6 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.tasks]]
 id = "TASK-0017"
 title = "Research: Power Menu & Hardware Keys (power-session) logind & hotkey wiring"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T03:08:27Z"

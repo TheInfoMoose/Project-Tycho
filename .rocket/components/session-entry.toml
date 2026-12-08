@@ -36,7 +36,7 @@ external_id = "FEAT-0021"
 [[external_tasks]]
 external_id = "FEAT-0020"
 title = "Greeter (greetd + ReGreet) handoff, tycho-compositor + audio-media + plumbing launch, systemd --user/D-Bus env propagation, and tycho-control startup wiring"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "FEAT-0021"
@@ -51,14 +51,9 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0059"
 title = "tycho-session start races pre-existing live socket in wait_for_compositor_ready_while without pre-probe or SO_PEERCRED check"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
-external_id = "TASK-0007"
-title = "Implement Session Entry & Terminal (session-entry) component"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0086"
-title = "Add tycho-session CLI unit tests and exercise tycho-session wait-ready IPC branch in tycho-greeter-verify.sh"
+external_id = "BUG-0065"
+title = "is_process_alive treats Linux zombie processes as alive in wait-ready --pid"
 status = "pending"

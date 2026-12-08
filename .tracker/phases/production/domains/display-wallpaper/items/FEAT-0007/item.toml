@@ -2,11 +2,11 @@
 id = "FEAT-0007"
 type = "feature"
 title = "Multi-aspect output profiles (32:9, 21:9, 16:9/16:10) and wlr-layer-shell background surface over tycho-compositor"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "display-wallpaper"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-08T00:44:29Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "e21578d"
+summary = "Delivered in Phase 3C STEP 3R (display-wallpaper integration)"

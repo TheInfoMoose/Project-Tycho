@@ -16,6 +16,6 @@ created_at = "2026-12-07T11:57:43Z"
 [[items.tasks]]
 id = "TASK-0086"
 title = "Add tycho-session CLI unit tests and exercise tycho-session wait-ready IPC branch in tycho-greeter-verify.sh"
-status = "pending"
+status = "closed"
 severity = "low"
 created_at = "2026-12-07T11:57:44Z"

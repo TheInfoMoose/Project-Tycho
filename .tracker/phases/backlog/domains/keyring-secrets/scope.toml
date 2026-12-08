@@ -12,3 +12,10 @@ title = "tycho-keyring-init ignores TYCHO_SSH_AGENT_ENABLE=0 in live gnome-keyri
 status = "pending"
 severity = "low"
 created_at = "2026-12-07T19:25:16Z"
+
+[[items.bugs]]
+id = "BUG-0071"
+title = "Binary resolution pre-checks accept bare PWD filenames or directory paths across keyring-secrets, input-config, and desktop-compat"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T00:41:59Z"

@@ -32,7 +32,7 @@ external_id = "FEAT-0008"
 [[external_tasks]]
 external_id = "FEAT-0008"
 title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0053"
@@ -42,4 +42,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0058"
 title = "tycho-greeter-session races pre-existing live socket on tycho-session wait-ready path and can unlink it"
-status = "pending"
+status = "complete"

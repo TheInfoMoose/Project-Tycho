@@ -39,7 +39,7 @@ external_id = "FEAT-0017"
 [[external_tasks]]
 external_id = "FEAT-0016"
 title = "GTK 4 port of sway-power-menu over gtk4-layer-shell wired to systemd-logind and tycho-compositor IPC session exit"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "FEAT-0017"
@@ -47,6 +47,11 @@ title = "Hardware volume, brightness, media key, and lid-switch bindings feeding
 status = "complete"
 
 [[external_tasks]]
-external_id = "TASK-0017"
-title = "Research: Power Menu & Hardware Keys (power-session) logind & hotkey wiring"
+external_id = "BUG-0067"
+title = "run_power_menu never exits glib::MainLoop on compositor zwlr_layer_surface_v1.closed (missing connect_destroy)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0068"
+title = "button.connect_clicked executes blocking power actions before dismissing popup window"
 status = "pending"

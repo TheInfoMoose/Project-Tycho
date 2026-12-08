@@ -15,20 +15,20 @@ bugs = []
 [[items.features]]
 id = "FEAT-0004"
 title = "Optional XWayland + GLAMOR bridge in tycho-compositor with DPI scaling for Steam, Proton, and legacy X11 apps"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
 [[items.features]]
 id = "FEAT-0005"
 title = "Unified cursor, GTK/Qt dark-mode portal, font stack, and xdg-mime default handlers"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0018"
 title = "Research: XWayland, Theming & MIME Defaults (desktop-compat) GUI/gaming compatibility"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T03:08:28Z"

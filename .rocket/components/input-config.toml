@@ -31,9 +31,4 @@ external_id = "FEAT-0009"
 [[external_tasks]]
 external_id = "FEAT-0009"
 title = "tycho-control to tycho-compositor XKB keymap, repeat rate, libinput pointer accel/sensitivity, and optional fcitx5 IME config"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0019"
-title = "Research: Input & Keymap Configuration (input-config) cross-compositor parity"
-status = "pending"
+status = "complete"

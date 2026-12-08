@@ -96,7 +96,7 @@ path = "domains/screenshot-capture"
 
 [[scopes.manifest]]
 id = "power-session"
-type = "custom"
+type = "rust_crate"
 path = "domains/power-session"
 
 [[scopes.manifest]]
@@ -150,5 +150,5 @@ type = "rust_crate"
 path = "domains/tycho-compositor"
 
 [summary]
-total_items = 108
-completed_items = 68
+total_items = 112
+completed_items = 88

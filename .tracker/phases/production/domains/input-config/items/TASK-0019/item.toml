@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0019"
 type = "task"
 title = "Research: Input & Keymap Configuration (input-config) cross-compositor parity"
-status = "open"
+status = "closed"
 severity = "low"
 scope_ref = "input-config"
 created_at = "2026-11-24T03:08:29Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-08T00:44:29Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6ab2f02"
+summary = "Delivered in Phase 3C STEP 3S (input-config integration)"

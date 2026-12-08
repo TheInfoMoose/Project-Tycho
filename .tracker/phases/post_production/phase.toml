@@ -96,7 +96,7 @@ path = "domains/screenshot-capture"
 
 [[scopes.manifest]]
 id = "power-session"
-type = "custom"
+type = "rust_crate"
 path = "domains/power-session"
 
 [[scopes.manifest]]

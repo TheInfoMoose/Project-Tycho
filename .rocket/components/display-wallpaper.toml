@@ -27,9 +27,4 @@ external_id = "FEAT-0007"
 [[external_tasks]]
 external_id = "FEAT-0007"
 title = "Multi-aspect output profiles (32:9, 21:9, 16:9/16:10) and wlr-layer-shell background surface over tycho-compositor"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0011"
-title = "Research: Display & Wallpaper (display-wallpaper) output config & wallpaper daemon"
-status = "pending"
+status = "complete"
