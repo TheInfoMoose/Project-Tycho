@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0123"
+type = "task"
+title = "Add set-mdns <on|off> CLI subcommand to tycho-sharing-ctl and canonicalize Debian ssh.service (accepting sshd.service as compatibility alias) across ALLOWED_SHARING_UNITS, SharingManager::snapshot(), control_sharing_service(), CLI, and README (BUG-0087, BUG-0088)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T12:08:46Z"
+updated_at = "2026-12-08T12:08:46Z"
+source_ref = "STEP 4J"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

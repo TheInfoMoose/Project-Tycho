@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0119"
+type = "task"
+title = "Harden validate_openvpn_conf (reject quoted/escaped directive tokens, block config/file-write/management/chroot/env directives, validate <connection> blocks & restrict opaque inline tags) and add IPv6 [addr]:port endpoint validation in render_wireguard_manual_config (BUG-0085, BUG-0089)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T12:08:46Z"
+updated_at = "2026-12-08T12:08:46Z"
+source_ref = "STEP 4F"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
