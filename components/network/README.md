@@ -1,16 +1,70 @@
 # `network` — Networking & Bluetooth
 
-Replaceable networking and Bluetooth backend for Project-Tycho (`D7`, `docs/DE_ARCHITECTURE.md`).
+Replaceable networking, VPN, and Bluetooth backend for Project-Tycho (`D7`, `docs/DE_ARCHITECTURE.md`).
 
 - **Target Phase:** Phase 4A (`docs/DE_ARCHITECTURE.md`)
-- **Isolation:** Standalone component inside `components/network/` (zero root Cargo workspace; owns an independent `Cargo.toml` and `Cargo.lock` once implemented; interacts with `tycho-control`, `bar`, and `portals-polkit` strictly via D-Bus, systemd units, and Polkit helper contracts).
+- **Isolation:** Standalone Rust crate inside `components/network/` (zero root Cargo workspace; owns an independent `Cargo.toml` and `Cargo.lock`; interacts with `tycho-control`, `bar`, and `portals-polkit` strictly via D-Bus, systemd units, versioned JSON CLI output, and Polkit helper contracts).
 
-## Responsibilities
+## Crate Binaries & Trait Boundary
 
-- Provide a swappable `NetworkBackend` trait defaulting to Debian's `systemd-networkd` + `iwd` stack.
-- Support WireGuard (`.conf` via `wg-quick@`) and OpenVPN (`.ovpn` via `openvpn-client@`) via manual entry or config-file upload through a minimal Polkit helper.
-- Integrate `bluetui` (`bluez`) for Bluetooth device pairing and management.
-- Expose full configuration and status to both `tycho-control` UIs (`ratatui` Control Deck and GTK 4 settings app) with quick access from `bar`.
+- **`tycho-network` (`src/lib.rs`, `src/backend.rs`, `src/vpn.rs`):** Library exporting the swappable `NetworkBackend` trait, the default Debian `SystemdIwdBackend` (`networkctl` + `iwctl` + `bluetoothctl` + `bluetui` slot), and WireGuard/OpenVPN validation, rendering, and profile management helpers.
+- **`tycho-network-ctl` (`src/main.rs`):** Unprivileged CLI emitting versioned JSON (`NETWORK_CONTRACT_VERSION = 1`) for `tycho-control` (`ratatui` Control Deck + GTK 4 settings app) and `bar`:
+  - `status` — emits `NetworkSnapshot` (`version`, `backend`, `links`, `wifi_interface`, `active_ssid`, `bluetooth`).
+  - `wifi scan <IFACE>`, `wifi connect <IFACE> <SSID> [--passphrase-stdin]`, `wifi disconnect <IFACE>`.
+  - `bt status`, `bt power <on|off>`, `bt launch-cmd` (defaults to `bluetui`, overridable via `TYCHO_BLUETOOTH_TUI`).
+  - `vpn list`, `vpn import-file <wireguard|openvpn> <PROFILE> <PATH>`, `vpn import-manual <wireguard|openvpn> <PROFILE> --json-stdin`, `vpn remove <wireguard|openvpn> <PROFILE>`, `vpn <up|down|enable|disable> <wireguard|openvpn> <PROFILE>`.
+  - Supports `--dry-run` to validate inputs locally and emit planned commands as JSON without invoking `pkexec` or exposing private keys/passphrases.
+- **`tycho-network-helper` (`src/bin/tycho-network-helper.rs`):** Minimal, least-privilege Rust Polkit helper invoked via `pkexec /usr/libexec/tycho-network-helper`:
+  - `install <wireguard|openvpn> <PROFILE>` (reads config strictly from stdin; never accepts secrets in argv).
+  - `remove <wireguard|openvpn> <PROFILE>` (best-effort stops/disables unit, then removes `<PROFILE>.conf`).
+  - `service <wireguard|openvpn> <PROFILE> <up|down|enable|disable>` (controls `wg-quick@<PROFILE>.service` or `openvpn-client@<PROFILE>.service`).
+  - `reload-networkd` (reloads `systemd-networkd.service`).
+
+## WireGuard & OpenVPN Security Policy
+
+Both structured manual entry (`WireGuardManualConfig`, `OpenVpnManualConfig`) and config-file upload ingestion enforce strict validation before privilege escalation and again inside `tycho-network-helper`:
+
+- **Profile names:** Restricted to `1..=32` ASCII characters matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$` with `..` forbidden anywhere (blocks path traversal, hidden dotfiles, leading `-`, `/`, `@`, whitespace, and shell metacharacters).
+- **Size cap & encoding:** All uploaded or stdin-provided configs are capped at `64 KiB` (`MAX_VPN_CONFIG_BYTES`), must be valid UTF-8, and must not contain NUL bytes.
+- **Blocked WireGuard hook directives:** `PreUp`, `PostUp`, `PreDown`, and `PostDown` (case-insensitive) are rejected to prevent arbitrary root command execution.
+- **Blocked OpenVPN script/plugin directives:** `script-security`, `up`, `down`, `route-up`, `route-pre-down`, `ipchange`, `client-connect`, `client-disconnect`, `learn-address`, `tls-verify`, `auth-user-pass-verify`, and `plugin` (case-insensitive, outside inline `<...>` blocks) are rejected.
+- **Hardcoded `0o600` install targets & symlink defense:** `tycho-network-helper` hardcodes `/etc/wireguard/<PROFILE>.conf` and `/etc/openvpn/client/<PROFILE>.conf` (no CLI or environment overrides), refuses symlink targets, creates missing directories with `0o700`, and installs profiles atomically via `0o600` temporary files and rename.
+
+Example manual WireGuard JSON payload (using RFC 5737 documentation addresses):
+
+```json
+{
+  "address": "198.51.100.2/32",
+  "private_key": "PLACEHOLDER_PRIVATE_KEY_BASE64",
+  "dns": ["198.51.100.1"],
+  "peer_public_key": "PLACEHOLDER_PUBLIC_KEY_BASE64",
+  "endpoint": "203.0.113.10:51820",
+  "allowed_ips": ["0.0.0.0/0"],
+  "persistent_keepalive": 25
+}
+```
+
+## Polkit & System Install Paths
+
+| Repo File / Artifact | System Install Target |
+|---|---|
+| `target/release/tycho-network-ctl` | `/usr/bin/tycho-network-ctl` |
+| `target/release/tycho-network-helper` | `/usr/libexec/tycho-network-helper` |
+| `polkit/org.tycho.network.policy` | `/usr/share/polkit-1/actions/org.tycho.network.policy` |
+
+`org.tycho.network.policy` defines action `org.tycho.network.manage` with `allow_any=no`, `allow_inactive=no`, `allow_active=auth_admin_keep`, and `org.freedesktop.policykit.exec.path=/usr/libexec/tycho-network-helper`.
+
+## Verification
+
+Run the offline Rust formatting, lint, and unit test gates from `components/network/`:
+
+```bash
+cd components/network
+export CARGO_NET_OFFLINE=true
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
 ## Out of Scope
 

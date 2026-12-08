@@ -1,15 +1,22 @@
 use std::env;
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde::Serialize;
 use tycho_network::{
-    resolve_bluetooth_tui_command, validate_interface_name, validate_passphrase, validate_ssid,
-    BluetoothStatus, NetworkBackend, NetworkError, SystemCommandRunner, SystemdIwdBackend,
-    WifiNetwork, NETWORK_CONTRACT_VERSION,
+    list_vpn_profiles_in_dir, read_vpn_file_capped, read_vpn_reader_capped,
+    render_openvpn_manual_config, render_wireguard_manual_config, resolve_bluetooth_tui_command,
+    validate_interface_name, validate_openvpn_conf, validate_passphrase, validate_ssid,
+    validate_vpn_profile_name, validate_wireguard_conf, BluetoothStatus, CommandRunner,
+    NetworkBackend, NetworkError, OpenVpnManualConfig, SystemCommandRunner, SystemdIwdBackend,
+    VpnKind, VpnServiceAction, WifiNetwork, WireGuardManualConfig, NETWORK_CONTRACT_VERSION,
 };
 
 const BT_TUI_ENV_VAR: &str = "TYCHO_BLUETOOTH_TUI";
+const POLKIT_HELPER_PATH: &str = "/usr/libexec/tycho-network-helper";
+const WIREGUARD_DIR: &str = "/etc/wireguard";
+const OPENVPN_CLIENT_DIR: &str = "/etc/openvpn/client";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliAction {
@@ -30,6 +37,25 @@ enum CliAction {
         powered: bool,
     },
     BtLaunchCmd,
+    VpnList,
+    VpnImportFile {
+        kind: VpnKind,
+        profile: String,
+        path: PathBuf,
+    },
+    VpnImportManual {
+        kind: VpnKind,
+        profile: String,
+    },
+    VpnRemove {
+        kind: VpnKind,
+        profile: String,
+    },
+    VpnService {
+        kind: VpnKind,
+        profile: String,
+        action: VpnServiceAction,
+    },
     Help,
 }
 
@@ -62,6 +88,10 @@ struct ActionStatusPayload<'a> {
     ssid: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     powered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vpn_kind: Option<VpnKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<&'a str>,
     status: &'a str,
 }
 
@@ -78,9 +108,18 @@ struct BtLaunchPayload {
 }
 
 #[derive(Debug, Serialize)]
+struct VpnListPayload {
+    version: u32,
+    wireguard: Vec<String>,
+    openvpn: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct PlannedCommand {
     program: String,
     args: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stdin_redacted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,13 +138,20 @@ fn print_usage() {
 Usage: tycho-network-ctl [OPTIONS] <COMMAND>
 
 Commands:
-  status                                          Print versioned JSON NetworkSnapshot.
-  wifi scan <IFACE>                               Scan and list visible Wi-Fi networks as JSON.
-  wifi connect <IFACE> <SSID> [--passphrase-stdin] Connect to a Wi-Fi network.
-  wifi disconnect <IFACE>                         Disconnect Wi-Fi interface.
-  bt status                                       Print Bluetooth status and TUI slot command as JSON.
-  bt power <on|off>                               Power Bluetooth adapter on or off.
-  bt launch-cmd                                   Print resolved Bluetooth TUI launcher command as JSON.
+  status                                                  Print versioned JSON NetworkSnapshot.
+  wifi scan <IFACE>                                       Scan and list visible Wi-Fi networks as JSON.
+  wifi connect <IFACE> <SSID> [--passphrase-stdin]        Connect to a Wi-Fi network.
+  wifi disconnect <IFACE>                                 Disconnect Wi-Fi interface.
+  bt status                                               Print Bluetooth status and TUI slot command as JSON.
+  bt power <on|off>                                       Power Bluetooth adapter on or off.
+  bt launch-cmd                                           Print resolved Bluetooth TUI launcher command as JSON.
+  vpn list                                                List installed WireGuard and OpenVPN profiles as JSON.
+  vpn import-file <wireguard|openvpn> <PROFILE> <PATH>    Validate and install a VPN config file via Polkit.
+  vpn import-manual <wireguard|openvpn> <PROFILE> --json-stdin
+                                                          Render, validate, and install a manual VPN profile via Polkit.
+  vpn remove <wireguard|openvpn> <PROFILE>                Stop, disable, and remove a VPN profile via Polkit.
+  vpn <up|down|enable|disable> <wireguard|openvpn> <PROFILE>
+                                                          Control a VPN systemd unit via Polkit.
 
 Options:
   --dry-run      Validate inputs and print planned commands as JSON without executing them.
@@ -122,6 +168,7 @@ where
 {
     let mut dry_run = false;
     let mut passphrase_stdin = false;
+    let mut json_stdin = false;
     let mut positionals: Vec<String> = Vec::new();
 
     for arg in args {
@@ -134,6 +181,7 @@ where
             }
             "--dry-run" => dry_run = true,
             "--passphrase-stdin" => passphrase_stdin = true,
+            "--json-stdin" => json_stdin = true,
             other if other.starts_with('-') => {
                 return Err(format!("unknown option `{other}`"));
             }
@@ -151,9 +199,15 @@ where
             if passphrase_stdin {
                 return Err("--passphrase-stdin is only valid with `wifi connect`".to_owned());
             }
+            if json_stdin {
+                return Err("--json-stdin is only valid with `vpn import-manual`".to_owned());
+            }
             CliAction::Status
         }
         "wifi" => {
+            if json_stdin {
+                return Err("--json-stdin is only valid with `vpn import-manual`".to_owned());
+            }
             let Some(sub) = pos.next() else {
                 return Err("missing wifi subcommand (scan|connect|disconnect)".to_owned());
             };
@@ -200,6 +254,9 @@ where
             if passphrase_stdin {
                 return Err("--passphrase-stdin is only valid with `wifi connect`".to_owned());
             }
+            if json_stdin {
+                return Err("--json-stdin is only valid with `vpn import-manual`".to_owned());
+            }
             let Some(sub) = pos.next() else {
                 return Err("missing bt subcommand (status|power|launch-cmd)".to_owned());
             };
@@ -220,6 +277,101 @@ where
                 }
                 "launch-cmd" => CliAction::BtLaunchCmd,
                 other => return Err(format!("unknown bt subcommand `{other}`")),
+            }
+        }
+        "vpn" => {
+            if passphrase_stdin {
+                return Err("--passphrase-stdin is only valid with `wifi connect`".to_owned());
+            }
+            let Some(sub) = pos.next() else {
+                return Err(
+                    "missing vpn subcommand (list|import-file|import-manual|remove|up|down|enable|disable)"
+                        .to_owned(),
+                );
+            };
+            match sub.as_str() {
+                "list" => {
+                    if json_stdin {
+                        return Err(
+                            "--json-stdin is only valid with `vpn import-manual`".to_owned()
+                        );
+                    }
+                    CliAction::VpnList
+                }
+                "import-file" => {
+                    if json_stdin {
+                        return Err(
+                            "--json-stdin is only valid with `vpn import-manual`".to_owned()
+                        );
+                    }
+                    let kind_raw = pos.next().ok_or_else(|| {
+                        "vpn import-file requires <wireguard|openvpn> <PROFILE> <PATH>".to_owned()
+                    })?;
+                    let kind = VpnKind::parse(&kind_raw).map_err(|e| e.to_string())?;
+                    let profile = pos.next().ok_or_else(|| {
+                        "vpn import-file requires <wireguard|openvpn> <PROFILE> <PATH>".to_owned()
+                    })?;
+                    let path = pos.next().ok_or_else(|| {
+                        "vpn import-file requires <wireguard|openvpn> <PROFILE> <PATH>".to_owned()
+                    })?;
+                    CliAction::VpnImportFile {
+                        kind,
+                        profile,
+                        path: PathBuf::from(path),
+                    }
+                }
+                "import-manual" => {
+                    if !json_stdin {
+                        return Err("vpn import-manual requires `--json-stdin`".to_owned());
+                    }
+                    let kind_raw = pos.next().ok_or_else(|| {
+                        "vpn import-manual requires <wireguard|openvpn> <PROFILE> --json-stdin"
+                            .to_owned()
+                    })?;
+                    let kind = VpnKind::parse(&kind_raw).map_err(|e| e.to_string())?;
+                    let profile = pos.next().ok_or_else(|| {
+                        "vpn import-manual requires <wireguard|openvpn> <PROFILE> --json-stdin"
+                            .to_owned()
+                    })?;
+                    CliAction::VpnImportManual { kind, profile }
+                }
+                "remove" => {
+                    if json_stdin {
+                        return Err(
+                            "--json-stdin is only valid with `vpn import-manual`".to_owned()
+                        );
+                    }
+                    let kind_raw = pos.next().ok_or_else(|| {
+                        "vpn remove requires <wireguard|openvpn> <PROFILE>".to_owned()
+                    })?;
+                    let kind = VpnKind::parse(&kind_raw).map_err(|e| e.to_string())?;
+                    let profile = pos.next().ok_or_else(|| {
+                        "vpn remove requires <wireguard|openvpn> <PROFILE>".to_owned()
+                    })?;
+                    CliAction::VpnRemove { kind, profile }
+                }
+                "up" | "down" | "enable" | "disable" => {
+                    if json_stdin {
+                        return Err(
+                            "--json-stdin is only valid with `vpn import-manual`".to_owned()
+                        );
+                    }
+                    let svc_action =
+                        VpnServiceAction::parse_control(&sub).map_err(|e| e.to_string())?;
+                    let kind_raw = pos.next().ok_or_else(|| {
+                        format!("vpn {sub} requires <wireguard|openvpn> <PROFILE>")
+                    })?;
+                    let kind = VpnKind::parse(&kind_raw).map_err(|e| e.to_string())?;
+                    let profile = pos.next().ok_or_else(|| {
+                        format!("vpn {sub} requires <wireguard|openvpn> <PROFILE>")
+                    })?;
+                    CliAction::VpnService {
+                        kind,
+                        profile,
+                        action: svc_action,
+                    }
+                }
+                other => return Err(format!("unknown vpn subcommand `{other}`")),
             }
         }
         other => return Err(format!("unknown command `{other}`")),
@@ -253,6 +405,53 @@ fn read_bt_tui_override() -> Result<Option<String>, NetworkError> {
     }
 }
 
+fn prepare_vpn_file_config(kind: VpnKind, path: &Path) -> Result<String, NetworkError> {
+    let raw = read_vpn_file_capped(path)?;
+    match kind {
+        VpnKind::WireGuard => validate_wireguard_conf(&raw)?,
+        VpnKind::OpenVpn => validate_openvpn_conf(&raw)?,
+    }
+    Ok(raw)
+}
+
+fn prepare_vpn_manual_config<R: Read>(kind: VpnKind, reader: R) -> Result<String, NetworkError> {
+    let raw_json = read_vpn_reader_capped(reader)?;
+    match kind {
+        VpnKind::WireGuard => {
+            let cfg: WireGuardManualConfig = serde_json::from_str(&raw_json).map_err(|err| {
+                NetworkError::ParseError(format!("invalid WireGuard manual JSON: {err}"))
+            })?;
+            render_wireguard_manual_config(&cfg)
+        }
+        VpnKind::OpenVpn => {
+            let cfg: OpenVpnManualConfig = serde_json::from_str(&raw_json).map_err(|err| {
+                NetworkError::ParseError(format!("invalid OpenVPN manual JSON: {err}"))
+            })?;
+            render_openvpn_manual_config(&cfg)
+        }
+    }
+}
+
+fn run_polkit_helper(
+    runner: &dyn CommandRunner,
+    helper_args: &[&str],
+    stdin: Option<&[u8]>,
+) -> Result<(), NetworkError> {
+    let mut args = Vec::with_capacity(helper_args.len() + 1);
+    args.push(POLKIT_HELPER_PATH);
+    args.extend_from_slice(helper_args);
+
+    let output = runner.run("pkexec", &args, stdin)?;
+    if output.status_code != 0 {
+        return Err(NetworkError::CommandFailed {
+            command: format!("pkexec {}", args.join(" ")),
+            code: Some(output.status_code),
+            stderr: output.stderr.trim().to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn build_dry_run_payload(
     action: &CliAction,
     bt_override: Option<&str>,
@@ -273,14 +472,17 @@ fn build_dry_run_payload(
                             "--no-legend".to_owned(),
                             "--no-pager".to_owned(),
                         ],
+                        stdin_redacted: None,
                     },
                     PlannedCommand {
                         program: "bluetoothctl".to_owned(),
                         args: vec!["show".to_owned()],
+                        stdin_redacted: None,
                     },
                     PlannedCommand {
                         program: "bluetoothctl".to_owned(),
                         args: vec!["devices".to_owned(), "Connected".to_owned()],
+                        stdin_redacted: None,
                     },
                 ],
                 tui_command: Some(tui_command),
@@ -296,6 +498,7 @@ fn build_dry_run_payload(
                     PlannedCommand {
                         program: "iwctl".to_owned(),
                         args: vec!["station".to_owned(), iface.clone(), "scan".to_owned()],
+                        stdin_redacted: None,
                     },
                     PlannedCommand {
                         program: "iwctl".to_owned(),
@@ -304,6 +507,7 @@ fn build_dry_run_payload(
                             iface.clone(),
                             "get-networks".to_owned(),
                         ],
+                        stdin_redacted: None,
                     },
                 ],
                 tui_command: None,
@@ -330,6 +534,7 @@ fn build_dry_run_payload(
                 commands: vec![PlannedCommand {
                     program: "iwctl".to_owned(),
                     args,
+                    stdin_redacted: None,
                 }],
                 tui_command: None,
             })
@@ -343,6 +548,7 @@ fn build_dry_run_payload(
                 commands: vec![PlannedCommand {
                     program: "iwctl".to_owned(),
                     args: vec!["station".to_owned(), iface.clone(), "disconnect".to_owned()],
+                    stdin_redacted: None,
                 }],
                 tui_command: None,
             })
@@ -357,10 +563,12 @@ fn build_dry_run_payload(
                     PlannedCommand {
                         program: "bluetoothctl".to_owned(),
                         args: vec!["show".to_owned()],
+                        stdin_redacted: None,
                     },
                     PlannedCommand {
                         program: "bluetoothctl".to_owned(),
                         args: vec!["devices".to_owned(), "Connected".to_owned()],
+                        stdin_redacted: None,
                     },
                 ],
                 tui_command: Some(tui_command),
@@ -376,6 +584,7 @@ fn build_dry_run_payload(
                     "power".to_owned(),
                     if *powered { "on" } else { "off" }.to_owned(),
                 ],
+                stdin_redacted: None,
             }],
             tui_command: None,
         }),
@@ -387,6 +596,94 @@ fn build_dry_run_payload(
                 action: "bt_launch_cmd".to_owned(),
                 commands: Vec::new(),
                 tui_command: Some(tui_command),
+            })
+        }
+        CliAction::VpnList => Ok(DryRunPayload {
+            version: NETWORK_CONTRACT_VERSION,
+            dry_run: true,
+            action: "vpn_list".to_owned(),
+            commands: Vec::new(),
+            tui_command: None,
+        }),
+        CliAction::VpnImportFile { kind, profile, .. } => {
+            validate_vpn_profile_name(profile)?;
+            Ok(DryRunPayload {
+                version: NETWORK_CONTRACT_VERSION,
+                dry_run: true,
+                action: "vpn_import_file".to_owned(),
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_owned(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_owned(),
+                        "install".to_owned(),
+                        kind.as_str().to_owned(),
+                        profile.clone(),
+                    ],
+                    stdin_redacted: Some(true),
+                }],
+                tui_command: None,
+            })
+        }
+        CliAction::VpnImportManual { kind, profile } => {
+            validate_vpn_profile_name(profile)?;
+            Ok(DryRunPayload {
+                version: NETWORK_CONTRACT_VERSION,
+                dry_run: true,
+                action: "vpn_import_manual".to_owned(),
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_owned(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_owned(),
+                        "install".to_owned(),
+                        kind.as_str().to_owned(),
+                        profile.clone(),
+                    ],
+                    stdin_redacted: Some(true),
+                }],
+                tui_command: None,
+            })
+        }
+        CliAction::VpnRemove { kind, profile } => {
+            validate_vpn_profile_name(profile)?;
+            Ok(DryRunPayload {
+                version: NETWORK_CONTRACT_VERSION,
+                dry_run: true,
+                action: "vpn_remove".to_owned(),
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_owned(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_owned(),
+                        "remove".to_owned(),
+                        kind.as_str().to_owned(),
+                        profile.clone(),
+                    ],
+                    stdin_redacted: None,
+                }],
+                tui_command: None,
+            })
+        }
+        CliAction::VpnService {
+            kind,
+            profile,
+            action: svc_action,
+        } => {
+            validate_vpn_profile_name(profile)?;
+            Ok(DryRunPayload {
+                version: NETWORK_CONTRACT_VERSION,
+                dry_run: true,
+                action: format!("vpn_{}", svc_action.as_str()),
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_owned(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_owned(),
+                        "service".to_owned(),
+                        kind.as_str().to_owned(),
+                        profile.clone(),
+                        svc_action.as_str().to_owned(),
+                    ],
+                    stdin_redacted: None,
+                }],
+                tui_command: None,
             })
         }
         CliAction::Help => unreachable!(),
@@ -442,6 +739,32 @@ fn main() -> ExitCode {
         _ => None,
     };
 
+    let validated_vpn_config = match &opts.action {
+        CliAction::VpnImportFile {
+            kind,
+            profile,
+            path,
+        } => {
+            if let Err(err) = validate_vpn_profile_name(profile) {
+                return emit_error(&err.to_string());
+            }
+            match prepare_vpn_file_config(*kind, path) {
+                Ok(raw) => Some(raw),
+                Err(err) => return emit_error(&err.to_string()),
+            }
+        }
+        CliAction::VpnImportManual { kind, profile } => {
+            if let Err(err) = validate_vpn_profile_name(profile) {
+                return emit_error(&err.to_string());
+            }
+            match prepare_vpn_manual_config(*kind, io::stdin()) {
+                Ok(rendered) => Some(rendered),
+                Err(err) => return emit_error(&err.to_string()),
+            }
+        }
+        _ => None,
+    };
+
     if opts.dry_run {
         return match build_dry_run_payload(
             &opts.action,
@@ -477,6 +800,8 @@ fn main() -> ExitCode {
                     interface: Some(&iface),
                     ssid: Some(&ssid),
                     powered: None,
+                    vpn_kind: None,
+                    profile: None,
                     status: "ok",
                 }),
                 Err(err) => emit_error(&err.to_string()),
@@ -489,6 +814,8 @@ fn main() -> ExitCode {
                 interface: Some(&iface),
                 ssid: None,
                 powered: None,
+                vpn_kind: None,
+                profile: None,
                 status: "ok",
             }),
             Err(err) => emit_error(&err.to_string()),
@@ -507,6 +834,8 @@ fn main() -> ExitCode {
                 interface: None,
                 ssid: None,
                 powered: Some(powered),
+                vpn_kind: None,
+                profile: None,
                 status: "ok",
             }),
             Err(err) => emit_error(&err.to_string()),
@@ -518,6 +847,114 @@ fn main() -> ExitCode {
             }),
             Err(err) => emit_error(&err.to_string()),
         },
+        CliAction::VpnList => {
+            let wireguard =
+                match list_vpn_profiles_in_dir(Path::new(WIREGUARD_DIR), VpnKind::WireGuard) {
+                    Ok(list) => list,
+                    Err(err) => return emit_error(&err.to_string()),
+                };
+            let openvpn =
+                match list_vpn_profiles_in_dir(Path::new(OPENVPN_CLIENT_DIR), VpnKind::OpenVpn) {
+                    Ok(list) => list,
+                    Err(err) => return emit_error(&err.to_string()),
+                };
+            emit_json(&VpnListPayload {
+                version: NETWORK_CONTRACT_VERSION,
+                wireguard,
+                openvpn,
+            })
+        }
+        CliAction::VpnImportFile { kind, profile, .. } => {
+            let Some(raw) = validated_vpn_config else {
+                return emit_error("internal error: missing validated VPN config");
+            };
+            match run_polkit_helper(
+                &runner,
+                &["install", kind.as_str(), &profile],
+                Some(raw.as_bytes()),
+            ) {
+                Ok(()) => emit_json(&ActionStatusPayload {
+                    version: NETWORK_CONTRACT_VERSION,
+                    action: "vpn_import_file",
+                    interface: None,
+                    ssid: None,
+                    powered: None,
+                    vpn_kind: Some(kind),
+                    profile: Some(&profile),
+                    status: "ok",
+                }),
+                Err(err) => emit_error(&err.to_string()),
+            }
+        }
+        CliAction::VpnImportManual { kind, profile } => {
+            let Some(rendered) = validated_vpn_config else {
+                return emit_error("internal error: missing rendered VPN config");
+            };
+            match run_polkit_helper(
+                &runner,
+                &["install", kind.as_str(), &profile],
+                Some(rendered.as_bytes()),
+            ) {
+                Ok(()) => emit_json(&ActionStatusPayload {
+                    version: NETWORK_CONTRACT_VERSION,
+                    action: "vpn_import_manual",
+                    interface: None,
+                    ssid: None,
+                    powered: None,
+                    vpn_kind: Some(kind),
+                    profile: Some(&profile),
+                    status: "ok",
+                }),
+                Err(err) => emit_error(&err.to_string()),
+            }
+        }
+        CliAction::VpnRemove { kind, profile } => {
+            if let Err(err) = validate_vpn_profile_name(&profile) {
+                return emit_error(&err.to_string());
+            }
+            match run_polkit_helper(&runner, &["remove", kind.as_str(), &profile], None) {
+                Ok(()) => emit_json(&ActionStatusPayload {
+                    version: NETWORK_CONTRACT_VERSION,
+                    action: "vpn_remove",
+                    interface: None,
+                    ssid: None,
+                    powered: None,
+                    vpn_kind: Some(kind),
+                    profile: Some(&profile),
+                    status: "ok",
+                }),
+                Err(err) => emit_error(&err.to_string()),
+            }
+        }
+        CliAction::VpnService {
+            kind,
+            profile,
+            action: svc_action,
+        } => {
+            if let Err(err) = validate_vpn_profile_name(&profile) {
+                return emit_error(&err.to_string());
+            }
+            match run_polkit_helper(
+                &runner,
+                &["service", kind.as_str(), &profile, svc_action.as_str()],
+                None,
+            ) {
+                Ok(()) => {
+                    let action_name = format!("vpn_{}", svc_action.as_str());
+                    emit_json(&ActionStatusPayload {
+                        version: NETWORK_CONTRACT_VERSION,
+                        action: &action_name,
+                        interface: None,
+                        ssid: None,
+                        powered: None,
+                        vpn_kind: Some(kind),
+                        profile: Some(&profile),
+                        status: "ok",
+                    })
+                }
+                Err(err) => emit_error(&err.to_string()),
+            }
+        }
         CliAction::Help => unreachable!(),
     }
 }
@@ -581,6 +1018,71 @@ mod tests {
                 dry_run: false,
             }
         );
+        assert_eq!(
+            parse_args(s(&["vpn", "list"])).unwrap(),
+            CliOptions {
+                action: CliAction::VpnList,
+                dry_run: false,
+            }
+        );
+        assert_eq!(
+            parse_args(s(&[
+                "vpn",
+                "import-file",
+                "wireguard",
+                "office",
+                "/tmp/office.conf",
+                "--dry-run",
+            ]))
+            .unwrap(),
+            CliOptions {
+                action: CliAction::VpnImportFile {
+                    kind: VpnKind::WireGuard,
+                    profile: "office".to_owned(),
+                    path: PathBuf::from("/tmp/office.conf"),
+                },
+                dry_run: true,
+            }
+        );
+        assert_eq!(
+            parse_args(s(&[
+                "vpn",
+                "import-manual",
+                "openvpn",
+                "corp",
+                "--json-stdin",
+            ]))
+            .unwrap(),
+            CliOptions {
+                action: CliAction::VpnImportManual {
+                    kind: VpnKind::OpenVpn,
+                    profile: "corp".to_owned(),
+                },
+                dry_run: false,
+            }
+        );
+        assert_eq!(
+            parse_args(s(&["vpn", "up", "wireguard", "office"])).unwrap(),
+            CliOptions {
+                action: CliAction::VpnService {
+                    kind: VpnKind::WireGuard,
+                    profile: "office".to_owned(),
+                    action: VpnServiceAction::Up,
+                },
+                dry_run: false,
+            }
+        );
+        assert_eq!(
+            parse_args(s(&["vpn", "remove", "openvpn", "corp"])).unwrap(),
+            CliOptions {
+                action: CliAction::VpnRemove {
+                    kind: VpnKind::OpenVpn,
+                    profile: "corp".to_owned(),
+                },
+                dry_run: false,
+            }
+        );
+        assert!(parse_args(s(&["vpn", "import-manual", "wireguard", "office"])).is_err());
     }
 
     #[test]
@@ -607,5 +1109,28 @@ mod tests {
             false,
         );
         assert!(bad_iface.is_err());
+
+        let vpn_plan = build_dry_run_payload(
+            &CliAction::VpnImportManual {
+                kind: VpnKind::WireGuard,
+                profile: "office".to_owned(),
+            },
+            None,
+            false,
+        )
+        .expect("valid vpn dry-run plan");
+        let vpn_json = serde_json::to_string(&vpn_plan).unwrap();
+        assert!(vpn_json.contains(POLKIT_HELPER_PATH));
+        assert!(vpn_json.contains("\"stdin_redacted\":true"));
+
+        let bad_profile = build_dry_run_payload(
+            &CliAction::VpnRemove {
+                kind: VpnKind::WireGuard,
+                profile: "../escape".to_owned(),
+            },
+            None,
+            false,
+        );
+        assert!(bad_profile.is_err());
     }
 }

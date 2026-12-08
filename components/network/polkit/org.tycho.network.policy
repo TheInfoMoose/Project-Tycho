@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Project-Tycho</vendor>
+  <vendor_url>https://example.com/project-tycho</vendor_url>
+
+  <action id="org.tycho.network.manage">
+    <description>Manage Project-Tycho VPN profiles and systemd-networkd configuration</description>
+    <message>Authentication is required to manage VPN profiles and network services</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/tycho-network-helper</annotate>
+  </action>
+</policyconfig>

@@ -5,11 +5,19 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod backend;
+pub mod vpn;
 
 pub use backend::{
     parse_bluetoothctl_devices, parse_bluetoothctl_show, parse_iwctl_get_networks,
     parse_networkctl_list, resolve_bluetooth_tui_command, validate_interface_name,
     validate_passphrase, validate_ssid, NetworkBackend, SystemdIwdBackend,
+};
+pub use vpn::{
+    control_vpn_service, install_vpn_profile_in_dir, list_vpn_profiles_in_dir,
+    read_vpn_file_capped, read_vpn_reader_capped, remove_vpn_profile_in_dir,
+    render_openvpn_manual_config, render_wireguard_manual_config, validate_openvpn_conf,
+    validate_vpn_profile_name, validate_wireguard_conf, OpenVpnManualConfig, VpnKind,
+    VpnServiceAction, WireGuardManualConfig, MAX_VPN_CONFIG_BYTES,
 };
 
 /// Version of the JSON network status contract emitted by `tycho-network-ctl`.
