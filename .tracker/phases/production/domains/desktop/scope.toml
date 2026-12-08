@@ -407,7 +407,7 @@ created_at = "2026-12-08T14:19:34Z"
 [[items.tasks]]
 id = "TASK-0133"
 title = "Implement standalone components/bar core crate (tycho-bar lib: BarConfig, BarSnapshot, tycho-compositor IPC + audio/network/power/slot bridge, narrow/long-text formatting, and built-in D-Bus org.kde.StatusNotifierWatcher / SNI registry via zbus) (FEAT-0002, TASK-0001)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T20:39:41Z"
 

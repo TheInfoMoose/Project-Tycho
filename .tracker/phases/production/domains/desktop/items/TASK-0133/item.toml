@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0133"
 type = "task"
 title = "Implement standalone components/bar core crate (tycho-bar lib: BarConfig, BarSnapshot, tycho-compositor IPC + audio/network/power/slot bridge, narrow/long-text formatting, and built-in D-Bus org.kde.StatusNotifierWatcher / SNI registry via zbus) (FEAT-0002, TASK-0001)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T20:39:41Z"
-updated_at = "2026-12-08T20:39:41Z"
+updated_at = "2026-12-08T22:20:44Z"
 source_ref = "STEP 4T"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 7
 iteration_count = 1
+last_timer_session = "TASK-0133@2026-12-08T22:12:50Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "cc6f59b"
+summary = "STEP 4T: Implement `components/bar` Core Crate (Compositor IPC, Telemetry Bridge, Layout Formatting & D-Bus SNI Watcher) (phased check PASS)"
