@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho declarative slot launcher.
+# Resolves [slots.<id>] from slots.toml without eval or Python and executes
+# (or prints with --dry-run) the configured application or TUI companion.
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DEFAULT_FALLBACK_SLOTS="$SCRIPT_DIR/../config/slots.toml"
+
+usage() {
+    cat <<'EOF'
+Usage: tycho-slot-launch [--slots-file <PATH>] [--dry-run] [--in-terminal] <SLOT_ID> [-- <EXTRA_ARGS>...]
+
+Resolves <SLOT_ID> from a tycho-control compatible slots.toml file and launches
+the configured command (or prints the resolved argv under --dry-run).
+
+Options:
+  --slots-file <PATH>  Explicit path to slots.toml (overrides env and defaults)
+  --dry-run            Print the resolved command line without executing
+  --in-terminal        Launch the slot inside the configured `terminal` slot (`<terminal> -e ...`)
+  -h, --help           Show this help message and exit 0
+
+Slots file precedence:
+  1. --slots-file <PATH>
+  2. $TYCHO_SLOTS_FILE
+  3. ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/slots.toml
+  4. /etc/tycho/slots.toml
+  5. <script_dir>/../config/slots.toml
+EOF
+}
+
+SLOTS_FILE_ARG=""
+DRY_RUN=0
+IN_TERMINAL=0
+SLOT_ID=""
+EXTRA_ARGS=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --slots-file)
+            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                echo "tycho-slot-launch: --slots-file requires a path argument" >&2
+                exit 2
+            fi
+            SLOTS_FILE_ARG="$2"
+            shift 2
+            ;;
+        --slots-file=*)
+            SLOTS_FILE_ARG="${1#--slots-file=}"
+            if [[ -z "$SLOTS_FILE_ARG" ]]; then
+                echo "tycho-slot-launch: --slots-file requires a path argument" >&2
+                exit 2
+            fi
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --in-terminal)
+            IN_TERMINAL=1
+            shift
+            ;;
+        --)
+            shift
+            while [[ $# -gt 0 ]]; do
+                EXTRA_ARGS+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            echo "tycho-slot-launch: unrecognized option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+        *)
+            if [[ -z "$SLOT_ID" ]]; then
+                SLOT_ID="$1"
+                shift
+            else
+                echo "tycho-slot-launch: unexpected positional argument '$1' (use '--' before extra args)" >&2
+                usage >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+if [[ -z "$SLOT_ID" ]]; then
+    echo "tycho-slot-launch: missing <SLOT_ID>" >&2
+    usage >&2
+    exit 2
+fi
+
+if [[ ! "$SLOT_ID" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+    echo "tycho-slot-launch: invalid slot ID '$SLOT_ID'" >&2
+    exit 2
+fi
+
+resolve_slots_file() {
+    if [[ -n "$SLOTS_FILE_ARG" ]]; then
+        printf '%s\n' "$SLOTS_FILE_ARG"
+        return 0
+    fi
+    if [[ -n "${TYCHO_SLOTS_FILE:-}" ]]; then
+        printf '%s\n' "$TYCHO_SLOTS_FILE"
+        return 0
+    fi
+
+    local xdg_cfg="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
+    if [[ -n "$xdg_cfg" && -f "$xdg_cfg/tycho/slots.toml" ]]; then
+        printf '%s\n' "$xdg_cfg/tycho/slots.toml"
+        return 0
+    fi
+    if [[ -f "/etc/tycho/slots.toml" ]]; then
+        printf '%s\n' "/etc/tycho/slots.toml"
+        return 0
+    fi
+    printf '%s\n' "$DEFAULT_FALLBACK_SLOTS"
+}
+
+SLOTS_FILE="$(resolve_slots_file)"
+if [[ ! -f "$SLOTS_FILE" || ! -r "$SLOTS_FILE" ]]; then
+    echo "tycho-slot-launch: slots file not found or unreadable: $SLOTS_FILE" >&2
+    exit 2
+fi
+
+# Extract `command = "..."` for a given [slots.<id>] table without eval.
+parse_slot_command() {
+    local file="$1"
+    local target_id="$2"
+    awk -v target="$target_id" '
+        BEGIN { in_section = 0; found = 0 }
+        /^[[:space:]]*\[/ {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            sub(/[[:space:]]*(#.*)?$/, "", line)
+            if (line == "[slots." target "]") {
+                in_section = 1
+            } else {
+                in_section = 0
+            }
+            next
+        }
+        in_section {
+            if ($0 ~ /^[[:space:]]*command[[:space:]]*=/) {
+                val = $0
+                sub(/^[[:space:]]*command[[:space:]]*=[[:space:]]*/, "", val)
+                if (val ~ /^"[^"]*"([[:space:]]*(#.*)?)?$/) {
+                    sub(/^"/, "", val)
+                    sub(/"([[:space:]]*(#.*)?)?$/, "", val)
+                    print val
+                    found = 1
+                    exit 0
+                }
+            }
+        }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }
+    ' "$file"
+}
+
+SLOT_CMD="$(parse_slot_command "$SLOTS_FILE" "$SLOT_ID" || true)"
+if [[ -z "$SLOT_CMD" ]]; then
+    echo "tycho-slot-launch: unknown or unconfigured slot '$SLOT_ID' in $SLOTS_FILE" >&2
+    exit 2
+fi
+
+ARGV=()
+if [[ "$IN_TERMINAL" -eq 1 ]]; then
+    TERM_CMD="$(parse_slot_command "$SLOTS_FILE" "terminal" || true)"
+    if [[ -z "$TERM_CMD" ]]; then
+        echo "tycho-slot-launch: --in-terminal requires a configured 'terminal' slot in $SLOTS_FILE" >&2
+        exit 2
+    fi
+    ARGV+=("$TERM_CMD" "-e" "$SLOT_CMD")
+else
+    ARGV+=("$SLOT_CMD")
+fi
+
+if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
+    ARGV+=("${EXTRA_ARGS[@]}")
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf '%s' "${ARGV[0]}"
+    if [[ "${#ARGV[@]}" -gt 1 ]]; then
+        for arg in "${ARGV[@]:1}"; do
+            printf ' %s' "$arg"
+        done
+    fi
+    printf '\n'
+    exit 0
+fi
+
+if ! command -v "${ARGV[0]}" >/dev/null 2>&1; then
+    echo "tycho-slot-launch: command not found: ${ARGV[0]}" >&2
+    exit 127
+fi
+
+exec "${ARGV[@]}"

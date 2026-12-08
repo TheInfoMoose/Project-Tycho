@@ -15,7 +15,7 @@ Provides unified Wayland-native toolkit environment configuration, optional XWay
   - `GTK_THEME` (default `Adwaita-dark`)
 - **Dark-Mode & Zero-Animation Portal Settings:** Applies `org.gnome.desktop.interface` keys via `gsettings` (`color-scheme=prefer-dark`, `cursor-theme`, `cursor-size`, `gtk-theme`, and `enable-animations=false` to match Tycho's instant-snap policy) for `xdg-desktop-portal-gtk` and GTK/libadwaita clients.
 - **Fontconfig Fallback Stack (`60-tycho-fonts.conf`):** Configures `sans-serif` (`Noto Sans`, `DejaVu Sans`), `serif` (`Noto Serif`, `DejaVu Serif`), and `monospace` (`JetBrains Mono`, `DejaVu Sans Mono`) preference lists with RGB subpixel antialiasing and slight hinting (`hintslight`).
-- **Desktop-Scoped MIME Defaults (`tycho-mimeapps.list`):** Provides `/etc/xdg/tycho-mimeapps.list`, matched automatically by `xdg-mime`, GLib, and Qt when `XDG_CURRENT_DESKTOP=Tycho`. Per-user overrides in `${XDG_CONFIG_HOME:-~/.config}/mimeapps.list` take precedence.
+- **Desktop-Scoped MIME Defaults (`tycho-mimeapps.list`):** Provides `/etc/xdg/tycho-mimeapps.list`, matched automatically by `xdg-mime`, GLib, and Qt when `XDG_CURRENT_DESKTOP=Tycho`. Web links (`text/html`, `x-scheme-handler/http`, `x-scheme-handler/https`) default to `chromium.desktop` primary (aligned with `tui-suite` / D10) with `firefox.desktop` retained as fallback. Per-user overrides in `${XDG_CONFIG_HOME:-~/.config}/mimeapps.list` take precedence.
 
 ## Configuration Precedence
 

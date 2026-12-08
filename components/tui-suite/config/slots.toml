@@ -1,0 +1,65 @@
+# Project-Tycho Phase 4 Default App & TUI Companion Slots
+#
+# Install target: /etc/tycho/slots.toml
+# Per-user overrides live in ${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml
+# and are managed declaratively via `tycho-control slots set ...`.
+#
+# Schema matches `tycho_control::SlotRegistry` (version = 1).
+
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "rio"
+args = []
+description = "Default GPU-accelerated terminal emulator (D10)"
+
+[slots.browser]
+id = "browser"
+category = "app"
+command = "chromium"
+args = []
+description = "Default Debian Wayland web browser (swappable to ungoogled-chromium in NovOS, D10)"
+
+[slots.file_manager]
+id = "file_manager"
+category = "app"
+command = "yazi"
+args = []
+description = "Temporary Phase 4 file manager slot (superseded by tycho-files in Phase 5A, D10)"
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+description = "System resource monitor TUI (D9)"
+
+[slots.bluetooth]
+id = "bluetooth"
+category = "tui_suite"
+command = "bluetui"
+args = []
+description = "Bluetooth management TUI over bluez (D7)"
+
+[slots.mixer]
+id = "mixer"
+category = "tui_suite"
+command = "wiremix"
+args = []
+description = "PipeWire/WirePlumber audio mixer TUI"
+
+[slots.git_tui]
+id = "git_tui"
+category = "tui_suite"
+command = "lazygit"
+args = []
+description = "Git repository management TUI"
+
+[slots.editor]
+id = "editor"
+category = "tui_suite"
+command = "nvim"
+args = []
+description = "Terminal text editor"

@@ -7,9 +7,9 @@
 # take precedence over this system-wide desktop list.
 
 [Default Applications]
-text/html=firefox.desktop;chromium.desktop;
-x-scheme-handler/http=firefox.desktop;chromium.desktop;
-x-scheme-handler/https=firefox.desktop;chromium.desktop;
+text/html=chromium.desktop;firefox.desktop;
+x-scheme-handler/http=chromium.desktop;firefox.desktop;
+x-scheme-handler/https=chromium.desktop;firefox.desktop;
 inode/directory=org.gnome.Nautilus.desktop;thunar.desktop;
 application/pdf=org.gnome.Evince.desktop;org.pwmt.zathura.desktop;
 image/png=org.gnome.Loupe.desktop;imv.desktop;

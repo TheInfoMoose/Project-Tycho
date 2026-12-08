@@ -120,6 +120,9 @@ for mime_key in \
     'text/plain'; do
     grep -qE "^${mime_key}=[^[:space:]]+\.desktop;" "$MIME_FILE" || fail "missing or invalid MIME default for $mime_key"
 done
+for web_mime in 'text/html' 'x-scheme-handler/http' 'x-scheme-handler/https'; do
+    grep -qE "^${web_mime}=chromium\.desktop;" "$MIME_FILE" || fail "expected chromium.desktop primary handler for $web_mime"
+done
 pass "tycho-mimeapps.list validated"
 
 # 5. Validate 60-tycho-fonts.conf XML structure (and xmllint when installed)
