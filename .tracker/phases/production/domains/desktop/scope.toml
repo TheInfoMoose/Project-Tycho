@@ -281,7 +281,7 @@ created_at = "2026-12-08T03:20:48Z"
 [[items.tasks]]
 id = "TASK-0111"
 title = "Wire DRM/KMS per-output Adaptive Sync detection (vrr_supported/use_vrr), resolve_target_vrr_enabled, async-flip driver capability probing (AtomicASyncPageFlip/ASyncPageFlip), --outputs-config <PATH> CLI loading across backends, and live IPC VRR/tearing state sync in tycho-compositor (D9, Carbon escalation candidate)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
 
