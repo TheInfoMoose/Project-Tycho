@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0082"
+type = "bug"
+title = "tycho-compositor: DRM hotplug loses per-connector VRR/tearing profile, unlisted connector falls back to first profile, disconnect keeps stale telemetry"
+status = "pending"
+severity = "low"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-08T03:54:12Z"
+updated_at = "2026-12-08T03:54:31Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

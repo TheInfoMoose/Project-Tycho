@@ -62,4 +62,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0076"
 title = "session-entry: is_process_alive regresses EPERM handling under Linux /proc hidepid=2"
-status = "pending"
+status = "complete"

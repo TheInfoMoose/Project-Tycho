@@ -2,11 +2,11 @@
 id = "BUG-0073"
 type = "bug"
 title = "screenshot-capture: record stop deletes PID file and exits 0 while recorder is still alive"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "screenshot-capture"
 created_at = "2026-12-08T03:07:30Z"
-updated_at = "2026-12-08T03:08:34Z"
+updated_at = "2026-12-08T03:55:23Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "9200505"
+summary = "Resolved in STEP 3AB (Phase 3E): record stop preserves PID file and exits 1 when recorder ignores SIGINT"

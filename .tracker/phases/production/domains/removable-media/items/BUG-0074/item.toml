@@ -2,11 +2,11 @@
 id = "BUG-0074"
 type = "bug"
 title = "removable-media: validate_block_dev rejects colons in /dev/disk/by-id and /dev/disk/by-path paths"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "removable-media"
 created_at = "2026-12-08T03:08:01Z"
-updated_at = "2026-12-08T03:08:34Z"
+updated_at = "2026-12-08T03:55:24Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "9200505"
+summary = "Resolved in STEP 3AB (Phase 3E): validate_block_dev accepts colon and plus in /dev/disk/by-id and by-path"

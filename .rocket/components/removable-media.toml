@@ -36,4 +36,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0074"
 title = "removable-media: validate_block_dev rejects colons in /dev/disk/by-id and /dev/disk/by-path paths"
-status = "pending"
+status = "complete"

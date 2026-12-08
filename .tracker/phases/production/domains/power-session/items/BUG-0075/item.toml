@@ -2,11 +2,11 @@
 id = "BUG-0075"
 type = "bug"
 title = "power-session: run_power_menu omits gdk::Display::flush/sync before deferred action execution"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "power-session"
 created_at = "2026-12-08T03:08:17Z"
-updated_at = "2026-12-08T03:08:34Z"
+updated_at = "2026-12-08T03:55:25Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "9200505"
+summary = "Resolved in STEP 3AA (Phase 3E): run_power_menu drains GMainContext and calls gdk::Display::sync() before deferred actions"

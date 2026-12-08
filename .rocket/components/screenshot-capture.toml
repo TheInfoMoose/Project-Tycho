@@ -38,7 +38,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0073"
 title = "screenshot-capture: record stop deletes PID file and exits 0 while recorder is still alive"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0106"

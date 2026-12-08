@@ -116,7 +116,7 @@ path = "domains/system-tray"
 
 [[scopes.manifest]]
 id = "removable-media"
-type = "custom"
+type = "rust_crate"
 path = "domains/removable-media"
 
 [[scopes.manifest]]

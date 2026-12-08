@@ -26,14 +26,14 @@ created_at = "2026-12-08T00:34:58Z"
 [[items.bugs]]
 id = "BUG-0072"
 title = "power-session: --key power-profile-cycle --dry-run mutates live platform_profile sysfs file"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:06:31Z"
 
 [[items.bugs]]
 id = "BUG-0075"
 title = "power-session: run_power_menu omits gdk::Display::flush/sync before deferred action execution"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:08:17Z"
 

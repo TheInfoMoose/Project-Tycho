@@ -133,6 +133,16 @@ title = "Unset active pointer ClickGrab before clearing pointer focus on ext-ses
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0079"
+title = "tycho-compositor: sync_vrr_and_tearing retries failing use_vrr and spams warn logs on every DRM loop tick"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0080"
+title = "tycho-compositor: poll_ipc mutates tearing_active without broadcasting IpcEvent::OutputsChanged"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
 status = "pending"

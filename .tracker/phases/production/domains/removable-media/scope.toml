@@ -11,7 +11,7 @@ bound_component = "removable-media"
 [[items.bugs]]
 id = "BUG-0074"
 title = "removable-media: validate_block_dev rejects colons in /dev/disk/by-id and /dev/disk/by-path paths"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:08:01Z"
 

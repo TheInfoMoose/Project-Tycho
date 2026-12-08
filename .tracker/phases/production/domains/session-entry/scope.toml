@@ -33,7 +33,7 @@ created_at = "2026-12-08T00:34:55Z"
 [[items.bugs]]
 id = "BUG-0076"
 title = "session-entry: is_process_alive regresses EPERM handling under Linux /proc hidepid=2"
-status = "pending"
+status = "closed"
 severity = "low"
 created_at = "2026-12-08T03:08:17Z"
 

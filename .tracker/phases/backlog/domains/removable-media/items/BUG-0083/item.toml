@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0083"
+type = "bug"
+title = "removable-media: usage help and README still document old /dev regex without colon or plus"
+status = "pending"
+severity = "low"
+scope_ref = "removable-media"
+created_at = "2026-12-08T03:54:13Z"
+updated_at = "2026-12-08T03:54:32Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
