@@ -8,6 +8,10 @@ description = "Standalone XDG .desktop parser, Spotlight search engine, layered 
 name = "tycho_launcher"
 path = "src/lib.rs"
 
+[[bin]]
+name = "tycho-launcher"
+path = "src/main.rs"
+
 [features]
 default = ["gtk4-ui"]
 gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]

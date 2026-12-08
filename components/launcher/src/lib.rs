@@ -1,5 +1,6 @@
 pub mod desktop;
 pub mod spotlight;
+pub mod ui;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

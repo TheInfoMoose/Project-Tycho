@@ -1,0 +1,1476 @@
+use std::collections::BTreeMap;
+use std::env;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::desktop::{Category, DesktopEntry};
+use crate::spotlight::SpotlightItem;
+#[cfg(feature = "gtk4-ui")]
+use crate::SlotCommand;
+use crate::{
+    build_desktop_launch_plan, CommandLauncher, LaunchPlan, LauncherConfig, LauncherError,
+    LoadedSlots,
+};
+
+pub const APP_MENU_NAMESPACE: &str = "tycho-launcher";
+pub const SPOTLIGHT_NAMESPACE: &str = "tycho-spotlight";
+pub const MIN_MENU_WIDTH_PX: i32 = 600;
+pub const MIN_MENU_HEIGHT_PX: i32 = 560;
+pub const MIN_SPOTLIGHT_WIDTH_PX: i32 = 620;
+pub const FOCUS_OUT_GRACE_MS: u64 = 200;
+
+pub const LAUNCHER_CSS: &str = r#"
+* {
+    transition: none;
+    animation: none;
+}
+
+window,
+.launcher-frame,
+.spotlight-frame {
+    background-color: #181a1f;
+    color: #e6e9ef;
+    border: 1px solid #2e3440;
+    border-radius: 6px;
+}
+
+.launcher-search {
+    background-color: #20232b;
+    color: #e6e9ef;
+    border: 1px solid #353b48;
+    border-radius: 4px;
+    padding: 6px 10px;
+}
+
+.category-sidebar {
+    background-color: #14161b;
+    border-right: 1px solid #2a2f3a;
+    padding: 6px;
+}
+
+.category-button {
+    background-color: transparent;
+    color: #c8cdd8;
+    border-radius: 4px;
+    padding: 6px 8px;
+}
+
+.category-button:hover,
+.category-button.active {
+    background-color: #2b313f;
+    color: #ffffff;
+}
+
+.launcher-list {
+    background-color: transparent;
+}
+
+.launcher-list row {
+    padding: 6px 10px;
+    border-radius: 4px;
+}
+
+.launcher-list row:selected {
+    background-color: #2d3748;
+    color: #ffffff;
+}
+
+.entry-title {
+    font-weight: 600;
+    color: #f0f3f8;
+}
+
+.entry-subtitle {
+    font-size: 0.9em;
+    color: #9aa3b2;
+}
+
+.spotlight-badge {
+    background-color: #2c3342;
+    color: #b7c4db;
+    border-radius: 3px;
+    padding: 2px 6px;
+    font-size: 0.8em;
+    font-weight: 600;
+}
+
+.launcher-footer {
+    border-top: 1px solid #2a2f3a;
+    padding: 6px 8px;
+}
+
+.footer-button {
+    background-color: #222630;
+    color: #dce1ea;
+    border-radius: 4px;
+    padding: 5px 10px;
+}
+
+.footer-button:hover {
+    background-color: #303645;
+}
+"#;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherMode {
+    AppMenu,
+    Spotlight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherKey {
+    Escape,
+    Return,
+    Up,
+    Down,
+    CtrlF,
+    Slash,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherDisposition {
+    Close,
+    ActivateSelected,
+    MoveNext,
+    MovePrev,
+    FocusSearch,
+    PassThrough,
+}
+
+/// Maps a logical key event into a launcher UI disposition.
+pub fn handle_launcher_key(key: LauncherKey, search_focused: bool) -> LauncherDisposition {
+    match key {
+        LauncherKey::Escape => LauncherDisposition::Close,
+        LauncherKey::Return => LauncherDisposition::ActivateSelected,
+        LauncherKey::Up => LauncherDisposition::MovePrev,
+        LauncherKey::Down => LauncherDisposition::MoveNext,
+        LauncherKey::CtrlF => LauncherDisposition::FocusSearch,
+        LauncherKey::Slash => {
+            if search_focused {
+                LauncherDisposition::PassThrough
+            } else {
+                LauncherDisposition::FocusSearch
+            }
+        }
+        LauncherKey::Other => LauncherDisposition::PassThrough,
+    }
+}
+
+/// Returns `true` when focus loss should dismiss the launcher window (strictly past grace window).
+pub fn should_close_on_focus_loss(elapsed: Duration) -> bool {
+    elapsed > Duration::from_millis(FOCUS_OUT_GRACE_MS)
+}
+
+/// Toolkit-independent state model for the categorized App Menu.
+#[derive(Debug, Clone)]
+pub struct AppMenuState {
+    entries: Vec<DesktopEntry>,
+    category: Category,
+    query: String,
+    selected_index: usize,
+}
+
+impl AppMenuState {
+    pub fn new(entries: Vec<DesktopEntry>) -> Self {
+        Self {
+            entries,
+            category: Category::All,
+            query: String::new(),
+            selected_index: 0,
+        }
+    }
+
+    pub fn category(&self) -> Category {
+        self.category
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn selected_index(&self) -> usize {
+        self.selected_index
+    }
+
+    pub fn set_category(&mut self, category: Category) {
+        self.category = category;
+        self.selected_index = 0;
+    }
+
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.selected_index = 0;
+    }
+
+    pub fn filtered_entries<'a>(&'a self, pinned_ids: &[String]) -> Vec<&'a DesktopEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                entry.matches_category(self.category, pinned_ids)
+                    && entry.matches_query(&self.query)
+            })
+            .collect()
+    }
+
+    pub fn move_selection(&mut self, delta: isize, pinned_ids: &[String]) {
+        let len = self.filtered_entries(pinned_ids).len();
+        if len == 0 {
+            self.selected_index = 0;
+            return;
+        }
+        let current = self.selected_index.min(len - 1) as isize;
+        self.selected_index = (current + delta).rem_euclid(len as isize) as usize;
+    }
+
+    pub fn selected_entry<'a>(&'a self, pinned_ids: &[String]) -> Option<&'a DesktopEntry> {
+        let filtered = self.filtered_entries(pinned_ids);
+        if filtered.is_empty() {
+            return None;
+        }
+        filtered
+            .get(self.selected_index)
+            .copied()
+            .or_else(|| filtered.first().copied())
+    }
+}
+
+/// Sanitizes ASCII control characters and performs Unicode-safe truncation with `"..."`
+/// when `max_chars >= 4`.
+pub fn truncate_entry_text(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let cleaned: String = text.chars().filter(|ch| !ch.is_ascii_control()).collect();
+    let count = cleaned.chars().count();
+    if count <= max_chars {
+        return cleaned;
+    }
+    if max_chars >= 4 {
+        let mut out: String = cleaned.chars().take(max_chars - 3).collect();
+        out.push_str("...");
+        out
+    } else {
+        cleaned.chars().take(max_chars).collect()
+    }
+}
+
+/// Returns the default single-instance toggle socket path for `mode`.
+pub fn default_toggle_socket_path(mode: LauncherMode) -> PathBuf {
+    let filename = match mode {
+        LauncherMode::AppMenu => "tycho-launcher.sock",
+        LauncherMode::Spotlight => "tycho-spotlight.sock",
+    };
+    let base = env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    base.join(filename)
+}
+
+/// Formats a deterministic dry-run summary for headless inspection and verification.
+pub fn format_launcher_dry_run_summary(
+    mode: LauncherMode,
+    config: &LauncherConfig,
+    slots: &LoadedSlots,
+    toggle_socket: &Path,
+    entries_count: usize,
+) -> String {
+    let (mode_name, namespace, geometry) = match mode {
+        LauncherMode::AppMenu => {
+            let width = config.menu_width_px.max(MIN_MENU_WIDTH_PX);
+            let height = config.menu_height_px.max(MIN_MENU_HEIGHT_PX);
+            (
+                "app-menu",
+                APP_MENU_NAMESPACE,
+                format!("anchor=top|left margin=(4,4) size={width}x{height}px"),
+            )
+        }
+        LauncherMode::Spotlight => {
+            let width = config.spotlight_width_px.max(MIN_SPOTLIGHT_WIDTH_PX);
+            let max_height = config.spotlight_max_height_px;
+            (
+                "spotlight",
+                SPOTLIGHT_NAMESPACE,
+                format!("anchor=top margin_top=96px width={width}px max_height={max_height}px"),
+            )
+        }
+    };
+
+    let terminal_cmd = slots
+        .get("terminal")
+        .map(|s| s.command.as_str())
+        .unwrap_or("rio");
+    let control_cmd = slots
+        .get("control")
+        .map(|s| s.command.as_str())
+        .unwrap_or("tycho-control");
+    let power_cmd = slots
+        .get("power_menu")
+        .map(|s| s.command.as_str())
+        .unwrap_or("tycho-power-session");
+
+    format!(
+        "mode={mode_name}\n\
+         namespace={namespace}\n\
+         layer=top keyboard_mode=exclusive animations=false\n\
+         {geometry}\n\
+         toggle_socket={}\n\
+         entries={entries_count}\n\
+         pinned={}\n\
+         slots=control:{control_cmd},terminal:{terminal_cmd},power_menu:{power_cmd}",
+        toggle_socket.display(),
+        config.pinned_ids.join(","),
+    )
+}
+
+/// Executes a deferred `LaunchPlan` after window dismissal and `ToggleGuard` drop.
+pub fn run_deferred_selection<L: CommandLauncher>(
+    selected: Option<LaunchPlan>,
+    launcher: &L,
+) -> Result<(), LauncherError> {
+    if let Some(plan) = selected {
+        launcher.launch(&plan)?;
+    }
+    Ok(())
+}
+
+/// Builds a `LaunchPlan` from a `SpotlightItem` and resolved `LoadedSlots`.
+pub fn build_spotlight_launch_plan(
+    item: &SpotlightItem,
+    slots: &LoadedSlots,
+) -> Result<LaunchPlan, LauncherError> {
+    match item {
+        SpotlightItem::App(entry) => build_desktop_launch_plan(entry, slots),
+        SpotlightItem::Action(action) => {
+            if action.program.trim().is_empty() {
+                return Err(LauncherError::EmptyCommand);
+            }
+            Ok(LaunchPlan {
+                program: action.program.clone(),
+                args: action.args.clone(),
+                env: action.env.clone(),
+                working_dir: None,
+            })
+        }
+        SpotlightItem::ShellCmd(cmd) => {
+            let trimmed = cmd.trim();
+            if trimmed.is_empty() {
+                return Err(LauncherError::EmptyCommand);
+            }
+            Ok(LaunchPlan {
+                program: "/bin/sh".to_owned(),
+                args: vec!["-c".to_owned(), trimmed.to_owned()],
+                env: BTreeMap::new(),
+                working_dir: None,
+            })
+        }
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn slot_launch_plan(
+    slots: &LoadedSlots,
+    slot_id: &str,
+    fallback_cmd: &str,
+    extra_args: &[&str],
+) -> LaunchPlan {
+    let spec = slots.get(slot_id).cloned().unwrap_or(SlotCommand {
+        command: fallback_cmd.to_owned(),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+    });
+    let mut args = spec.args;
+    args.extend(extra_args.iter().map(|arg| (*arg).to_owned()));
+    LaunchPlan {
+        program: spec.command,
+        args,
+        env: spec.env,
+        working_dir: None,
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+struct DryRunCommandLauncher;
+
+#[cfg(feature = "gtk4-ui")]
+impl CommandLauncher for DryRunCommandLauncher {
+    fn launch(&self, plan: &LaunchPlan) -> Result<(), LauncherError> {
+        if plan.program.trim().is_empty() {
+            return Err(LauncherError::EmptyCommand);
+        }
+        if plan.args.is_empty() {
+            println!("[dry-run] launch: {}", plan.program);
+        } else {
+            println!("[dry-run] launch: {} {}", plan.program, plan.args.join(" "));
+        }
+        Ok(())
+    }
+
+    fn launch_shell(&self, cmd: &str) -> Result<(), LauncherError> {
+        let trimmed = cmd.trim();
+        if trimmed.is_empty() {
+            return Err(LauncherError::EmptyCommand);
+        }
+        println!("[dry-run] launch_shell: /bin/sh -c {trimmed}");
+        Ok(())
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn map_gdk_key(key: gtk4::gdk::Key, modifier: gtk4::gdk::ModifierType) -> LauncherKey {
+    use gtk4::gdk;
+    if modifier.contains(gdk::ModifierType::CONTROL_MASK)
+        && matches!(key, gdk::Key::f | gdk::Key::F)
+    {
+        return LauncherKey::CtrlF;
+    }
+    match key {
+        gdk::Key::Escape => LauncherKey::Escape,
+        gdk::Key::Return | gdk::Key::KP_Enter => LauncherKey::Return,
+        gdk::Key::Up => LauncherKey::Up,
+        gdk::Key::Down => LauncherKey::Down,
+        gdk::Key::slash => LauncherKey::Slash,
+        _ => LauncherKey::Other,
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn search_has_focus(window: &gtk4::Window, search_entry: &gtk4::SearchEntry) -> bool {
+    use gtk4::prelude::*;
+    if search_entry.has_focus() {
+        return true;
+    }
+    GtkWindowExt::focus(window).is_some_and(|focused| {
+        focused == *search_entry.upcast_ref::<gtk4::Widget>() || focused.is_ancestor(search_entry)
+    })
+}
+
+/// Runs the GTK 4 + `gtk4-layer-shell` categorized App Menu.
+#[cfg(feature = "gtk4-ui")]
+pub fn run_app_menu(
+    config: LauncherConfig,
+    slots: LoadedSlots,
+    entries: Vec<DesktopEntry>,
+    toggle_socket: PathBuf,
+    dry_run: bool,
+) -> Result<(), LauncherError> {
+    use std::cell::RefCell;
+    use std::io;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gtk4::prelude::*;
+    use gtk4::{gdk, glib, pango};
+    use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+    use crate::{acquire_or_toggle, SystemCommandLauncher};
+
+    thread_local! {
+        static ACTIVE_MENU_WINDOW: RefCell<Option<glib::WeakRef<gtk4::Window>>> = const { RefCell::new(None) };
+    }
+
+    fn close_active_window() {
+        ACTIVE_MENU_WINDOW.with(|slot| {
+            if let Some(window) = slot.borrow().as_ref().and_then(glib::WeakRef::upgrade) {
+                window.close();
+            }
+        });
+    }
+
+    fn clear_active_window() {
+        ACTIVE_MENU_WINDOW.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+
+    let toggle_requested = Arc::new(AtomicBool::new(false));
+    let toggle_flag = Arc::clone(&toggle_requested);
+    let Some(toggle_guard) = acquire_or_toggle(&toggle_socket, move || {
+        toggle_flag.store(true, Ordering::SeqCst);
+        glib::MainContext::default().invoke(close_active_window);
+    })?
+    else {
+        return Ok(());
+    };
+
+    gtk4::init().map_err(|err| LauncherError::Io(io::Error::other(err.to_string())))?;
+
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data(LAUNCHER_CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let width = config.menu_width_px.max(MIN_MENU_WIDTH_PX);
+    let height = config.menu_height_px.max(MIN_MENU_HEIGHT_PX);
+
+    let window = gtk4::Window::builder()
+        .title("Applications")
+        .decorated(false)
+        .resizable(false)
+        .default_width(width)
+        .default_height(height)
+        .build();
+
+    window.init_layer_shell();
+    window.set_layer(Layer::Top);
+    window.set_namespace(Some(APP_MENU_NAMESPACE));
+    window.set_anchor(Edge::Top, true);
+    window.set_anchor(Edge::Left, true);
+    window.set_margin(Edge::Top, 4);
+    window.set_margin(Edge::Left, 4);
+    window.set_keyboard_mode(KeyboardMode::Exclusive);
+
+    // Top-down container tree:
+    // Root Box(Vertical) -> Header (SearchEntry) -> Separator -> Body Box(Horizontal) -> Footer Box(Horizontal)
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .build();
+    root.add_css_class("launcher-frame");
+
+    let header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    let search_entry = gtk4::SearchEntry::new();
+    search_entry.set_hexpand(true);
+    search_entry.set_placeholder_text(Some("Search applications..."));
+    search_entry.add_css_class("launcher-search");
+    header.append(&search_entry);
+
+    let body = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .vexpand(true)
+        .build();
+
+    let sidebar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(3)
+        .width_request(198)
+        .build();
+    sidebar.add_css_class("category-sidebar");
+
+    let list_box = gtk4::ListBox::new();
+    list_box.set_selection_mode(gtk4::SelectionMode::Single);
+    list_box.add_css_class("launcher-list");
+
+    let scrolled = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .hexpand(true)
+        .vexpand(true)
+        .child(&list_box)
+        .build();
+
+    body.append(&sidebar);
+    body.append(&scrolled);
+
+    let footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    footer.add_css_class("launcher-footer");
+
+    root.append(&header);
+    root.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    root.append(&body);
+    root.append(&footer);
+    window.set_child(Some(&root));
+
+    let state = Rc::new(RefCell::new(AppMenuState::new(entries)));
+    let pinned_ids = Rc::new(config.pinned_ids.clone());
+    let slots_rc = Rc::new(slots);
+    let selected_plan: Rc<RefCell<Option<LaunchPlan>>> = Rc::new(RefCell::new(None));
+    let category_buttons: Rc<RefCell<Vec<(Category, gtk4::Button)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+
+    let populate_list = {
+        let state = Rc::clone(&state);
+        let pinned_ids = Rc::clone(&pinned_ids);
+        let list_box = list_box.clone();
+        let category_buttons = Rc::clone(&category_buttons);
+        Rc::new(move || {
+            while let Some(child) = list_box.first_child() {
+                list_box.remove(&child);
+            }
+            let st = state.borrow();
+            for (cat, btn) in category_buttons.borrow().iter() {
+                if *cat == st.category() {
+                    btn.add_css_class("active");
+                } else {
+                    btn.remove_css_class("active");
+                }
+            }
+            let filtered = st.filtered_entries(&pinned_ids);
+            for entry in &filtered {
+                let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+                let icon_name = if entry.icon.is_empty() {
+                    "application-x-executable"
+                } else {
+                    entry.icon.as_str()
+                };
+                let icon = gtk4::Image::from_icon_name(icon_name);
+                icon.set_pixel_size(24);
+
+                let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+                text_col.set_hexpand(true);
+
+                let title_text = truncate_entry_text(&entry.name, 42);
+                let title = gtk4::Label::new(Some(&title_text));
+                title.set_xalign(0.0);
+                title.set_hexpand(true);
+                title.set_ellipsize(pango::EllipsizeMode::End);
+                title.set_max_width_chars(38);
+                title.add_css_class("entry-title");
+                text_col.append(&title);
+
+                if !entry.comment.is_empty() {
+                    let subtitle_text = truncate_entry_text(&entry.comment, 52);
+                    let subtitle = gtk4::Label::new(Some(&subtitle_text));
+                    subtitle.set_xalign(0.0);
+                    subtitle.set_hexpand(true);
+                    subtitle.set_ellipsize(pango::EllipsizeMode::End);
+                    subtitle.set_max_width_chars(46);
+                    subtitle.add_css_class("entry-subtitle");
+                    text_col.append(&subtitle);
+                }
+
+                row_box.append(&icon);
+                row_box.append(&text_col);
+                let row = gtk4::ListBoxRow::new();
+                row.set_child(Some(&row_box));
+                list_box.append(&row);
+            }
+            if !filtered.is_empty() {
+                let idx = st.selected_index().min(filtered.len() - 1) as i32;
+                if let Some(row) = list_box.row_at_index(idx) {
+                    list_box.select_row(Some(&row));
+                }
+            }
+        })
+    };
+
+    for &category in Category::SIDEBAR_ORDER {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let icon = gtk4::Image::from_icon_name(category.icon_name());
+        icon.set_pixel_size(16);
+        let label = gtk4::Label::new(Some(category.label()));
+        label.set_xalign(0.0);
+        label.set_hexpand(true);
+        label.set_ellipsize(pango::EllipsizeMode::End);
+        label.set_max_width_chars(18);
+        row.append(&icon);
+        row.append(&label);
+
+        let button = gtk4::Button::builder().has_frame(false).build();
+        button.add_css_class("category-button");
+        button.set_child(Some(&row));
+
+        let state_ref = Rc::clone(&state);
+        let populate_ref = Rc::clone(&populate_list);
+        button.connect_clicked(move |_| {
+            state_ref.borrow_mut().set_category(category);
+            populate_ref();
+        });
+
+        sidebar.append(&button);
+        category_buttons.borrow_mut().push((category, button));
+    }
+
+    // Footer quick buttons: Settings (tycho-control gui), Terminal, Power Menu
+    let footer_actions: [(&str, &str, LaunchPlan); 3] = [
+        (
+            "Settings",
+            "preferences-system-symbolic",
+            slot_launch_plan(&slots_rc, "control", "tycho-control", &["gui"]),
+        ),
+        (
+            "Terminal",
+            "utilities-terminal-symbolic",
+            slot_launch_plan(&slots_rc, "terminal", "rio", &[]),
+        ),
+        (
+            "Power",
+            "system-shutdown-symbolic",
+            slot_launch_plan(&slots_rc, "power_menu", "tycho-power-session", &[]),
+        ),
+    ];
+
+    for (label_text, icon_name, plan) in footer_actions {
+        let content = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let icon = gtk4::Image::from_icon_name(icon_name);
+        icon.set_pixel_size(14);
+        let label = gtk4::Label::new(Some(label_text));
+        content.append(&icon);
+        content.append(&label);
+
+        let button = gtk4::Button::builder().has_frame(false).build();
+        button.add_css_class("footer-button");
+        button.set_child(Some(&content));
+
+        let selected_ref = Rc::clone(&selected_plan);
+        let window_weak = window.downgrade();
+        button.connect_clicked(move |_| {
+            if selected_ref.borrow().is_none() {
+                *selected_ref.borrow_mut() = Some(plan.clone());
+            }
+            if let Some(win) = window_weak.upgrade() {
+                win.close();
+            }
+        });
+        footer.append(&button);
+    }
+
+    {
+        let state_ref = Rc::clone(&state);
+        let populate_ref = Rc::clone(&populate_list);
+        search_entry.connect_search_changed(move |entry| {
+            state_ref.borrow_mut().set_query(entry.text().as_str());
+            populate_ref();
+        });
+    }
+
+    {
+        let state_ref = Rc::clone(&state);
+        let pinned_ref = Rc::clone(&pinned_ids);
+        let slots_ref = Rc::clone(&slots_rc);
+        let selected_ref = Rc::clone(&selected_plan);
+        let window_weak = window.downgrade();
+        list_box.connect_row_activated(move |_, row| {
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            let st = state_ref.borrow();
+            let filtered = st.filtered_entries(&pinned_ref);
+            if let Some(entry) = filtered.get(idx as usize) {
+                match build_desktop_launch_plan(entry, &slots_ref) {
+                    Ok(plan) => {
+                        if selected_ref.borrow().is_none() {
+                            *selected_ref.borrow_mut() = Some(plan);
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("error: failed to build launch plan for {}: {err}", entry.id);
+                    }
+                }
+            }
+            if let Some(win) = window_weak.upgrade() {
+                win.close();
+            }
+        });
+    }
+
+    let key_controller = gtk4::EventControllerKey::new();
+    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let window_weak = window.downgrade();
+        let search_ref = search_entry.clone();
+        let list_ref = list_box.clone();
+        let state_ref = Rc::clone(&state);
+        let pinned_ref = Rc::clone(&pinned_ids);
+        let slots_ref = Rc::clone(&slots_rc);
+        let selected_ref = Rc::clone(&selected_plan);
+        key_controller.connect_key_pressed(move |_, key, _, modifier| {
+            let Some(win) = window_weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let focused = search_has_focus(&win, &search_ref);
+            let mapped = map_gdk_key(key, modifier);
+            match handle_launcher_key(mapped, focused) {
+                LauncherDisposition::Close => {
+                    win.close();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::FocusSearch => {
+                    search_ref.grab_focus();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MoveNext => {
+                    state_ref.borrow_mut().move_selection(1, &pinned_ref);
+                    let idx = state_ref.borrow().selected_index() as i32;
+                    if let Some(row) = list_ref.row_at_index(idx) {
+                        list_ref.select_row(Some(&row));
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MovePrev => {
+                    state_ref.borrow_mut().move_selection(-1, &pinned_ref);
+                    let idx = state_ref.borrow().selected_index() as i32;
+                    if let Some(row) = list_ref.row_at_index(idx) {
+                        list_ref.select_row(Some(&row));
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::ActivateSelected => {
+                    let st = state_ref.borrow();
+                    if let Some(entry) = st.selected_entry(&pinned_ref) {
+                        match build_desktop_launch_plan(entry, &slots_ref) {
+                            Ok(plan) => {
+                                if selected_ref.borrow().is_none() {
+                                    *selected_ref.borrow_mut() = Some(plan);
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "error: failed to build launch plan for {}: {err}",
+                                    entry.id
+                                );
+                            }
+                        }
+                        win.close();
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::PassThrough => glib::Propagation::Proceed,
+            }
+        });
+    }
+    window.add_controller(key_controller);
+
+    let opened_at = Instant::now();
+    window.connect_is_active_notify(move |win| {
+        if !win.is_active() && should_close_on_focus_loss(opened_at.elapsed()) {
+            win.close();
+        }
+    });
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_close = main_loop.clone();
+    window.connect_close_request(move |_| {
+        clear_active_window();
+        if loop_for_close.is_running() {
+            loop_for_close.quit();
+        }
+        glib::Propagation::Proceed
+    });
+
+    let loop_for_destroy = main_loop.clone();
+    window.connect_destroy(move |_| {
+        clear_active_window();
+        if loop_for_destroy.is_running() {
+            loop_for_destroy.quit();
+        }
+    });
+
+    ACTIVE_MENU_WINDOW.with(|slot| {
+        *slot.borrow_mut() = Some(window.downgrade());
+    });
+
+    populate_list();
+    window.present();
+    search_entry.grab_focus();
+
+    if toggle_requested.load(Ordering::SeqCst) {
+        window.close();
+    } else {
+        main_loop.run();
+    }
+
+    clear_active_window();
+    drop(window);
+    while glib::MainContext::default().iteration(false) {}
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
+    drop(toggle_guard);
+
+    let plan = selected_plan.borrow_mut().take();
+    if dry_run {
+        run_deferred_selection(plan, &DryRunCommandLauncher)
+    } else {
+        run_deferred_selection(plan, &SystemCommandLauncher)
+    }
+}
+
+/// Stub when compiled without the `gtk4-ui` feature.
+#[cfg(not(feature = "gtk4-ui"))]
+pub fn run_app_menu(
+    _config: LauncherConfig,
+    _slots: LoadedSlots,
+    _entries: Vec<DesktopEntry>,
+    _toggle_socket: PathBuf,
+    _dry_run: bool,
+) -> Result<(), LauncherError> {
+    Err(LauncherError::Validation(
+        "gtk4-ui feature is disabled".to_owned(),
+    ))
+}
+
+/// Runs the GTK 4 + `gtk4-layer-shell` Spotlight launcher.
+#[cfg(feature = "gtk4-ui")]
+pub fn run_spotlight(
+    config: LauncherConfig,
+    slots: LoadedSlots,
+    entries: Vec<DesktopEntry>,
+    toggle_socket: PathBuf,
+    dry_run: bool,
+) -> Result<(), LauncherError> {
+    use std::cell::{Cell, RefCell};
+    use std::io;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gtk4::prelude::*;
+    use gtk4::{gdk, glib, pango};
+    use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+    use crate::spotlight::{builtin_actions, search_spotlight};
+    use crate::{acquire_or_toggle, SystemCommandLauncher};
+
+    thread_local! {
+        static ACTIVE_SPOTLIGHT_WINDOW: RefCell<Option<glib::WeakRef<gtk4::Window>>> = const { RefCell::new(None) };
+    }
+
+    fn close_active_window() {
+        ACTIVE_SPOTLIGHT_WINDOW.with(|slot| {
+            if let Some(window) = slot.borrow().as_ref().and_then(glib::WeakRef::upgrade) {
+                window.close();
+            }
+        });
+    }
+
+    fn clear_active_window() {
+        ACTIVE_SPOTLIGHT_WINDOW.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+
+    let toggle_requested = Arc::new(AtomicBool::new(false));
+    let toggle_flag = Arc::clone(&toggle_requested);
+    let Some(toggle_guard) = acquire_or_toggle(&toggle_socket, move || {
+        toggle_flag.store(true, Ordering::SeqCst);
+        glib::MainContext::default().invoke(close_active_window);
+    })?
+    else {
+        return Ok(());
+    };
+
+    gtk4::init().map_err(|err| LauncherError::Io(io::Error::other(err.to_string())))?;
+
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data(LAUNCHER_CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let width = config.spotlight_width_px.max(MIN_SPOTLIGHT_WIDTH_PX);
+
+    let window = gtk4::Window::builder()
+        .title("Spotlight")
+        .decorated(false)
+        .resizable(false)
+        .default_width(width)
+        .build();
+
+    window.init_layer_shell();
+    window.set_layer(Layer::Top);
+    window.set_namespace(Some(SPOTLIGHT_NAMESPACE));
+    window.set_anchor(Edge::Top, true);
+    window.set_margin(Edge::Top, 96);
+    window.set_keyboard_mode(KeyboardMode::Exclusive);
+
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(10)
+        .margin_end(10)
+        .width_request(width)
+        .build();
+    root.add_css_class("spotlight-frame");
+
+    let search_entry = gtk4::SearchEntry::new();
+    search_entry.set_hexpand(true);
+    search_entry.set_placeholder_text(Some("Search apps, actions, or `> command`..."));
+    search_entry.add_css_class("launcher-search");
+
+    let list_box = gtk4::ListBox::new();
+    list_box.set_selection_mode(gtk4::SelectionMode::Single);
+    list_box.add_css_class("launcher-list");
+
+    let scrolled = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .max_content_height(config.spotlight_max_height_px)
+        .propagate_natural_height(true)
+        .hexpand(true)
+        .child(&list_box)
+        .build();
+
+    root.append(&search_entry);
+    root.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    root.append(&scrolled);
+    window.set_child(Some(&root));
+
+    let apps_rc = Rc::new(entries);
+    let slots_rc = Rc::new(slots);
+    let actions_rc = Rc::new(builtin_actions(&slots_rc));
+    let pinned_rc = Rc::new(config.pinned_ids.clone());
+    let max_results = config.max_spotlight_results;
+    let current_items: Rc<RefCell<Vec<SpotlightItem>>> = Rc::new(RefCell::new(Vec::new()));
+    let selected_idx: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let selected_plan: Rc<RefCell<Option<LaunchPlan>>> = Rc::new(RefCell::new(None));
+
+    let populate_results = {
+        let apps_rc = Rc::clone(&apps_rc);
+        let actions_rc = Rc::clone(&actions_rc);
+        let pinned_rc = Rc::clone(&pinned_rc);
+        let current_items = Rc::clone(&current_items);
+        let selected_idx = Rc::clone(&selected_idx);
+        let list_box = list_box.clone();
+        Rc::new(move |query: &str| {
+            while let Some(child) = list_box.first_child() {
+                list_box.remove(&child);
+            }
+            let results = search_spotlight(&apps_rc, &actions_rc, &pinned_rc, query, max_results);
+            for item in &results {
+                let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+
+                let icon = gtk4::Image::from_icon_name(item.icon());
+                icon.set_pixel_size(22);
+
+                let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+                text_col.set_hexpand(true);
+
+                let title_text = truncate_entry_text(item.title(), 44);
+                let title = gtk4::Label::new(Some(&title_text));
+                title.set_xalign(0.0);
+                title.set_hexpand(true);
+                title.set_ellipsize(pango::EllipsizeMode::End);
+                title.set_max_width_chars(40);
+                title.add_css_class("entry-title");
+                text_col.append(&title);
+
+                if !item.subtitle().is_empty() {
+                    let subtitle_text = truncate_entry_text(item.subtitle(), 54);
+                    let subtitle = gtk4::Label::new(Some(&subtitle_text));
+                    subtitle.set_xalign(0.0);
+                    subtitle.set_hexpand(true);
+                    subtitle.set_ellipsize(pango::EllipsizeMode::End);
+                    subtitle.set_max_width_chars(48);
+                    subtitle.add_css_class("entry-subtitle");
+                    text_col.append(&subtitle);
+                }
+
+                let badge = gtk4::Label::new(Some(item.kind().badge()));
+                badge.add_css_class("spotlight-badge");
+                badge.set_valign(gtk4::Align::Center);
+
+                row_box.append(&icon);
+                row_box.append(&text_col);
+                row_box.append(&badge);
+
+                let row = gtk4::ListBoxRow::new();
+                row.set_child(Some(&row_box));
+                list_box.append(&row);
+            }
+            let has_items = !results.is_empty();
+            *current_items.borrow_mut() = results;
+            selected_idx.set(0);
+            if has_items {
+                if let Some(row) = list_box.row_at_index(0) {
+                    list_box.select_row(Some(&row));
+                }
+            }
+        })
+    };
+
+    {
+        let populate_ref = Rc::clone(&populate_results);
+        search_entry.connect_search_changed(move |entry| {
+            populate_ref(entry.text().as_str());
+        });
+    }
+
+    {
+        let items_ref = Rc::clone(&current_items);
+        let slots_ref = Rc::clone(&slots_rc);
+        let selected_ref = Rc::clone(&selected_plan);
+        let window_weak = window.downgrade();
+        list_box.connect_row_activated(move |_, row| {
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            if let Some(item) = items_ref.borrow().get(idx as usize) {
+                match build_spotlight_launch_plan(item, &slots_ref) {
+                    Ok(plan) => {
+                        if selected_ref.borrow().is_none() {
+                            *selected_ref.borrow_mut() = Some(plan);
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("error: failed to build spotlight launch plan: {err}");
+                    }
+                }
+            }
+            if let Some(win) = window_weak.upgrade() {
+                win.close();
+            }
+        });
+    }
+
+    let key_controller = gtk4::EventControllerKey::new();
+    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let window_weak = window.downgrade();
+        let search_ref = search_entry.clone();
+        let list_ref = list_box.clone();
+        let items_ref = Rc::clone(&current_items);
+        let idx_ref = Rc::clone(&selected_idx);
+        let slots_ref = Rc::clone(&slots_rc);
+        let selected_ref = Rc::clone(&selected_plan);
+        key_controller.connect_key_pressed(move |_, key, _, modifier| {
+            let Some(win) = window_weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let focused = search_has_focus(&win, &search_ref);
+            let mapped = map_gdk_key(key, modifier);
+            match handle_launcher_key(mapped, focused) {
+                LauncherDisposition::Close => {
+                    win.close();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::FocusSearch => {
+                    search_ref.grab_focus();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MoveNext => {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        let next = (idx_ref.get() + 1) % len;
+                        idx_ref.set(next);
+                        if let Some(row) = list_ref.row_at_index(next as i32) {
+                            list_ref.select_row(Some(&row));
+                        }
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MovePrev => {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        let current = idx_ref.get().min(len - 1);
+                        let prev = if current == 0 { len - 1 } else { current - 1 };
+                        idx_ref.set(prev);
+                        if let Some(row) = list_ref.row_at_index(prev as i32) {
+                            list_ref.select_row(Some(&row));
+                        }
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::ActivateSelected => {
+                    let items = items_ref.borrow();
+                    let idx = idx_ref.get();
+                    if let Some(item) = items.get(idx).or_else(|| items.first()) {
+                        match build_spotlight_launch_plan(item, &slots_ref) {
+                            Ok(plan) => {
+                                if selected_ref.borrow().is_none() {
+                                    *selected_ref.borrow_mut() = Some(plan);
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!("error: failed to build spotlight launch plan: {err}");
+                            }
+                        }
+                        win.close();
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::PassThrough => glib::Propagation::Proceed,
+            }
+        });
+    }
+    window.add_controller(key_controller);
+
+    let opened_at = Instant::now();
+    window.connect_is_active_notify(move |win| {
+        if !win.is_active() && should_close_on_focus_loss(opened_at.elapsed()) {
+            win.close();
+        }
+    });
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_close = main_loop.clone();
+    window.connect_close_request(move |_| {
+        clear_active_window();
+        if loop_for_close.is_running() {
+            loop_for_close.quit();
+        }
+        glib::Propagation::Proceed
+    });
+
+    let loop_for_destroy = main_loop.clone();
+    window.connect_destroy(move |_| {
+        clear_active_window();
+        if loop_for_destroy.is_running() {
+            loop_for_destroy.quit();
+        }
+    });
+
+    ACTIVE_SPOTLIGHT_WINDOW.with(|slot| {
+        *slot.borrow_mut() = Some(window.downgrade());
+    });
+
+    populate_results("");
+    window.present();
+    search_entry.grab_focus();
+
+    if toggle_requested.load(Ordering::SeqCst) {
+        window.close();
+    } else {
+        main_loop.run();
+    }
+
+    clear_active_window();
+    drop(window);
+    while glib::MainContext::default().iteration(false) {}
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
+    drop(toggle_guard);
+
+    let plan = selected_plan.borrow_mut().take();
+    if dry_run {
+        run_deferred_selection(plan, &DryRunCommandLauncher)
+    } else {
+        run_deferred_selection(plan, &SystemCommandLauncher)
+    }
+}
+
+/// Stub when compiled without the `gtk4-ui` feature.
+#[cfg(not(feature = "gtk4-ui"))]
+pub fn run_spotlight(
+    _config: LauncherConfig,
+    _slots: LoadedSlots,
+    _entries: Vec<DesktopEntry>,
+    _toggle_socket: PathBuf,
+    _dry_run: bool,
+) -> Result<(), LauncherError> {
+    Err(LauncherError::Validation(
+        "gtk4-ui feature is disabled".to_owned(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn sample_entry(id: &str, name: &str, comment: &str, categories: &[&str]) -> DesktopEntry {
+        DesktopEntry {
+            id: id.to_owned(),
+            path: PathBuf::from(format!("/usr/share/applications/{id}")),
+            name: name.to_owned(),
+            comment: comment.to_owned(),
+            icon: "application-x-executable".to_owned(),
+            exec: format!("{id}-bin"),
+            working_dir: None,
+            terminal: false,
+            categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+            keywords: Vec::new(),
+        }
+    }
+
+    struct MockLauncher {
+        launched: RefCell<Vec<LaunchPlan>>,
+    }
+
+    impl MockLauncher {
+        fn new() -> Self {
+            Self {
+                launched: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandLauncher for MockLauncher {
+        fn launch(&self, plan: &LaunchPlan) -> Result<(), LauncherError> {
+            self.launched.borrow_mut().push(plan.clone());
+            Ok(())
+        }
+
+        fn launch_shell(&self, _cmd: &str) -> Result<(), LauncherError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn launcher_ui_key_dispatch_long_text_and_dry_run_summary() {
+        // 1. Key dispatch (including Slash unfocused vs focused)
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Escape, false),
+            LauncherDisposition::Close
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Return, true),
+            LauncherDisposition::ActivateSelected
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Up, true),
+            LauncherDisposition::MovePrev
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Down, false),
+            LauncherDisposition::MoveNext
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::CtrlF, false),
+            LauncherDisposition::FocusSearch
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Slash, false),
+            LauncherDisposition::FocusSearch
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Slash, true),
+            LauncherDisposition::PassThrough
+        );
+        assert_eq!(
+            handle_launcher_key(LauncherKey::Other, false),
+            LauncherDisposition::PassThrough
+        );
+
+        // 2. Focus-out grace boundary at 200ms
+        assert!(!should_close_on_focus_loss(Duration::from_millis(199)));
+        assert!(!should_close_on_focus_loss(Duration::from_millis(
+            FOCUS_OUT_GRACE_MS
+        )));
+        assert!(should_close_on_focus_loss(Duration::from_millis(201)));
+
+        // 3. CSS zero-animation and styling invariants
+        assert!(LAUNCHER_CSS.contains("transition: none;"));
+        assert!(LAUNCHER_CSS.contains("animation: none;"));
+        assert!(LAUNCHER_CSS.contains("#181a1f"));
+        assert!(LAUNCHER_CSS.contains(".category-sidebar"));
+        assert!(LAUNCHER_CSS.contains(".spotlight-frame"));
+        assert!(LAUNCHER_CSS.contains(".spotlight-badge"));
+        let css_lower = LAUNCHER_CSS.to_lowercase();
+        assert!(!css_lower.contains("sway"));
+        assert!(!css_lower.contains("cosmic"));
+
+        // 4. AppMenuState category/query filtering & wrapped selection bounds
+        let entries = vec![
+            sample_entry("chromium.desktop", "Chromium", "Web browser", &["Network"]),
+            sample_entry("rio.desktop", "Rio", "Terminal emulator", &["System"]),
+            sample_entry("zed.desktop", "Zed", "Code editor", &["Development", "IDE"]),
+        ];
+        let pinned = vec!["chromium.desktop".to_owned(), "rio.desktop".to_owned()];
+        let mut state = AppMenuState::new(entries);
+        assert_eq!(state.filtered_entries(&pinned).len(), 3);
+        assert_eq!(
+            state.selected_entry(&pinned).map(|e| e.id.as_str()),
+            Some("chromium.desktop")
+        );
+
+        // Wrap backwards from 0 -> last (index 2)
+        state.move_selection(-1, &pinned);
+        assert_eq!(state.selected_index(), 2);
+        assert_eq!(
+            state.selected_entry(&pinned).map(|e| e.id.as_str()),
+            Some("zed.desktop")
+        );
+
+        // Wrap forwards from last -> 0
+        state.move_selection(1, &pinned);
+        assert_eq!(state.selected_index(), 0);
+
+        // Category filtering resets selection
+        state.set_category(Category::Pinned);
+        assert_eq!(state.filtered_entries(&pinned).len(), 2);
+        assert_eq!(state.selected_index(), 0);
+
+        // Query filtering narrows further
+        state.set_query("rio");
+        assert_eq!(state.filtered_entries(&pinned).len(), 1);
+        assert_eq!(
+            state.selected_entry(&pinned).map(|e| e.id.as_str()),
+            Some("rio.desktop")
+        );
+
+        // Empty result set handles move_selection safely
+        state.set_query("nonexistent-app-xyz");
+        assert!(state.filtered_entries(&pinned).is_empty());
+        state.move_selection(1, &pinned);
+        assert_eq!(state.selected_index(), 0);
+        assert!(state.selected_entry(&pinned).is_none());
+
+        // 5. Long title/comment truncation at narrow 600px/620px widths (Unicode + control chars)
+        let long_title =
+            "Ultra-Long Application Name \u{2014} With \x07Control\nChars & Unicode \u{1f680} Suffix";
+        let truncated = truncate_entry_text(long_title, 24);
+        assert_eq!(truncated.chars().count(), 24);
+        assert!(truncated.ends_with("..."));
+        assert!(!truncated.chars().any(|c| c.is_ascii_control()));
+
+        assert_eq!(truncate_entry_text("abcde", 3), "abc");
+        assert_eq!(truncate_entry_text("abc", 0), "");
+
+        // 6. Deferred selection execution via mock launcher
+        let mock = MockLauncher::new();
+        run_deferred_selection(None, &mock).expect("none selection succeeds");
+        assert!(mock.launched.borrow().is_empty());
+
+        let plan = LaunchPlan {
+            program: "rio".to_owned(),
+            args: vec!["-e".to_owned(), "btop".to_owned()],
+            env: BTreeMap::new(),
+            working_dir: None,
+        };
+        run_deferred_selection(Some(plan.clone()), &mock).expect("some selection launches");
+        assert_eq!(mock.launched.borrow().as_slice(), &[plan]);
+
+        // 7. Dry-run summary for both AppMenu and Spotlight (including clamping narrow dimensions)
+        let mut cfg = LauncherConfig {
+            menu_width_px: 320,
+            menu_height_px: 300,
+            spotlight_width_px: 400,
+            ..LauncherConfig::default()
+        };
+        cfg.pinned_ids = vec!["rio.desktop".to_owned()];
+        let slots = LoadedSlots::default();
+        let menu_sock = PathBuf::from("/tmp/tycho-launcher-test.sock");
+        let menu_summary =
+            format_launcher_dry_run_summary(LauncherMode::AppMenu, &cfg, &slots, &menu_sock, 12);
+        assert!(menu_summary.contains("mode=app-menu"));
+        assert!(menu_summary.contains(APP_MENU_NAMESPACE));
+        assert!(menu_summary.contains("size=600x560px"));
+        assert!(menu_summary.contains("entries=12"));
+        assert!(menu_summary.contains("animations=false"));
+
+        let spot_sock = PathBuf::from("/tmp/tycho-spotlight-test.sock");
+        let spot_summary =
+            format_launcher_dry_run_summary(LauncherMode::Spotlight, &cfg, &slots, &spot_sock, 12);
+        assert!(spot_summary.contains("mode=spotlight"));
+        assert!(spot_summary.contains(SPOTLIGHT_NAMESPACE));
+        assert!(spot_summary.contains("width=620px"));
+        assert!(spot_summary.contains("margin_top=96px"));
+        assert!(spot_summary.contains("entries=12"));
+    }
+}
