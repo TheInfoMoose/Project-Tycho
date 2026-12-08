@@ -260,7 +260,7 @@ created_at = "2026-12-08T03:20:48Z"
 [[items.tasks]]
 id = "TASK-0108"
 title = "Fix session-entry is_process_alive EPERM handling under Linux /proc hidepid=2 (BUG-0076), preserve PID file & exit 1 in screenshot-capture record stop when recorder survives SIGINT timeout (BUG-0073), and allow :/+ in removable-media validate_block_dev for /dev/disk/by-id/ & /dev/disk/by-path/ (BUG-0074)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
 

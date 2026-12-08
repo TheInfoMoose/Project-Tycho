@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0108"
 type = "task"
 title = "Fix session-entry is_process_alive EPERM handling under Linux /proc hidepid=2 (BUG-0076), preserve PID file & exit 1 in screenshot-capture record stop when recorder survives SIGINT timeout (BUG-0073), and allow :/+ in removable-media validate_block_dev for /dev/disk/by-id/ & /dev/disk/by-path/ (BUG-0074)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T03:20:48Z"
-updated_at = "2026-12-08T03:20:48Z"
+updated_at = "2026-12-08T03:27:49Z"
 source_ref = "STEP 3AB"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0108@2026-12-08T03:25:05Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "20b10c3"
+summary = "STEP 3AB: Fix `session-entry` `hidepid=2` `EPERM`, `screenshot-capture` Stop Timeout, and `removable-media` Colon Paths (phased check PASS)"
