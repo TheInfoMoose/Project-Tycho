@@ -316,6 +316,6 @@ created_at = "2026-12-08T04:11:05Z"
 [[items.tasks]]
 id = "TASK-0117"
 title = "Add user-confirmed ufw firewall planner (ConfirmationRequired gate), privileged Rust Polkit helper (tycho-sharing-helper), Polkit policy XML, default config/sharing.toml, CLI firewall/service/apply-smb subcommands, and README to components/sharing (D8)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T04:11:05Z"
