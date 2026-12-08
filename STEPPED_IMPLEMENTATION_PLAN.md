@@ -28,17 +28,16 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 4B):** Close `BUG-0097` (OpenVPN inline-tag parser differential and missing file-writing directives in `components/network`), implement standalone `components/tycho-control` (declarative slot registry, `user.d/`-preserving atomic config compiler, live subsystem bridge across Display/VRR, Audio, Power Profiles, Input, Network/VPN/BT, and Sharing/SMB/Firewall, CLI, and dual `ratatui` Control Deck + zero-animation GTK 4 settings UI), and pin Phase 4 default app & TUI companion slots in `components/tui-suite` (`rio`, Debian `chromium` Wayland flags + hardening policy, `btop`, `bluetui`, temporary `file_manager` slot) + `components/desktop-compat` MIME alignment (`FEAT-0025`, `FEAT-0026`, `TASK-0025`, `FEAT-0022`, `TASK-0008`).
+**Phase goal (Phase 4B.1):** Resolve all 10 Phase 4B review findings across `components/network` (`BUG-0101`), `components/tycho-control` (`BUG-0102`, `BUG-0105`–`BUG-0110`), and `components/tui-suite` (`BUG-0103`, `BUG-0104`) so `tycho-control` bridge/CLI/dual UIs and `tycho-slot-launch` are hardened and contract-complete ahead of Phase 4C (`FEAT-0026`, `TASK-0025`, `FEAT-0022`, `TASK-0008`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 4K** | `/goal` | Fix OpenVPN inline-tag parser differential (ASCII-only whitespace trimming/tokenization, exact lowercase `<tag>`/`</tag>` matching, reject nested `<...>` inside opaque blocks) and block `genkey`, `memstats`, `ifconfig-pool-persist` in `components/network/src/vpn.rs` (`BUG-0097`) | `components/network/src/vpn.rs` | — |
-| 2 | **STEP 4L** | `/goal` | Implement standalone `components/tycho-control` core (`SlotRegistry` with all canonical shell/session/app/TUI slots, `user.d/`-preserving atomic `compile_configs` for `slots.toml`/`outputs.toml`/`input.conf`, and `load_effective_slots` overlay) (`FEAT-0025`, `FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock}`, `components/tycho-control/src/{lib,slots,compiler}.rs` | — |
-| 3 | **STEP 4M** | `/boost` | Add `tycho-control` process-isolated subsystem bridge (`ControlBackend` + `SystemControlBackend` over `TYCHO_COMPOSITOR_SOCK`, `tycho-audio-ctl`, `tycho-power-session`, `tycho-input-apply`, `tycho-network-ctl`, `tycho-sharing-ctl` with graceful degradation & firewall confirmation gate), `tycho-control` CLI, and README (`FEAT-0025`, `FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,bridge,main}.rs` | `STEP 4K`, `STEP 4L` |
-| 4 | **STEP 4N** | `/boost` | Implement `tycho-control` dual settings UI: `ratatui` Control Deck (`tui.rs`, 7 tabs, key/narrow/long-text tests) and feature-gated GTK 4 settings app (`gui.rs`, `sway-settings` port with `StackTransitionType::None` zero animations across all 7 pages) wired to `tycho-control tui\|gui` (`FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,tui,gui,main}.rs` | `STEP 4M` |
-| 5 | **STEP 4O** | `/goal` | Implement `components/tui-suite` pinned Phase 4 app & TUI companion slots (`rio`, Debian `chromium` Wayland flags + hardening policy, `btop`, `bluetui`, temporary `file_manager` slot, `tycho-slot-launch`, `--self-test`) and align `desktop-compat` `tycho-mimeapps.list` to `chromium.desktop` primary (`FEAT-0022`, `TASK-0008`) | `components/tui-suite/{README.md,config/{slots.toml,chromium-flags.conf,chromium-policy.json},bin/{tycho-slot-launch,tycho-tui-suite-verify.sh}}`, `components/desktop-compat/{config/tycho-mimeapps.list,bin/tycho-desktop-compat-verify.sh,README.md}` | `STEP 4M` |
+| 1 | **STEP 4P** | `/goal` | Reject ASCII control characters outside `\t`/`\n`/`\r` (closing VT `0x0b` / FF `0x0c` opaque-tag bypass) in `components/network/src/vpn.rs` (`BUG-0101`) | `components/network/src/vpn.rs` | — |
+| 2 | **STEP 4Q** | `/goal` | Scrub all 13 inherited `TYCHO_*` input env vars in `SystemControlBackend::apply_input_config` (`BUG-0102`) and harden `tycho-control` CLI `slots set` (`<CMD>` flag rejection, scoped `-h`/`--help` parsing) (`BUG-0110`) | `components/tycho-control/src/{bridge,main}.rs` | — |
+| 3 | **STEP 4R** | `/boost` | Fix `tycho-control` TUI narrow tab bar (`60x18` header row assertion) & row-scoped dispatch/degraded `Power`/tab-switch firewall reset (`BUG-0108`, `BUG-0109`), and fix GTK 4 tearing/Audio/Power labels, `Switch` error sync, non-blocking worker dispatch & exit-code propagation (`BUG-0105`, `BUG-0106`, `BUG-0107`, closes `FEAT-0026`, `TASK-0025`) | `components/tycho-control/src/{tui,gui}.rs` | — |
+| 4 | **STEP 4S** | `/goal` | Fix `tycho-slot-launch` to parse configured `args = [...]` & `[slots.<id>.env]` (`BUG-0103`) and layer `user.d/*.toml` -> user `slots.toml` -> `/etc/tycho/` -> fallback (`BUG-0104`), with `--self-test` & README updates (closes `FEAT-0022`, `TASK-0008`) | `components/tui-suite/{bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` | — |
 
 ### Completed
 
@@ -126,6 +125,11 @@
 | 80 | **STEP 4H** | `COMPLETED (2026-12-08)` | Make `SystemdIwdBackend::snapshot()` iterate all `wlan` links (preferring connected / `routable` / `carrier` interface) and degrade non-fatal Wi-Fi (`iwd`) and Bluetooth (`bluetoothctl`/`bluetoothd`) failures to `active_ssid: None` / offline `BluetoothStatus` (`BUG-0090`) | `components/network/src/backend.rs` |
 | 81 | **STEP 4I** | `COMPLETED (2026-12-08)` | Harden `sharing` SMB share validation against Debian merged-usr symlinks (`/bin`, `/sbin`, `/lib`, `/lib64`), `/run`, Samba `\` line-continuation in `path`/`comment`, and trailing-space share names / deduplication collisions (`BUG-0091`) | `components/sharing/src/config.rs` |
 | 82 | **STEP 4J** | `COMPLETED (2026-12-08)` | Add `set-mdns <on\|off>` CLI subcommand to `tycho-sharing-ctl` and canonicalize Debian `ssh.service` (accepting `sshd.service` as compatibility alias) across `ALLOWED_SHARING_UNITS`, `SharingManager::snapshot()`, `control_sharing_service()`, CLI, and README (`BUG-0087`, `BUG-0088`) | `components/sharing/src/{lib,firewall,main}.rs`, `components/sharing/README.md` |
+| 83 | **STEP 4K** | `COMPLETED (2026-12-08)` | Fix OpenVPN inline-tag parser differential (ASCII-only whitespace trimming/tokenization, exact lowercase `<tag>`/`</tag>` matching, reject nested `<...>` inside opaque blocks) and block `genkey`, `memstats`, `ifconfig-pool-persist` in `components/network/src/vpn.rs` (`BUG-0097`) | `components/network/src/vpn.rs` |
+| 84 | **STEP 4L** | `COMPLETED (2026-12-08)` | Implement standalone `components/tycho-control` core (`SlotRegistry` with all canonical shell/session/app/TUI slots, `user.d/`-preserving atomic `compile_configs` for `slots.toml`/`outputs.toml`/`input.conf`, and `load_effective_slots` overlay) (`FEAT-0025`, `FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock}`, `components/tycho-control/src/{lib,slots,compiler}.rs` |
+| 85 | **STEP 4M** | `COMPLETED (2026-12-08)` | Add `tycho-control` process-isolated subsystem bridge (`ControlBackend` + `SystemControlBackend` over `TYCHO_COMPOSITOR_SOCK`, `tycho-audio-ctl`, `tycho-power-session`, `tycho-input-apply`, `tycho-network-ctl`, `tycho-sharing-ctl` with graceful degradation & firewall confirmation gate), `tycho-control` CLI, and README (`FEAT-0025`, `FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,bridge,main}.rs` |
+| 86 | **STEP 4N** | `COMPLETED (2026-12-08)` | Implement `tycho-control` dual settings UI: `ratatui` Control Deck (`tui.rs`, 7 tabs, key/narrow/long-text tests) and feature-gated GTK 4 settings app (`gui.rs`, `sway-settings` port with `StackTransitionType::None` zero animations across all 7 pages) wired to `tycho-control tui\|gui` (`FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,tui,gui,main}.rs` |
+| 87 | **STEP 4O** | `COMPLETED (2026-12-08)` | Implement `components/tui-suite` pinned Phase 4 app & TUI companion slots (`rio`, Debian `chromium` Wayland flags + hardening policy, `btop`, `bluetui`, temporary `file_manager` slot, `tycho-slot-launch`, `--self-test`) and align `desktop-compat` `tycho-mimeapps.list` to `chromium.desktop` primary (`FEAT-0022`, `TASK-0008`) | `components/tui-suite/{README.md,config/{slots.toml,chromium-flags.conf,chromium-policy.json},bin/{tycho-slot-launch,tycho-tui-suite-verify.sh}}`, `components/desktop-compat/{config/tycho-mimeapps.list,bin/tycho-desktop-compat-verify.sh,README.md}` |
 
 ### Future phases
 
@@ -6020,6 +6024,262 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && components/desktop-compat/bin/tycho-desktop-compat-verify.sh --self-test && (cd components/tycho-control && export CARGO_NET_OFFLINE=true && cargo run --quiet --bin tycho-control -- slots list --config-dir ../tui-suite/config >/dev/null) && grep -qE '^text/html=chromium\.desktop;' components/desktop-compat/config/tycho-mimeapps.list && grep -qE '^x-scheme-handler/http=chromium\.desktop;' components/desktop-compat/config/tycho-mimeapps.list && grep -qE '^x-scheme-handler/https=chromium\.desktop;' components/desktop-compat/config/tycho-mimeapps.list
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 4P: Close OpenVPN Opaque-Tag Control-Character Bypass (`BUG-0101`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0101`
+
+```text
+[STEP_ID]
+STEP 4P: Reject non-`\t`/`\n`/`\r` ASCII control characters (including VT `0x0b` and FF `0x0c`) in `components/network/src/vpn.rs` `validate_openvpn_conf` to eliminate the OpenVPN C `isspace()` opaque-tag parser differential.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/network/src/vpn.rs
+READ_ONLY_REFS:
+  - components/network/src/vpn.rs:598-685 (validate_openvpn_conf, ALLOWED_OPENVPN_OPAQUE_TAGS, BLOCKED_OPENVPN_DIRECTIVES)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT add a root `Cargo.toml`. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn validate_openvpn_conf' components/network/src/vpn.rs
+
+[MUTATION_SPEC]
+Goal: Guarantee `validate_openvpn_conf` rejects any OpenVPN `.ovpn` profile containing ASCII VT (`\x0b`), FF (`\x0c`), or any other ASCII control byte outside `\t`, `\n`, and `\r`, closing the privileged opaque-tag bypass (`<ca>\n\x0b</ca>\nscript-security 2\nup /bin/id\n</ca>`).
+
+Contract & Behavior:
+  1. `components/network/src/vpn.rs` (`validate_openvpn_conf`):
+     - Reject any input byte `b` where `(b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f` (covering NUL `0x00`, VT `0x0b`, FF `0x0c`, ESC `0x1b`, DEL `0x7f`, and all other non-whitespace ASCII control bytes) anywhere in `raw` with `Err(NetworkError::Validation(...))`.
+     - Preserve all existing OpenVPN validation rules: `1..=MAX_VPN_CONFIG_BYTES` byte limit, ASCII `[' ', '\t', '\r']` line trimming, exact lowercase `<tag>`/`</tag>` matching for `ALLOWED_OPENVPN_OPAQUE_TAGS` and `<connection>`, rejection of any nested `<...>` line inside opaque blocks, blocked directives (`script-security`, `up`, `down`, `genkey`, `memstats`, `ifconfig-pool-persist`, `management-*`, etc.), and required `remote` directive.
+
+Must still work:
+  - Valid `.ovpn` profiles using LF or CRLF line endings, space/tab indentation, `<connection>` blocks, and PEM blocks inside `<ca>`, `<cert>`, `<key>`, `<tls-auth>`, `<tls-crypt>`, `<tls-crypt-v2>`, `<extra-certs>`, `<crl-verify>`, and `<dh>` continue to pass `validate_openvpn_conf`.
+  - All existing `components/network` unit tests remain green.
+
+Drops: none
+
+Tests:
+  - `openvpn_validator_rejects_vt_ff_and_control_char_opaque_tag_bypass` in `components/network/src/vpn.rs`: calls `validate_openvpn_conf` with `<ca>\n\x0b</ca>\nscript-security 2\nup /bin/id\n</ca>\nremote 192.0.2.1 1194\n`, the `\x0c` (FF) variant, a directive line prefixed by `\x0b` or `\x0c`, and an ESC (`\x1b`) / DEL (`\x7f`) byte inside `<ca>` -> asserts `Err(NetworkError::Validation(_))` for each, while asserting a valid `\t`/`\r\n` `<ca>` profile returns `Ok(())`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/network && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'fn openvpn_validator_rejects_vt_ff_and_control_char_opaque_tag_bypass' components/network/src/vpn.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4Q: Harden `tycho-control` Input Env Scrubbing & CLI `slots set` Parsing (`BUG-0102`, `BUG-0110`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0102`, `BUG-0110`
+
+```text
+[STEP_ID]
+STEP 4Q: Scrub all 13 inherited `TYCHO_*` input override env vars in `SystemControlBackend::apply_input_config` and harden `tycho-control` CLI `slots set` argument and help-flag parsing.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-control/src/bridge.rs
+  - components/tycho-control/src/main.rs
+READ_ONLY_REFS:
+  - components/tycho-control/src/bridge.rs:288-318,585-589 (run_cli, apply_input_config)
+  - components/input-config/bin/tycho-input-apply:66-93,177-206 (exact 13 TYCHO_* input override env vars)
+  - components/tycho-control/src/main.rs:165-305,596-660,823-969 (parse_args, execute_command, CLI tests)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT add sibling crate path dependencies or a root `Cargo.toml`. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'fn apply_input_config' components/tycho-control/src/bridge.rs && grep -qE 'fn parse_args' components/tycho-control/src/main.rs
+
+[MUTATION_SPEC]
+Goal: Ensure live `tycho-control` input configuration updates are never silently reverted by inherited session `TYCHO_*` environment variables, and prevent malformed `tycho-control slots set` invocations (`slots set browser --dry-run`) from writing flag tokens to disk or hijacking `--arg -h`/`--arg --help`.
+
+Contract & Behavior:
+  1. `components/tycho-control/src/bridge.rs`:
+     - Define `pub const INPUT_OVERRIDE_ENV_VARS: [&str; 13]` listing all 13 `tycho-input-apply` environment override keys: `TYCHO_XKB_RULES`, `TYCHO_XKB_MODEL`, `TYCHO_XKB_LAYOUT`, `TYCHO_XKB_VARIANT`, `TYCHO_XKB_OPTIONS`, `TYCHO_KB_REPEAT_DELAY_MS`, `TYCHO_KB_REPEAT_RATE`, `TYCHO_POINTER_ACCEL_PROFILE`, `TYCHO_POINTER_ACCEL_SPEED`, `TYCHO_POINTER_NATURAL_SCROLL`, `TYCHO_TOUCHPAD_TAP_TO_CLICK`, `TYCHO_IME_ENABLE`, and `TYCHO_IME_BACKEND`.
+     - In `SystemControlBackend::apply_input_config`, construct the child `std::process::Command` for `self.input_bin` with `.env_remove(key)` for every key in `INPUT_OVERRIDE_ENV_VARS` and `.env("TYCHO_INPUT_CONFIG", config_path)` so stale session env vars exported at login never override `config_path`.
+  2. `components/tycho-control/src/main.rs` (`parse_args`):
+     - Remove the global `args.iter().any(|a| a == "-h" || a == "--help")` pre-scan. Recognize `-h` / `--help` only in command or option-flag positions (`args[0]` or subcommand flag loops) — NEVER when passed as the value argument to `--arg`, `--config-dir`, `--output-dir`, `--config`, `--output`, or `--category`.
+     - In `slots set`:
+       - Return `Ok(CliCommand::Help)` if `args.get(2)` or `args.get(3)` is `"-h"` or `"--help"`.
+       - Reject any `<CMD>` (`args[3]`) starting with `'-'` (e.g., `--dry-run`, `--category`, `--arg`, `--config-dir`) with `Err(...)` (yielding exit code `2` in `main()`), preventing `slots set <ID> --dry-run` from writing `command = "--dry-run"` to `slots.toml`.
+       - Allow `--arg -h` and `--arg --help` to be captured verbatim in `CliCommand::SlotsSet { args, .. }`.
+
+Must still work:
+  - `tycho-control -h`, `tycho-control --help`, `tycho-control slots --help`, `tycho-control slots set --help`, and all existing subcommands (`status`, `slots list|get|set`, `compile`, `display set-vrr|set-tearing`, `power set-profile`, `tui`, `gui`) continue to parse and work unchanged.
+  - Both default (`gtk4-ui`) and `--no-default-features` builds of `components/tycho-control` pass clippy `-D warnings` and tests.
+
+Drops: none
+
+Tests:
+  - `apply_input_config_scrubs_inherited_tycho_input_env_vars` in `components/tycho-control/src/bridge.rs`: verifies every key in `INPUT_OVERRIDE_ENV_VARS` is explicitly removed on the `Command` built for `apply_input_config` AND executes a temporary POSIX mock `input_bin` script via `SystemControlBackend::apply_input_config` confirming `TYCHO_INPUT_CONFIG` is passed while all 13 `INPUT_OVERRIDE_ENV_VARS` are unset in the child process.
+  - `cli_slots_set_rejects_flag_as_cmd_allows_help_in_arg_and_writes_atomically` in `components/tycho-control/src/main.rs`: asserts `parse_args(["slots", "set", "browser", "--dry-run"])` and `parse_args(["slots", "set", "browser", "--category", "app"])` return `Err(_)` without touching disk; asserts `parse_args(["slots", "set", "mytool", "mycmd", "--arg", "-h", "--arg", "--help"])` parses `CliCommand::SlotsSet { args: vec!["-h", "--help"], .. }`; asserts `["--help"]`, `["slots", "--help"]`, and `["slots", "set", "--help"]` return `Ok(CliCommand::Help)`; and executes real non-dry-run `execute_command(SlotsSet { dry_run: false, .. })` against a temp `--config-dir`, verifying `slots.toml` is written atomically with `command = "mycmd"` and `args = ["-h", "--help"]`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-control && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'pub const INPUT_OVERRIDE_ENV_VARS' components/tycho-control/src/bridge.rs && grep -qE 'fn apply_input_config_scrubs_inherited_tycho_input_env_vars' components/tycho-control/src/bridge.rs && grep -qE 'fn cli_slots_set_rejects_flag_as_cmd_allows_help_in_arg_and_writes_atomically' components/tycho-control/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4R: Harden `tycho-control` Dual UIs — TUI Narrow/Dispatch Fixes & Async GTK 4 State Sync (`BUG-0105`–`BUG-0109`)
+
+* **Recommended Command:** `/boost`
+* **Advances:** `BUG-0105`, `BUG-0106`, `BUG-0107`, `BUG-0108`, `BUG-0109`, `FEAT-0026`, `TASK-0025`
+
+```text
+[STEP_ID]
+STEP 4R: Fix `tycho-control` TUI narrow tab header rendering (`60x18`), row-scoped action dispatch, degraded Power row count, and tab-switch firewall reset, and fix GTK 4 Display/Audio/Power label refresh, `Switch` error resync, non-blocking worker dispatch, and exit-code propagation.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-control/src/tui.rs
+  - components/tycho-control/src/gui.rs
+READ_ONLY_REFS:
+  - components/tycho-control/src/tui.rs:99-390,466-650,960-1051 (ControlDeckApp, render_tabs_bar, narrow/key tests)
+  - components/tycho-control/src/gui.rs:94-260,268-722 (build_gui_page_summaries, run_gui)
+  - components/tycho-control/src/lib.rs:11-39 (ControlError)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT enable GTK 4 animations or stack transitions (`StackTransitionType::None`, `transition: none;`, `animation: none;` must remain enforced). Do NOT add sibling crate path dependencies or a root `Cargo.toml`. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn render_control_deck' components/tycho-control/src/tui.rs && grep -qE 'pub fn build_gui_page_summaries' components/tycho-control/src/gui.rs
+
+[MUTATION_SPEC]
+Goal: Make both `tycho-control` UIs (`ratatui` Control Deck and zero-animation GTK 4 settings app) accurately reflect live state, never clip tabs at `60x18`, never trigger unintended hardware mutations from informational TUI rows, never freeze the GTK 4 UI thread on IPC/Polkit calls, and report non-zero GTK exit codes cleanly.
+
+Contract & Behavior:
+  1. `components/tycho-control/src/tui.rs` (`BUG-0108`, `BUG-0109`):
+     - **Narrow-safe tab header (`render_tabs_bar`):**
+       - For `area.width >= 63`: render full tab titles with default padding and `"|"` divider.
+       - For `49 <= area.width < 63` (covering `60x18`): render all 7 full titles (`Display`, `Audio`, `Power`, `Input`, `Network`, `Sharing`, `Slots`) with `.padding("", "")` and `"|"` divider (47 inner chars + 2 borders = 49 cols), fitting completely inside header row `y = 1` with zero clipping.
+       - For `area.width < 49`: render compact 3-letter titles (`Dsp`, `Aud`, `Pwr`, `Inp`, `Net`, `Shr`, `Slt`) with `.padding("", "")` and `"|"` divider (29 cols total) so no tab clips at ultra-narrow widths.
+     - **Row counts, row-scoped action dispatch, and tab-switch confirmation cleanup:**
+       - `item_count()` on `SettingsTab::Power`: return `1` when `self.snapshot.power_profile.is_none()` (matching the single rendered unavailable row) and `self.available_power_profiles().len().max(1)` when `Some(_)`.
+       - `execute_selected_action()`:
+         - `SettingsTab::Audio`: toggle mute only when `self.selected_row == 0`; on `selected_row > 0` (`Sink:` / hint row), perform no backend call and set a clear informational `status_message`.
+         - `SettingsTab::Input`: apply input config only when `self.selected_row == 0`; on `selected_row > 0`, perform no backend call and set an informational `status_message`.
+         - `SettingsTab::Network`: toggle Bluetooth power only when `self.selected_row == 0`; on `selected_row > 0` (`Active SSID`, `WireGuard`, `OpenVPN`), perform no backend call and set an informational `status_message`.
+         - `SettingsTab::Power`: when `self.snapshot.power_profile.is_some()`, select the profile at `self.available_power_profiles().get(self.selected_row)` and pass it to `backend.set_power_profile` (updating the row label hint from `[Enter:cycle]` to `[Enter:select]`); when `self.snapshot.power_profile.is_none()`, retry via `self.next_power_profile()`.
+       - `switch_tab()`: whenever `self.pending_firewall_confirm` was `true`, clear it to `false` AND update `self.status_message = "Firewall apply cancelled".to_string()` so stale confirmation prompts never linger in the footer.
+  2. `components/tycho-control/src/gui.rs` (`BUG-0105`, `BUG-0106`, `BUG-0107`):
+     - **Shared always-compiled formatters & exit-code helper:**
+       - `pub fn format_output_row_label(name: &str, width: i32, height: i32, vrr_mode: &str, allow_tearing: bool) -> String` formatting `"{name} ({width}x{height}) — VRR: {vrr_mode}, Tearing: {on|off}"`.
+       - `pub fn format_audio_summary(audio: &AudioStatusView) -> String` formatting `"{pct}% ({muted|unmuted}) — {sink}"` (preserving `node_description` -> `node_name` -> `"default-sink"`).
+       - `pub fn format_power_summary(power: &PowerProfileView) -> String` formatting `"Active: {active} | Available: {available_or_none} (backend: {backend})"`.
+       - `pub fn check_gtk_exit_code(code: i32) -> Result<(), ControlError>` returning `Ok(())` for `0` and `Err(ControlError::Ipc(format!("GTK 4 application exited with status {code}")))` for any non-zero exit code.
+       - Reuse `format_audio_summary` and `format_power_summary` in both `build_gui_page_summaries` and GTK 4 Audio/Power button update callbacks; reuse `format_output_row_label` in initial Display row construction and in BOTH `Cycle VRR` and `Toggle Tearing` update callbacks (`BUG-0105`).
+     - **Non-blocking GTK 4 backend dispatch (`BUG-0107`) & Switch error resync (`BUG-0106`):**
+       - Under `#[cfg(feature = "gtk4-ui")]` in `run_gui`:
+         - Run initial `backend.snapshot(&config_dir)` and every interactive `ControlBackend` mutation (`set_output_vrr`, `set_output_tearing`, `set_audio_volume`, `toggle_audio_mute`, `set_power_profile`, `apply_input_config`, `set_bluetooth_power`, `set_sharing_mdns`, `apply_sharing_firewall`) off the GTK 4 main thread (worker thread / `gio::spawn_blocking` + main-context callback), disabling the active button or switch while in flight and applying label/state/status updates on the GTK 4 main thread when done. Present the window immediately with `"Loading settings..."` in `status_label` and populate all 7 `Stack` pages once the initial snapshot completes (`status_label` -> `"Ready"`), keeping `StackTransitionType::None`, `transition_duration = 0`, and `SETTINGS_CSS` intact.
+         - For `bt_switch` and `mdns_switch`: maintain a `Rc<Cell<bool>>` re-entrancy guard (ignoring `connect_state_set` while guarded). On user toggle, return `glib::Propagation::Stop`, disable the switch, dispatch the backend call off-thread, and on main-thread completion: re-enable the switch; on `Ok(())`, call `switch.set_state(active)` and update `status_label`; on `Err(err)`, set the guard, call `switch.set_active(!active)` and `switch.set_state(!active)`, clear the guard, and set the error `status_label` so `switch.is_active() == switch.state()` holds on both success and failure.
+         - Pass `app.run_with_args::<&str>(&[]).value()` through `check_gtk_exit_code(...)` instead of discarding the exit code.
+
+Must still work:
+  - Both default (`gtk4-ui`) and `--no-default-features` builds of `components/tycho-control` compile cleanly under `cargo clippy --all-targets -- -D warnings` and pass all unit tests.
+  - Zero-animation CSS (`transition: none;`, `animation: none;`), `StackTransitionType::None`, and explicit firewall confirmation guards remain intact in both TUI and GUI.
+
+Drops: none
+
+Tests:
+  - `tui_renders_all_tabs_at_narrow_size_and_handles_long_text_and_keys` in `components/tycho-control/src/tui.rs`: asserts header row `y = 1` (extracted strictly from header `chunks[0]`, not the full buffer) contains all 7 full tab titles (`Display`, `Audio`, `Power`, `Input`, `Network`, `Sharing`, `Slots`) at `60x18` and `80x24`, asserts header row `y = 1` contains all 7 compact labels (`Dsp`..`Slt`) at `40x18`, and verifies key dispatch across Display, Audio, Power (row-selected profile), Sharing firewall guard, refresh, and quit.
+  - `tui_row_scoped_dispatch_degraded_power_and_firewall_cancel_on_tab_switch` in `components/tycho-control/src/tui.rs`: presses `Enter` on `Network` rows 1–3, `Audio` row 1, and `Input` row 1 asserting zero backend mutations while row 0 of each mutates as expected; verifies degraded `Power` (`power_profile: None`) clamps `selected_row` to `0` (`item_count == 1`); verifies populated `Power` selects the highlighted row (`Down` to `power-saver` -> `set_power_profile("power-saver")`, `Up` to `performance` -> `set_power_profile("performance")`); and verifies switching tabs while `pending_firewall_confirm` is armed clears `pending_firewall_confirm` and replaces the `"Confirm firewall apply"` footer text with a cancelled message.
+  - `gui_formatters_and_exit_code_propagation` in `components/tycho-control/src/gui.rs`: asserts `format_output_row_label` updates `Tearing: on`/`off` alongside `vrr_mode`, `format_audio_summary` retains sink description/name, `format_power_summary` retains `Available:` profiles, and `check_gtk_exit_code(0)` is `Ok(())` while `check_gtk_exit_code(1)` is `Err(ControlError::Ipc(_))`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-control && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'pub fn format_output_row_label' components/tycho-control/src/gui.rs && grep -qE 'pub fn check_gtk_exit_code' components/tycho-control/src/gui.rs && grep -qE 'fn tui_row_scoped_dispatch_degraded_power_and_firewall_cancel_on_tab_switch' components/tycho-control/src/tui.rs && grep -qE 'fn gui_formatters_and_exit_code_propagation' components/tycho-control/src/gui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4S: Fix `tycho-slot-launch` Configured `args`/`env` Parsing & Layered `user.d/` Precedence (`BUG-0103`, `BUG-0104`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0103`, `BUG-0104`, `FEAT-0022`, `TASK-0008`
+
+```text
+[STEP_ID]
+STEP 4S: Update `components/tui-suite/bin/tycho-slot-launch` to parse configured `args = [...]` and `[slots.<id>.env]` safely without `eval` or Python and layer `user.d/*.toml` -> user `slots.toml` -> `/etc/tycho/` -> fallback, extending `tycho-tui-suite-verify.sh` and `README.md`.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tui-suite/bin/tycho-slot-launch
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh
+  - components/tui-suite/README.md
+READ_ONLY_REFS:
+  - components/tui-suite/bin/tycho-slot-launch:1-209
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh:1-209
+  - components/tui-suite/config/slots.toml
+  - components/tycho-control/src/slots.rs:20-39 (SlotSpec TOML layout: command, args, env)
+  - components/tycho-control/src/compiler.rs:429-478 (load_effective_slots user.d/*.toml precedence)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER use `eval`, `python`, or `python3` in any shell script. NEVER hardcode `/home/`, `sway`, or `COSMIC` references. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -x components/tui-suite/bin/tycho-slot-launch && test -x components/tui-suite/bin/tycho-tui-suite-verify.sh
+
+[MUTATION_SPEC]
+Goal: Make `tycho-slot-launch` honor the full `tycho-control` `SlotSpec` contract (`command`, single/multi-line `args = [...]`, and `[slots.<id>.env]`) and layered `slots.toml` + `user.d/*.toml` precedence so compiled defaults (such as `power_menu` with `--menu`), `slots set ... --arg`, and partial per-user overrides resolve identically to `tycho-control`.
+
+Contract & Behavior:
+  1. `components/tui-suite/bin/tycho-slot-launch` (POSIX/Bash + `awk`, zero `eval`, zero `python`/`python3`, executable `0755`):
+     - **Layered candidate resolution (`BUG-0104`):**
+       - Explicit mode (`--slots-file <PATH>` or `$TYCHO_SLOTS_FILE` set): require `<PATH>` to exist and be readable (exit `2` otherwise). Build the candidate list as `<dirname(PATH)>/user.d/*.toml` in reverse lexicographical order (regular readable files only, when `basename(PATH) == "slots.toml"` and `<dirname(PATH)>/user.d` is a directory) followed by `<PATH>`.
+       - Default mode (neither `--slots-file` nor `$TYCHO_SLOTS_FILE` set): build the candidate list in highest-to-lowest precedence (regular readable files only):
+         1. `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/user.d/*.toml` (reverse lexicographical order so `90-override.toml` wins over `10-base.toml`, matching `tycho-control::load_effective_slots`)
+         2. `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/slots.toml`
+         3. `/etc/tycho/user.d/*.toml` (reverse lexicographical order)
+         4. `/etc/tycho/slots.toml`
+         5. `<script_dir>/../config/slots.toml` (built-in Phase 4 fallback)
+       - Resolve `<SLOT_ID>` (and `terminal` independently when `--in-terminal` is passed) across the candidate list in precedence order: the highest-precedence file defining `[slots.<id>]` with a non-empty `command` wins for that slot ID, so a partial `~/.config/tycho/slots.toml` overriding only `[slots.browser]` still resolves `terminal` and unoverridden slots from `/etc/tycho/slots.toml` or fallback.
+     - **Configured `args = [...]` and `[slots.<id>.env]` parsing (`BUG-0103`):**
+       - Safely parse `[slots.<id>]` in `awk` without `eval` or Python:
+         - `command = "..."` (basic TOML double-quoted string with `\"` and `\\` unescaping)
+         - `args = [...]` supporting both single-line (`args = ["--menu"]`) and multi-line TOML arrays as emitted by `tycho-control` (`toml::to_string_pretty`), preserving each element verbatim as a separate argv token (including spaces or leading `-`).
+         - Optional `[slots.<id>.env]` table (`KEY = "VALUE"`, accepting valid POSIX env names `^[A-Za-z_][A-Za-z0-9_]*$`, unescaping basic string escapes).
+       - Construct final argv:
+         - Direct: `<slot_cmd> [<slot_args>...] [<extra_args>...]`
+         - `--in-terminal`: `<term_cmd> [<term_args>...] -e <slot_cmd> [<slot_args>...] [<extra_args>...]`
+       - Environment merging & output:
+         - Merge any `terminal` env and `<SLOT_ID>` env (slot env wins on key collision), sorted deterministically by key.
+         - Under `--dry-run`: when env entries exist, prefix the printed command with `KEY=VALUE ... `; when env is empty, print exact space-separated argv (preserving existing `--dry-run` output verbatim).
+         - Under real execution: verify `command -v "${ARGV[0]}"` (exit `127` if missing) and execute via `exec env KEY=VALUE ... "${ARGV[@]}"` (or `exec "${ARGV[@]}"` when env is empty).
+  2. `components/tui-suite/bin/tycho-tui-suite-verify.sh`:
+     - Retain all existing checks (files, executable bits, `bash -n`, zero-`eval`/zero-`python`/hygiene, `slots.toml`, Chromium flags/policy, existing `--dry-run` assertions, exit `2` rejections).
+     - Add offline self-test cases verifying:
+       - Single-line `args = ["--menu"]` (e.g. `power_menu` -> `tycho-power-session --menu`), multi-line `args = [...]`, `--in-terminal` preserving both `terminal` args and slot args, and `[slots.<id>.env]` propagation under `--dry-run`.
+       - Partial XDG user overlay (`${XDG_CONFIG_HOME}/tycho/slots.toml` overriding only `[slots.browser]`) resolves `browser` to the override while `system_monitor` and `--in-terminal system_monitor` seamlessly fall back to `rio -e btop`.
+       - `user.d/*.toml` drop-ins (`10-base.toml` vs `90-override.toml`) override `slots.toml` in lexicographical order, matching `tycho-control::load_effective_slots`.
+       - Real execution against a temporary stub script on `PATH` confirms configured `args` (including an argument with spaces) and `env` reach the launched process verbatim without `eval`.
+  3. `components/tui-suite/README.md`:
+     - Update the `tycho-slot-launch` precedence list and usage notes to document layered `user.d/*.toml` + `slots.toml` resolution and configured `args` / `[slots.<id>.env]` support.
+
+Must still work:
+  - All existing `tycho-tui-suite-verify.sh --self-test` assertions pass verbatim (`rio`, `chromium`, `rio -e btop`, `rio -e bluetui`, `rio -e btop --utf-force`, `ungoogled-chromium`, and all exit `2` rejections).
+  - Zero `eval`, zero `python`/`python3`, zero `/home/`/`sway`/`COSMIC` references across `components/tui-suite/`.
+
+Drops: none
+
+Tests:
+  - `components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test`: validates files, syntax, hygiene, pinned defaults, Chromium flags/policy, configured `args` (single-line, multi-line, `--in-terminal`), `[slots.<id>.env]`, partial XDG `slots.toml` overlay, `user.d/*.toml` lexicographical precedence, real stub process execution, and exit `2` rejections -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && grep -qE 'user\.d' components/tui-suite/bin/tycho-slot-launch && grep -qE 'user\.d' components/tui-suite/bin/tycho-tui-suite-verify.sh
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

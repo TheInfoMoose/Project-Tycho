@@ -63,3 +63,17 @@ title = "Latch DRM VRR use_vrr() attempts on ActiveScanout to eliminate failing 
 status = "closed"
 severity = "medium"
 created_at = "2026-12-08T04:11:05Z"
+
+[[items.tasks]]
+id = "TASK-0130"
+title = "Scrub all 13 inherited TYCHO_* input env vars in SystemControlBackend::apply_input_config (BUG-0102) and harden tycho-control CLI slots set (<CMD> flag rejection, scoped -h/--help parsing) (BUG-0110)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T14:19:34Z"
+
+[[items.tasks]]
+id = "TASK-0131"
+title = "Fix tycho-control TUI narrow tab bar (60x18 header row assertion) & row-scoped dispatch/degraded Power/tab-switch firewall reset (BUG-0108, BUG-0109), and fix GTK 4 tearing/Audio/Power labels, Switch error sync, non-blocking worker dispatch & exit-code propagation (BUG-0105, BUG-0106, BUG-0107, closes FEAT-0026, TASK-0025)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T14:19:34Z"
