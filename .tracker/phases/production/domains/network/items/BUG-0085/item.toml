@@ -2,11 +2,11 @@
 id = "BUG-0085"
 type = "bug"
 title = "network: validate_openvpn_conf allows config include, quoted directives, file-write directives and rejects <connection> remotes"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "network"
 created_at = "2026-12-08T11:57:50Z"
-updated_at = "2026-12-08T11:58:33Z"
+updated_at = "2026-12-08T12:32:47Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "c207f87"
+summary = "Fixed in STEP 4F (config include, quoted/escaped tokens, file-write/management/env/chroot directives, <connection> blocks); remaining parser differential and genkey/memstats/ifconfig-pool-persist tracked in BUG-0097"

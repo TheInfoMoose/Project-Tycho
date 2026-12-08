@@ -9,27 +9,34 @@ features = []
 [[items.bugs]]
 id = "BUG-0085"
 title = "network: validate_openvpn_conf allows config include, quoted directives, file-write directives and rejects <connection> remotes"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-08T11:57:50Z"
 
 [[items.bugs]]
 id = "BUG-0086"
 title = "network: unprivileged tycho-network-ctl vpn list fails with PermissionDenied on 0o700 VPN directories"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-08T11:57:51Z"
 
 [[items.bugs]]
 id = "BUG-0089"
 title = "network: render_wireguard_manual_config rejects valid IPv6 endpoints containing brackets"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T11:57:53Z"
 
 [[items.bugs]]
 id = "BUG-0090"
 title = "network: SystemdIwdBackend::snapshot hard-fails on unavailable Wi-Fi/Bluetooth and checks only first wlan link"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T11:57:54Z"
+
+[[items.bugs]]
+id = "BUG-0097"
+title = "network: validate_openvpn_conf inline-tag parser differential (< ca >) and missing file-write directives (genkey, memstats, ifconfig-pool-persist)"
+status = "pending"
+severity = "high"
+created_at = "2026-12-08T12:32:17Z"
