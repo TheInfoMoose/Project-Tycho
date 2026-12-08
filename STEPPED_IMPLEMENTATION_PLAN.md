@@ -20,7 +20,13 @@
 - **D3:** Keep `tycho-tiler` (Slippery + Sticky modes, zero Wayland/Smithay deps) as the layout engine consumed by `tycho-compositor`, dropping animations in favor of instant snaps.
 - **D4:** Standardize modular components: add `tycho-compositor`, `greeter` (`greetd`+`ReGreet`), and `audio-media` (`PipeWire`+`WirePlumber`); split `osd` from `notifications`; fold D-Bus SNI tray into `bar`; retain paired plumbing (`portals-polkit`, `lock-idle`, `display-wallpaper`, `keyring-secrets`, `clipboard`, `desktop-compat`, `input-config`, `screenshot-capture`, `removable-media`, `session-entry`, `power-session`).
 - **D5:** Build remote-session hooks (frame/DMA-BUF capture + unified virtual input/seat) into `tycho-compositor` early; target `amd64` + `arm64` for declarative consumption by `NovOS`.
-- **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → optional GTK 4 frontend for `components/tycho-control` (dropping `sway-autotiling`).
+- **D6:** Import and adapt existing Rust `sway-tools` (`~/.local/src/sway-tools`) from GTK 3 (`gtk` 0.18 + `gtk-layer-shell`) to GTK 4 (`gtk4` + `gtk4-layer-shell`) across isolated Tycho packages: `sway-apps-menu` (categorized App Menu + `--spotlight` App Launcher) → `components/launcher`, `sway-power-menu` → `components/power-session`, and `sway-settings` → GTK 4 settings UI for `components/tycho-control` alongside the `ratatui` Control Deck (dropping `sway-autotiling`).
+- **D7:** Add replaceable `components/network` defaulting to Debian's `systemd-networkd` + `iwd` + `wg-quick@` + `openvpn-client@` (behind a swappable backend trait) with WireGuard (`.conf`) and OpenVPN (`.ovpn`) manual entry & config-file upload via a minimal Polkit helper, plus `bluetui` (`bluez`); expose full settings in both `tycho-control` UIs with quick access from `bar`.
+- **D8:** Add replaceable `components/sharing` providing LAN discoverability (`systemd-resolved` mDNS + `wsdd`), native VNC remote desktop (`wayvnc` over `tycho-compositor` screencopy + virtual input behind a pluggable slot; QUIC tools like `Perigee` stay out-of-band), SSH/SFTP (`sshd.service`/`internal-sftp`, optional pluggable FTP/FTPS slot), SMB/Samba (`smbd.service`) toggle + declarative folder share/permission list, and `ufw` firewall updates gated on explicit user confirmation + Polkit.
+- **D9:** Prioritize per-output DRM/KMS Adaptive Sync (VRR) and `wp-tearing-control-v1` tearing control in `tycho-compositor`; refine `audio-media` with dynamic PipeWire clock rates (`44.1`–`96 kHz`, low `min-quantum`) and `libspa-0.2-bluetooth` (minimal built-in UI, heavy DSP opt-in); add Performance/Balanced/Power-Saver profiles to `power-session`/`tycho-control`/`bar`; pin `btop` as `system_monitor`; exclude CUPS printing and SANE scanning from base DE.
+- **D10:** Pin `rio` (`terminal`), base Debian `chromium` (`browser`, Wayland flags + hardening policy; swappable to `ungoogled-chromium` in `NovOS`), and a temporary lightweight `file_manager` slot during Phase 4 while building custom stripped Yazi-inspired Rust TUI `components/tycho-files` (`ratatui` + Kitty Graphics previews, zero Lua/DDS bloat) in Phase 5A.
+- **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
+- **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
 **Phase goal (Phase 3C):** Close all 6 Phase 3B review findings (`BUG-0058`/`BUG-0059` `session-entry` + `greeter` `SO_PEERCRED` peer-PID and live-socket race protection -> closes `FEAT-0020`/`TASK-0007`/`FEAT-0008`; `BUG-0057`/`BUG-0061` `keyring-secrets` non-blocking `oo7-daemon` + stale fallback `ssh-agent` socket recovery -> closes `FEAT-0010`; `BUG-0060` `clipboard` picker error exit propagation -> closes `FEAT-0003`; `BUG-0062` `portals-polkit` `Secret` portal route), build the GTK 4 + `gtk4-layer-shell` `power-session` popup UI (`--menu`, ported from `sway-power-menu`, zero animations -> closes `FEAT-0016`/`TASK-0017`), and integrate three core Wayland plumbing components (`display-wallpaper` `FEAT-0007`/`TASK-0011`, `input-config` `FEAT-0009`/`TASK-0019`, and `desktop-compat` `FEAT-0004`/`FEAT-0005`/`TASK-0018`), leaving only `screenshot-capture` and `removable-media` for Phase 3D before Phase 4 shell chrome.
 
@@ -96,38 +102,74 @@
 
 ### Future phases
 
-- **Phase 3D — Capture & Removable Media Plumbing (`Neon Medium` / `Neon High`):**
-  - **Goal:** Complete the final two Phase 3 desktop plumbing components (`screenshot-capture` and `removable-media`) around `tycho-compositor` and resolve any Phase 3C review findings before entering Phase 4 shell chrome.
-  - **Done looks like:** `zwlr_screencopy_manager_v1` + `grim`/`slurp` screenshot and PipeWire screen recording workflows hand off cleanly to `clipboard` (`FEAT-0019`, `TASK-0016`), and headless `udisks2` + Polkit USB/external drive automount and safe ejection work cleanly on `amd64` and `arm64` (`FEAT-0018`, `TASK-0021`).
+- **Phase 3D — Final Plumbing, Gaming Audio Tuning, Power Profiles & `.rocket/` Alignment (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
+  - **Goal:** Complete the final two Phase 3 plumbing components (`screenshot-capture`, `removable-media`), tune `audio-media` for gaming dynamic clock rates + Bluetooth headsets, add power/performance profile switching to `power-session`, and scaffold `.rocket/` manifests + `desktop` containment hierarchy (`parent_id` + `kind = "contains"`) for `network`, `sharing`, and `tycho-files`.
+  - **Done looks like:** `screenshot-capture` (`FEAT-0019`, `TASK-0016`) and `removable-media` (`FEAT-0018`, `TASK-0021`) pass `--self-test`, `audio-media` runs dynamic `44.1`–`96 kHz` rates + `libspa-0.2-bluetooth`, `power-session` switches Performance/Balanced/Power-Saver profiles, and `rktb --path . audit --strict` passes with zero errors and zero `[WARN] HierarchyDrift`.
   - **Step titles:**
     1. Integrate `screenshot-capture` (`zwlr_screencopy_manager_v1` + `grim`/`slurp` + PipeWire screen recording + `clipboard` handoff) (`FEAT-0019`, `TASK-0016`)
     2. Integrate `removable-media` (headless `udisks2` + Polkit USB/external drive automount & safe ejection) (`FEAT-0018`, `TASK-0021`)
+    3. Refine `audio-media` with dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, low `min-quantum`) and `libspa-0.2-bluetooth` codec config (`D9`)
+    4. Extend `power-session` with Performance / Balanced / Power-Saver profile switching (`power-profiles-daemon` / sysfs backend) (`D9`)
+    5. Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + `kind = "contains"` hierarchy across `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`)
 
-- **Phase 4 — Modular Shell Chrome (GTK 4 First), `tycho-control` & `NovOS` Packaging (`Neon Medium` / `Neon High`):**
-  - **Goal:** Build/integrate the modular shell widgets (GTK 4 first, slot-swappable), `tycho-control` declarative slot registry & config compiler, and optional `tui-suite` companion slots for declarative consumption by `NovOS`.
-  - **Done looks like:** Panel/status bar (workspaces, clock, D-Bus SNI tray), `.desktop` launcher, D-Bus notification daemon, volume/brightness/Caps Lock OSD, and `tycho-control` (`user.d/`-preserving compiler) run as isolated processes with zero compositor coupling and clean `NovOS` package manifests on `amd64` and `arm64`.
+- **Phase 3E — High-Priority Gaming Display: `tycho-compositor` VRR & Tearing Control (`Carbon` escalation candidate; Nebulous stage: `production`):**
+  - **Goal:** Add per-output DRM/KMS Adaptive Sync (VRR) and `wp-tearing-control-v1` low-latency tearing support into `tycho-compositor` (plus `display-wallpaper` `outputs.toml` and IPC toggles) ahead of Phase 4 shell chrome.
+  - **Done looks like:** `tycho-compositor` advertises and honors `wp-tearing-control-v1`, detects and toggles DRM VRR per output via config and Unix-socket IPC without regressing frame pacing or `ext-session-lock-v1`, and passes full `--all-features` tests.
   - **Step titles:**
-    1. Implement `tycho-control` declarative slot registry, config compiler (`user.d/` overrides), and Control Deck UI (evaluating `sway-settings` GTK 3 → GTK 4 port as graphical settings frontend)
-    2. Implement/integrate `bar` (GTK 4 `wlr-layer-shell` panel: workspaces via compositor IPC, clock, and D-Bus `StatusNotifierItem` system tray)
-    3. Port `sway-apps-menu` (categorized App Menu + `--spotlight` App/Action/Run Launcher) from GTK 3 → GTK 4 into `components/launcher`, replacing Sway/hardcoded assumptions with `$XDG_CURRENT_DESKTOP`, `tycho-compositor` IPC, and `tycho-control` slot config
-    4. Implement/integrate `notifications` (`org.freedesktop.Notifications` over D-Bus) and `osd` (volume, brightness, Caps Lock pop-ups)
-    5. Wire optional `tui-suite` companion slot contracts and validate declarative `NovOS` consumption (`amd64` + `arm64`)
+    1. Implement `wp-tearing-control-v1` protocol handling and tearing hint propagation in `tycho-compositor` (`state`/`shell`/`drm_backend`) (`D9`)
+    2. Add DRM/KMS per-output Adaptive Sync (VRR) detection, `outputs.toml` config, and live `IpcCommand` toggles in `tycho-compositor` & `display-wallpaper` (`D9`)
 
-- **Phase 5 — Pure-Rust UI Evaluation & Optional Modules (`Neon High` / Future):**
-  - **Goal:** Benchmark and evaluate pure-Rust UI toolkits (`iced`, `egui`, `xilem`) for swapping individual GTK 4 shell slots where custom rendering or single-language ergonomics justify migration, plus optional out-of-core modules (VRAM/LLM governor, game hub).
-  - **Done looks like:** Documented toolkit evaluation against RAM/latency/borrow-ergonomics criteria; any adopted swap happens cleanly via `tycho-control` slot contracts without touching `tycho-compositor`.
+- **Phase 4A — Replaceable System Services: `network` & `sharing` (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
+  - **Goal:** Build the isolated, replaceable `components/network` (Debian `systemd-networkd` + `iwd` + WireGuard/OpenVPN + `bluetui`) and `components/sharing` (`systemd-resolved` mDNS + `wsdd`, `wayvnc`, SSH/SFTP + optional FTP, declarative SMB shares/permissions, user-confirmed `ufw`) backends and Polkit helpers.
+  - **Done looks like:** Both crates run cleanly standalone via CLI + Polkit without compositor/shell coupling, ingest WireGuard `.conf` and OpenVPN `.ovpn` profiles (manual + file upload), manage SMB share folder permissions declaratively, and prompt user confirmation before altering `ufw`.
   - **Step titles:**
-    1. Evaluate `iced` / `egui` / `xilem` prototype on one shell slot (`osd` or `bar`) against GTK 4 baseline
-    2. Stage optional out-of-core modules (compositor-agnostic VRAM/LLM governor, optional game hub) if within feature budget
+    1. Implement `components/network` (`NetworkBackend` trait, `systemd-networkd` + `iwd` default backend, WireGuard `.conf` & OpenVPN `.ovpn` manual/file ingestion, `bluetui`/`bluez` launch & status contract, Polkit helper) (`D7`)
+    2. Implement `components/sharing` (`systemd-resolved` mDNS + `wsdd` discoverability, `wayvnc` remote-desktop slot toggle, OpenSSH/SFTP + optional FTP slot toggle, declarative SMB folder share/permission config, user-confirmed `ufw` updater) (`D8`)
+
+- **Phase 4B — Modular Shell Chrome (GTK 4 First), Dual `tycho-control` Settings & Pinned App Slots (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
+  - **Goal:** Deliver the daily-driver GTK 4 shell chrome (`bar`, `launcher`, `notifications`, `osd`), dual-UI `tycho-control` (GTK 4 `sway-settings` port + `ratatui` Control Deck covering Display/VRR, Audio, Power Profiles, Input, Network/VPN/BT, Sharing/SMB/Firewall, Slots), and pinned default app slots (`rio`, Debian `chromium`, `btop`, `bluetui`, temporary `file_manager` slot).
+  - **Done looks like:** Status bar (workspaces, clock, D-Bus SNI tray, quick access to Network/`bluetui`, Audio, Power Profiles, and `btop`), `.desktop` launcher, notifications, OSD, dual `tycho-control` settings UIs (`user.d/`-preserving), and pinned slots run process-isolated with zero compositor coupling.
+  - **Step titles:**
+    1. Implement `tycho-control` declarative slot registry, `user.d/`-preserving config compiler, and dual settings UI (`ratatui` Control Deck + GTK 4 `sway-settings` port, zero animations) wired to Display/VRR, Audio, Power Profiles, Input, `network`, `sharing`, and slots (`D6`, `D7`, `D8`, `D9`, `D11`)
+    2. Implement `bar` (GTK 4 `wlr-layer-shell` panel: workspaces via compositor IPC, clock, D-Bus `StatusNotifierItem` tray, and quick-access controls for Network/`bluetui`, Audio, Power Profiles, and `btop`) (`D2`, `D4`, `D7`, `D9`)
+    3. Port `sway-apps-menu` (categorized App Menu + `--spotlight` App/Action/Run Launcher) from GTK 3 → GTK 4 into `components/launcher` wired to `$XDG_CURRENT_DESKTOP`, `tycho-compositor` IPC, and `tycho-control` slots (`D6`)
+    4. Build custom GTK 4 `notifications` daemon (`org.freedesktop.Notifications` over D-Bus + `gtk4-layer-shell`, zero animations) and `osd` (volume, brightness, Caps Lock, power-profile pop-ups) (`D2`, `D4`)
+    5. Wire pinned Phase 4 app & `tui-suite` slots (`rio`, Debian `chromium` with Wayland/hardening policy, `btop`, `bluetui`, temporary `file_manager` slot) and align `desktop-compat` `tycho-mimeapps.list` (`D10`, `D11`)
+
+- **Phase 5A — Custom TUI File Manager (`tycho-files`) & Pure-Rust UI Evaluation (`Neon Medium` / `Neon High`; `Carbon` for UI spike; Nebulous stage: `production`):**
+  - **Goal:** Build custom stripped Yazi-inspired pure-Rust TUI file manager (`components/tycho-files`) to replace the temporary Phase 4 `file_manager` slot, and benchmark pure-Rust UI toolkits (`iced`, `egui`, `xilem`) on one shell slot (`osd` or `bar`).
+  - **Done looks like:** `tycho-files` delivers fast async directory indexing, Miller columns, copy/move/bulk-rename/trash, `udisks2` mounts, keyboard+mouse parity, and Kitty Graphics previews inside `rio` with zero Lua/DDS bloat; pure-Rust UI evaluation is documented without regressing GTK 4 slots.
+  - **Step titles:**
+    1. Implement `components/tycho-files` async filesystem core (directory indexing, filtering, copy/move/delete/trash, bulk rename, archive inspection, `udisks2` mount discovery) (`D10`)
+    2. Implement `components/tycho-files` `ratatui` Miller-column TUI with keyboard/mouse parity and Kitty Graphics Protocol previews, and switch `tycho-control` `file_manager` default to `tycho-files` (`D10`)
+    3. Evaluate `iced` / `egui` / `xilem` prototype on one shell slot (`osd` or `bar`) against GTK 4 RAM/latency baseline (`D2`)
+
+- **Phase 5B — DE v1.0 Stabilization, Baseline Verification & `NovOS` Integration (`Neon High` / `[USER]`; Nebulous stage: `post_production`):**
+  - **Stage transition (`production -> post_production`):** Execute when Phases 3D–5A are feature-complete and ready to cut the stable DE milestone (`v0.1.0` / `v1.0.0-rc1` tag), moving remaining polish/packaging/verification items into `post_production`.
+  - **Goal:** Complete hardware RAM/VRAM + gaming VRR verification (`TASK-0022`), reconcile remaining `.rocket/` Markdown cards and doc backlog (`TASK-0034`, `TASK-0035`, `TASK-0045`), and validate declarative `NovOS` `amd64` + `arm64` consumption.
+  - **Done looks like:** Tagged stable DE release, verified `amd64`/`arm64` `NovOS` manifests, zero `rktb audit --strict` errors or `HierarchyDrift` warnings, and documented idle/gaming RAM/VRAM metrics.
+  - **Step titles:**
+    1. Reconcile `.rocket/components/*.md` cards (`TASK-0034`) and close remaining repo doc/baseline harness tasks (`TASK-0035`, `TASK-0045`)
+    2. Validate declarative `NovOS` packaging (`amd64` + `arm64`) and complete hardware RAM/VRAM + VRR/gaming verification (`TASK-0022`) `[USER]`
+
+- **Phase 6 — Post-Stable Late Queue: Custom Terminal, Custom Browser & Optional Modules (`Carbon` / Future; Nebulous stage: `production`):**
+  - **Stage transition (`post_production -> production`):** Re-open `production` only after Phase 5B DE v1.0 is established, tagged, and stable.
+  - **Goal:** Build custom replacements for the `terminal` and `browser` slots plus optional out-of-core modules without destabilizing the core DE.
+  - **Done looks like:** Custom `alacritty_terminal`-based terminal with native Kitty Graphics Protocol, custom lightweight browser, and optional modules (VRAM/LLM governor, game hub) swap cleanly via `tycho-control` slots.
+  - **Step titles:**
+    1. Build custom Rust terminal emulator (`alacritty_terminal` core + GPU Wayland renderer + native Kitty Graphics Protocol) (`D12`)
+    2. Research and build custom lightweight browser to replace `chromium` slot (`D12`)
+    3. Stage optional out-of-core modules (compositor-agnostic VRAM/LLM governor, optional game hub) if within feature budget (`D2`, `D12`)
 
 ### Open Questions
 
-1. **Notification Daemon Selection (Phase 4):** Decide whether `notifications` integrates an existing lightweight daemon (`mako` / `swaync`) in Phase 4 or builds a custom GTK 4 `org.freedesktop.Notifications` daemon from the start.
-2. **Settings UI Frontend (`sway-settings` Port vs. `ratatui` Control Deck, Phase 4):** Confirm whether `tycho-control` should adopt a GTK 4 port of `sway-settings` (with zero transitions) as its primary graphical settings UI, alongside or instead of the `ratatui` Control Deck TUI.
-3. **Resolved in Phase 1–2 Planning:**
-   - `tycho-tiler` ↔ `tycho-compositor` boundary: direct pure-Rust library crate dependency (`path = "../tycho-tiler"`, zero root Cargo workspace); `CLAUDE.md` retired into self-contained `AGENTS.md`.
-   - Adaptive lattice profiles: `32:9` (`5120×1440` primary, `12×6`, default `3×3`, min `2×2`), `21:9` (`12×6`, default `4×3`, min `2×2`), and `16:9`/`16:10` (`6×6`, default `3×3`, min `2×2`), with monotonic edge-consistent pixel seam rounding and 0-based map-order `StartupRule` matching.
-   - Screencast & screenshot capture contract (Phase 2–3): standardize on `zwlr_screencopy_manager_v1` v3 (SHM + `linux_dmabuf`) + `zwp_linux_dmabuf_v1` inside `tycho-compositor` so Phase 3 `portals-polkit` pairs `xdg-desktop-portal-gtk` with off-the-shelf `xdg-desktop-portal-wlr` and `screenshot-capture` works directly with `grim`/standard wlr capture clients ("Integrate Before Inventing").
+*(None active — all Phase 1–6 architectural questions resolved.)*
+
+- **Resolved in Phase 1–3C Planning:**
+  - `tycho-tiler` ↔ `tycho-compositor` boundary: direct pure-Rust library crate dependency (`path = "../tycho-tiler"`, zero root Cargo workspace); `CLAUDE.md` retired into self-contained `AGENTS.md`.
+  - Adaptive lattice profiles: `32:9` (`5120×1440` primary, `12×6`, default `3×3`, min `2×2`), `21:9` (`12×6`, default `4×3`, min `2×2`), and `16:9`/`16:10` (`6×6`, default `3×3`, min `2×2`), with monotonic edge-consistent pixel seam rounding and 0-based map-order `StartupRule` matching.
+  - Screencast & screenshot capture contract (Phase 2–3): standardize on `zwlr_screencopy_manager_v1` v3 (SHM + `linux_dmabuf`) + `zwp_linux_dmabuf_v1` inside `tycho-compositor` so Phase 3 `portals-polkit` pairs `xdg-desktop-portal-gtk` with off-the-shelf `xdg-desktop-portal-wlr` and `screenshot-capture` works directly with `grim`/standard wlr capture clients ("Integrate Before Inventing").
+  - System tools & settings UI (D7–D12): `tycho-control` ships **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck; `network` (`systemd-networkd`+`iwd`+WireGuard/OpenVPN+`bluetui`), `sharing` (`systemd-resolved`+`wsdd`+`wayvnc`+SSH/SFTP+optional pluggable `vsftpd` FTP/FTPS+SMB+confirmed `ufw`), and `tycho-files` (stripped Yazi-style Rust TUI + Kitty Graphics) live as replaceable components under `components/`; `notifications` builds a custom GTK 4 daemon (`org.freedesktop.Notifications`, avoiding external daemon repos); `rio`, Debian `chromium`, and `btop` are pinned Phase 4 slots; VRR/`wp-tearing-control-v1`, dynamic PipeWire clock rates, and power profiles are core gaming priorities; custom `alacritty_terminal`-based terminal and custom browser are queued in Phase 6 post-DE v1.0.
 
 ---
 
