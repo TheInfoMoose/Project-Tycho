@@ -342,11 +342,20 @@ pub fn parse_brightnessctl_machine_output(output: &str) -> Result<u16, PowerErro
     })
 }
 
-/// Injectable execution boundary for external commands and compositor IPC.
+/// Injectable execution boundary for external commands, compositor IPC, and sysfs I/O.
 pub trait ActionRunner {
     fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError>;
     fn spawn_detached(&mut self, program: &str, args: &[&str]) -> Result<(), PowerError>;
     fn exit_compositor(&mut self, socket_path: &Path) -> Result<(), PowerError>;
+
+    fn read_file(&mut self, path: &Path) -> Result<String, PowerError> {
+        Ok(fs::read_to_string(path)?)
+    }
+
+    fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError> {
+        fs::write(path, content)?;
+        Ok(())
+    }
 }
 
 /// Production [`ActionRunner`] invoking real system binaries and Unix IPC sockets.
@@ -660,8 +669,10 @@ impl<R: ActionRunner> PowerDispatcher<R> {
         }
     }
 
-    fn get_power_profile_sysfs(&self) -> Result<PowerProfileStatus, PowerError> {
-        let raw = fs::read_to_string(&self.config.platform_profile_sysfs_path)?;
+    fn get_power_profile_sysfs(&mut self) -> Result<PowerProfileStatus, PowerError> {
+        let raw = self
+            .runner
+            .read_file(&self.config.platform_profile_sysfs_path)?;
         let profile = PowerProfile::from_str(raw.trim()).map_err(PowerError::ParseOutput)?;
         let available = self
             .read_sysfs_profile_choices()
@@ -676,7 +687,7 @@ impl<R: ActionRunner> PowerDispatcher<R> {
     }
 
     fn set_power_profile_sysfs(
-        &self,
+        &mut self,
         profile: PowerProfile,
     ) -> Result<PowerProfileStatus, PowerError> {
         let choices = self.read_sysfs_profile_choices();
@@ -689,10 +700,9 @@ impl<R: ActionRunner> PowerDispatcher<R> {
                 )));
             }
         }
-        fs::write(
-            &self.config.platform_profile_sysfs_path,
-            format!("{}\n", profile.as_sysfs_name()),
-        )?;
+        let payload = format!("{}\n", profile.as_sysfs_name());
+        self.runner
+            .write_file(&self.config.platform_profile_sysfs_path, &payload)?;
         let available = choices
             .filter(|list| !list.is_empty())
             .unwrap_or_else(|| PowerProfile::ALL.to_vec());
@@ -704,8 +714,11 @@ impl<R: ActionRunner> PowerDispatcher<R> {
         })
     }
 
-    fn read_sysfs_profile_choices(&self) -> Option<Vec<PowerProfile>> {
-        let raw = fs::read_to_string(&self.config.platform_profile_choices_sysfs_path).ok()?;
+    fn read_sysfs_profile_choices(&mut self) -> Option<Vec<PowerProfile>> {
+        let raw = self
+            .runner
+            .read_file(&self.config.platform_profile_choices_sysfs_path)
+            .ok()?;
         let mut profiles = Vec::new();
         for token in raw.split_whitespace() {
             if let Ok(profile) = PowerProfile::from_str(token) {
@@ -1158,5 +1171,98 @@ mod tests {
         assert!(matches!(err, PowerError::ParseOutput(_)));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn action_runner_routes_sysfs_reads_and_writes() {
+        #[derive(Default)]
+        struct RecordingSysfsRunner {
+            reads: Vec<PathBuf>,
+            writes: Vec<(PathBuf, String)>,
+            profile_path: PathBuf,
+            choices_path: PathBuf,
+        }
+
+        impl ActionRunner for RecordingSysfsRunner {
+            fn run_output(&mut self, _program: &str, _args: &[&str]) -> Result<String, PowerError> {
+                panic!("sysfs backend should not invoke external commands");
+            }
+
+            fn spawn_detached(&mut self, _program: &str, _args: &[&str]) -> Result<(), PowerError> {
+                panic!("sysfs backend should not spawn external commands");
+            }
+
+            fn exit_compositor(&mut self, _socket_path: &Path) -> Result<(), PowerError> {
+                panic!("sysfs backend should not invoke compositor IPC");
+            }
+
+            fn read_file(&mut self, path: &Path) -> Result<String, PowerError> {
+                self.reads.push(path.to_path_buf());
+                if path == self.choices_path {
+                    Ok("low-power balanced performance\n".to_owned())
+                } else if path == self.profile_path {
+                    Ok("balanced\n".to_owned())
+                } else {
+                    Err(PowerError::Io(io::Error::new(
+                        ErrorKind::NotFound,
+                        "unexpected path",
+                    )))
+                }
+            }
+
+            fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError> {
+                self.writes.push((path.to_path_buf(), content.to_owned()));
+                Ok(())
+            }
+        }
+
+        let profile_path = PathBuf::from("/nonexistent/tycho-test/platform_profile");
+        let choices_path = PathBuf::from("/nonexistent/tycho-test/platform_profile_choices");
+        assert!(!profile_path.exists());
+        assert!(!choices_path.exists());
+
+        let config = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            platform_profile_sysfs_path: profile_path.clone(),
+            platform_profile_choices_sysfs_path: choices_path.clone(),
+            ..PowerSessionConfig::default()
+        };
+        let runner = RecordingSysfsRunner {
+            reads: Vec::new(),
+            writes: Vec::new(),
+            profile_path: profile_path.clone(),
+            choices_path: choices_path.clone(),
+        };
+        let mut dispatcher = PowerDispatcher::new(config, runner);
+
+        let status = dispatcher
+            .cycle_power_profile()
+            .expect("cycle_power_profile routes through ActionRunner");
+        assert_eq!(status.profile, PowerProfile::Performance);
+        assert_eq!(status.backend, "sysfs");
+        assert_eq!(
+            status.available,
+            vec![
+                PowerProfile::PowerSaver,
+                PowerProfile::Balanced,
+                PowerProfile::Performance,
+            ]
+        );
+
+        let runner = dispatcher.into_runner();
+        assert_eq!(
+            runner.reads,
+            vec![
+                profile_path.clone(),
+                choices_path.clone(),
+                choices_path.clone()
+            ]
+        );
+        assert_eq!(
+            runner.writes,
+            vec![(profile_path.clone(), "performance\n".to_owned())]
+        );
+        assert!(!profile_path.exists());
+        assert!(!choices_path.exists());
     }
 }

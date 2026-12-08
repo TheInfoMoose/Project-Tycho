@@ -246,7 +246,9 @@ pub fn run_power_menu(
         });
     }
 
-    struct MenuDryRunRunner;
+    struct MenuDryRunRunner {
+        platform_profile_choices_sysfs_path: PathBuf,
+    }
 
     impl ActionRunner for MenuDryRunRunner {
         fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError> {
@@ -264,6 +266,22 @@ pub fn run_power_menu(
                 "[dry-run] ipc ExitSession -> {}",
                 socket_path.to_string_lossy()
             );
+            Ok(())
+        }
+
+        fn read_file(&mut self, path: &Path) -> Result<String, PowerError> {
+            eprintln!("[dry-run] read: {}", path.display());
+            if path == self.platform_profile_choices_sysfs_path
+                || path.ends_with("platform_profile_choices")
+            {
+                Ok("performance balanced low-power\n".to_owned())
+            } else {
+                Ok("balanced\n".to_owned())
+            }
+        }
+
+        fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError> {
+            eprintln!("[dry-run] write: {} <- {}", path.display(), content.trim());
             Ok(())
         }
     }
@@ -443,11 +461,18 @@ pub fn run_power_menu(
 
     clear_active_window();
     drop(window);
+    while glib::MainContext::default().iteration(false) {}
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
     drop(toggle_guard);
 
     let selected = selected_action.get();
     if dry_run {
-        let mut dispatcher = PowerDispatcher::new(config, MenuDryRunRunner);
+        let runner = MenuDryRunRunner {
+            platform_profile_choices_sysfs_path: config.platform_profile_choices_sysfs_path.clone(),
+        };
+        let mut dispatcher = PowerDispatcher::new(config, runner);
         run_deferred_menu_action(selected, &mut dispatcher, compositor_socket.as_deref())
     } else {
         let mut dispatcher = PowerDispatcher::new(config, SystemActionRunner);

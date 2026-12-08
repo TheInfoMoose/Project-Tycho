@@ -184,6 +184,18 @@ struct DryRunActionRunner {
     audio_ctl_command: String,
     brightness_ctl_command: String,
     power_profiles_ctl_command: String,
+    platform_profile_choices_sysfs_path: PathBuf,
+}
+
+impl DryRunActionRunner {
+    fn from_config(config: &PowerSessionConfig) -> Self {
+        Self {
+            audio_ctl_command: config.audio_ctl_command.clone(),
+            brightness_ctl_command: config.brightness_ctl_command.clone(),
+            power_profiles_ctl_command: config.power_profiles_ctl_command.clone(),
+            platform_profile_choices_sysfs_path: config.platform_profile_choices_sysfs_path.clone(),
+        }
+    }
 }
 
 impl ActionRunner for DryRunActionRunner {
@@ -216,6 +228,22 @@ impl ActionRunner for DryRunActionRunner {
             "[dry-run] ipc ExitSession -> {}",
             socket_path.to_string_lossy()
         );
+        Ok(())
+    }
+
+    fn read_file(&mut self, path: &Path) -> Result<String, PowerError> {
+        eprintln!("[dry-run] read: {}", path.display());
+        if path == self.platform_profile_choices_sysfs_path
+            || path.ends_with("platform_profile_choices")
+        {
+            Ok("performance balanced low-power\n".to_owned())
+        } else {
+            Ok("balanced\n".to_owned())
+        }
+    }
+
+    fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError> {
+        eprintln!("[dry-run] write: {} <- {}", path.display(), content.trim());
         Ok(())
     }
 }
@@ -363,11 +391,7 @@ fn main() -> ExitCode {
     }
 
     let result = if opts.dry_run {
-        let runner = DryRunActionRunner {
-            audio_ctl_command: config.audio_ctl_command.clone(),
-            brightness_ctl_command: config.brightness_ctl_command.clone(),
-            power_profiles_ctl_command: config.power_profiles_ctl_command.clone(),
-        };
+        let runner = DryRunActionRunner::from_config(&config);
         let mut dispatcher = PowerDispatcher::new(config, runner);
         run_with_dispatcher(&mut dispatcher, opts.mode, socket.as_deref())
     } else {
@@ -510,5 +534,64 @@ mod tests {
         assert!(parse_args(to_strings(&["--profile", "get", "--action", "lock"])).is_err());
         assert!(parse_args(to_strings(&["--profile", "get", "--menu"])).is_err());
         assert!(parse_args(to_strings(&["--profile", "get", "--key", "volume-up"])).is_err());
+    }
+
+    #[test]
+    fn dry_run_power_profile_cycle_key_does_not_mutate_sysfs_file() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use tycho_power_session::PowerProfileBackendKind;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after UNIX_EPOCH")
+            .as_nanos();
+        let dir = env::temp_dir().join(format!(
+            "tycho-power-dry-run-sysfs-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let profile_path = dir.join("platform_profile");
+        let choices_path = dir.join("platform_profile_choices");
+        fs::write(&profile_path, "balanced\n").expect("write temp profile");
+        fs::write(&choices_path, "low-power balanced performance\n").expect("write temp choices");
+
+        let config = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            platform_profile_sysfs_path: profile_path.clone(),
+            platform_profile_choices_sysfs_path: choices_path.clone(),
+            ..PowerSessionConfig::default()
+        };
+        let runner = DryRunActionRunner::from_config(&config);
+        let mut dispatcher = PowerDispatcher::new(config, runner);
+
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Key(HardwareKey::PowerProfileCycle),
+            None,
+        )
+        .expect("dry-run power-profile-cycle succeeds");
+
+        assert_eq!(
+            fs::read_to_string(&profile_path).expect("read temp profile after dry-run"),
+            "balanced\n"
+        );
+
+        let missing_config = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            platform_profile_sysfs_path: dir.join("missing_platform_profile"),
+            platform_profile_choices_sysfs_path: dir.join("missing_platform_profile_choices"),
+            ..PowerSessionConfig::default()
+        };
+        let missing_runner = DryRunActionRunner::from_config(&missing_config);
+        let mut missing_dispatcher = PowerDispatcher::new(missing_config, missing_runner);
+        run_with_dispatcher(
+            &mut missing_dispatcher,
+            CliMode::Key(HardwareKey::PowerProfileCycle),
+            None,
+        )
+        .expect("dry-run power-profile-cycle succeeds with nonexistent sysfs paths");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
