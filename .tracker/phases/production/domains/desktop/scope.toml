@@ -344,7 +344,7 @@ created_at = "2026-12-08T12:08:46Z"
 [[items.tasks]]
 id = "TASK-0122"
 title = 'Harden sharing SMB share validation against Debian merged-usr symlinks (/bin, /sbin, /lib, /lib64), /run, Samba \ line-continuation in path/comment, and trailing-space share names / deduplication collisions (BUG-0091)'
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:08:46Z"
 

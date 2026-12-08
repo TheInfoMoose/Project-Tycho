@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0122"
 type = "task"
 title = 'Harden sharing SMB share validation against Debian merged-usr symlinks (/bin, /sbin, /lib, /lib64), /run, Samba \ line-continuation in path/comment, and trailing-space share names / deduplication collisions (BUG-0091)'
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:08:46Z"
-updated_at = "2026-12-08T12:08:46Z"
+updated_at = "2026-12-08T12:19:21Z"
 source_ref = "STEP 4I"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 1
 iteration_count = 1
+last_timer_session = "TASK-0122@2026-12-08T12:17:42Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "637bd8d"
+summary = "STEP 4I: Harden `sharing` SMB Validation Against Merged-Usr Symlinks, `/run`, Backslash Continuation & Trailing-Space Names (`BUG-0091`) (phased check PASS)"
