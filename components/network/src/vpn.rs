@@ -543,6 +543,9 @@ const BLOCKED_OPENVPN_DIRECTIVES: &[&str] = &[
     "cd",
     "chroot",
     "tmp-dir",
+    "genkey",
+    "memstats",
+    "ifconfig-pool-persist",
 ];
 
 const ALLOWED_OPENVPN_OPAQUE_TAGS: &[&str] = &[
@@ -561,7 +564,7 @@ const ALLOWED_OPENVPN_OPAQUE_TAGS: &[&str] = &[
 ];
 
 fn validate_openvpn_directive_line(line: &str) -> Result<bool, NetworkError> {
-    let mut parts = line.split_whitespace();
+    let mut parts = line.split([' ', '\t']).filter(|part| !part.is_empty());
     let Some(first) = parts.next() else {
         return Ok(false);
     };
@@ -606,15 +609,19 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
         ));
     }
 
-    let mut in_opaque_tag: Option<String> = None;
+    let mut in_opaque_tag: Option<&str> = None;
     let mut in_connection = false;
     let mut has_remote = false;
 
     for raw_line in raw.lines() {
-        let line = raw_line.trim();
-        if let Some(ref tag) = in_opaque_tag {
-            if line.eq_ignore_ascii_case(&format!("</{tag}>")) {
+        let line = raw_line.trim_matches([' ', '\t', '\r']);
+        if let Some(tag) = in_opaque_tag {
+            if line == format!("</{tag}>") {
                 in_opaque_tag = None;
+            } else if line.starts_with('<') {
+                return Err(NetworkError::Validation(format!(
+                    "OpenVPN config contains nested or mismatched inline tag `{line}` inside `<{tag}>`"
+                )));
             }
             continue;
         }
@@ -624,7 +631,7 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
         }
 
         if line.starts_with("</") && line.ends_with('>') {
-            if in_connection && line.eq_ignore_ascii_case("</connection>") {
+            if in_connection && line == "</connection>" {
                 in_connection = false;
                 continue;
             }
@@ -634,17 +641,17 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
         }
 
         if line.starts_with('<') && line.ends_with('>') && line.len() > 2 {
-            let tag_name = line[1..line.len() - 1].trim().to_ascii_lowercase();
             if in_connection {
                 return Err(NetworkError::Validation(format!(
                     "OpenVPN config does not allow nested inline tag `{line}` inside `<connection>`"
                 )));
             }
-            if tag_name == "connection" {
+            if line == "<connection>" {
                 in_connection = true;
                 continue;
             }
-            if ALLOWED_OPENVPN_OPAQUE_TAGS.contains(&tag_name.as_str()) {
+            let tag_name = &line[1..line.len() - 1];
+            if ALLOWED_OPENVPN_OPAQUE_TAGS.contains(&tag_name) {
                 in_opaque_tag = Some(tag_name);
                 continue;
             }
@@ -1063,6 +1070,83 @@ mod tests {
             "client\ndev tun\n<connection>\nremote vpn.example.com 1194 udp\n</connection>\n<ca>\n{SAMPLE_CA_PEM}\n</ca>\n"
         );
         validate_openvpn_conf(&valid_conn).expect("valid <connection> block profile validates");
+    }
+
+    #[test]
+    fn openvpn_validator_rejects_spaced_unicode_tags_nested_opaque_tags_and_file_write_directives()
+    {
+        // (a) spaced inline tag bypass attempt with `ignore-unknown-option <`
+        let spaced_tag = concat!(
+            "ignore-unknown-option <\n",
+            "< ca >\n",
+            "script-security 2\n",
+            "up /bin/id\n",
+            "<ca>\n",
+            "CERT\n",
+            "</ca>\n",
+            "remote 192.0.2.1 1194\n",
+        );
+        assert!(matches!(
+            validate_openvpn_conf(spaced_tag),
+            Err(NetworkError::Validation(_))
+        ));
+
+        // (b) non-ASCII whitespace prefixed inline tag
+        let unicode_ws_tag = "\u{00A0}<ca>\nscript-security 2\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(unicode_ws_tag),
+            Err(NetworkError::Validation(_))
+        ));
+
+        // (c) uppercase inline tags and mismatched closing tag
+        let uppercase_tag = "<CA>\nCERT\n</CA>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(uppercase_tag),
+            Err(NetworkError::Validation(_))
+        ));
+        let mismatched_close = "<ca>\nCERT\n</CA>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(mismatched_close),
+            Err(NetworkError::Validation(_))
+        ));
+
+        // (d) nested `<` tag inside opaque block
+        let nested_opaque = "<ca>\n<cert>\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(nested_opaque),
+            Err(NetworkError::Validation(_))
+        ));
+
+        // (e) arbitrary file-writing directives
+        for directive in [
+            "genkey secret /tmp/out",
+            "--genkey secret /tmp/out",
+            "memstats /tmp/out",
+            "ifconfig-pool-persist /tmp/out",
+        ] {
+            let cfg = format!("remote 192.0.2.1 1194\n{directive}\n");
+            assert!(
+                matches!(
+                    validate_openvpn_conf(&cfg),
+                    Err(NetworkError::Validation(_))
+                ),
+                "expected directive `{directive}` to be rejected"
+            );
+        }
+
+        // Valid profile with `ignore-unknown-option block-outside-dns`, `<connection>`, and `<ca>`
+        let valid = concat!(
+            "ignore-unknown-option block-outside-dns\n",
+            "<connection>\n",
+            "remote 192.0.2.1 1194\n",
+            "</connection>\n",
+            "<ca>\n",
+            "-----BEGIN CERTIFICATE-----\n",
+            "AAAA\n",
+            "-----END CERTIFICATE-----\n",
+            "</ca>\n",
+        );
+        assert!(validate_openvpn_conf(valid).is_ok());
     }
 
     #[test]
