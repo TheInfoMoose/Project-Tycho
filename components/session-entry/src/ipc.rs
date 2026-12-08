@@ -131,10 +131,24 @@ pub fn ensure_socket_not_in_use(socket_path: &Path) -> Result<(), IpcClientError
     }
 }
 
-/// Checks whether a process with the given `pid` is currently alive using `kill(pid, 0)`.
+/// Parses the single-character Linux kernel process state from `/proc/{pid}/stat`.
 ///
-/// Returns `Ok(())` if the process exists (including when `EPERM` indicates insufficient
-/// permissions to signal it), or `Err(...)` if `pid` is invalid (`0`/overflow) or no longer exists.
+/// Locates the last `')'` so process `comm` names containing spaces or nested parentheses
+/// parse accurately, then trims leading ASCII whitespace and returns the state character.
+pub(crate) fn parse_proc_stat_state(stat_contents: &str) -> Option<char> {
+    let (_, after_comm) = stat_contents.rsplit_once(')')?;
+    after_comm
+        .trim_start_matches(|c: char| c.is_ascii_whitespace())
+        .chars()
+        .next()
+}
+
+/// Checks whether a process with the given `pid` is currently alive using `kill(pid, 0)`
+/// and, on Linux, `/proc/{pid}/stat` to reject unreaped zombie (`'Z'`) or dead (`'X'`) processes.
+///
+/// Returns `Ok(())` if the process exists and is not zombie/dead (including when `EPERM`
+/// indicates insufficient permissions to signal it), or `Err(...)` if `pid` is invalid
+/// (`0`/overflow), no longer exists, or is in zombie/dead state.
 pub fn is_process_alive(pid: u32) -> Result<(), String> {
     if pid == 0 {
         return Err("invalid PID 0".to_string());
@@ -144,16 +158,35 @@ pub fn is_process_alive(pid: u32) -> Result<(), String> {
 
     // SAFETY: `kill(pid, 0)` performs existence/permission checking only and sends no signal.
     let rc = unsafe { libc::kill(raw_pid, 0) };
-    if rc == 0 {
-        return Ok(());
+    if rc != 0 {
+        let err = io::Error::last_os_error();
+        match err.raw_os_error() {
+            Some(libc::EPERM) => {}
+            Some(libc::ESRCH) => return Err(format!("process {pid} is no longer running")),
+            _ => return Err(format!("failed to inspect process {pid}: {err}")),
+        }
     }
 
-    let err = io::Error::last_os_error();
-    match err.raw_os_error() {
-        Some(libc::EPERM) => Ok(()),
-        Some(libc::ESRCH) => Err(format!("process {pid} is no longer running")),
-        _ => Err(format!("failed to inspect process {pid}: {err}")),
+    #[cfg(target_os = "linux")]
+    {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(contents) => {
+                if let Some(state @ ('Z' | 'X')) = parse_proc_stat_state(&contents) {
+                    return Err(format!(
+                        "process {pid} is no longer running (state {state})"
+                    ));
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                if Path::new("/proc/self").exists() {
+                    return Err(format!("process {pid} is no longer running"));
+                }
+            }
+            Err(_) => {}
+        }
     }
+
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -718,5 +751,72 @@ mod tests {
         let pid = child.id();
         let _ = child.wait();
         assert!(is_process_alive(pid).is_err());
+    }
+
+    #[test]
+    fn parse_proc_stat_state_handles_spaces_and_parentheses_in_comm() {
+        assert_eq!(
+            parse_proc_stat_state("1234 (my (app) 1) Z 1000 1234"),
+            Some('Z')
+        );
+        assert_eq!(parse_proc_stat_state("42 (tycho) S 1"), Some('S'));
+        assert_eq!(parse_proc_stat_state("99 (dead) X 1"), Some('X'));
+        assert_eq!(parse_proc_stat_state("malformed"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn is_process_alive_rejects_unreaped_zombie_child() {
+        use std::process::Command;
+
+        let mut child = Command::new("true").spawn().expect("failed to spawn true");
+        let pid = child.id();
+        let stat_path = format!("/proc/{pid}/stat");
+
+        let wait_deadline = Instant::now() + Duration::from_secs(2);
+        let mut entered_zombie = false;
+        while Instant::now() < wait_deadline {
+            if let Ok(contents) = fs::read_to_string(&stat_path) {
+                if parse_proc_stat_state(&contents) == Some('Z') {
+                    entered_zombie = true;
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            entered_zombie,
+            "expected child pid {pid} to enter Linux zombie state 'Z'"
+        );
+
+        assert!(
+            is_process_alive(pid).is_err(),
+            "expected is_process_alive({pid}) to reject unreaped zombie child"
+        );
+
+        let temp_dir = unique_temp_dir("ipc-zombie-ready");
+        let missing_sock = temp_dir.join("missing-compositor.sock");
+        let start = Instant::now();
+        let err = wait_for_compositor_ready_for_pid(
+            &missing_sock,
+            Some(pid),
+            Duration::from_millis(1500),
+            Duration::from_millis(20),
+            || is_process_alive(pid),
+        )
+        .expect_err("expected CompositorExited for unreaped zombie child");
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(1000),
+            "expected fast failure (<1000ms), took {elapsed:?}"
+        );
+        assert!(
+            matches!(err, IpcClientError::CompositorExited(_)),
+            "expected CompositorExited, got {err:?}"
+        );
+
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

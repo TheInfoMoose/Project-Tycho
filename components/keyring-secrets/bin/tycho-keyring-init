@@ -233,10 +233,17 @@ ensure_fallback_ssh_agent() {
     if [[ -S "$fallback_sock" ]]; then
         local probe_rc=0
         SSH_AUTH_SOCK="$fallback_sock" "$SSH_ADD_BIN" -l >/dev/null 2>&1 || probe_rc=$?
-        if [[ "$probe_rc" -ne 0 && "$probe_rc" -ne 1 ]]; then
-            rm -f -- "$fallback_sock"
-            "$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null
-        fi
+        case "$probe_rc" in
+            0|1)
+                ;;
+            2)
+                rm -f -- "$fallback_sock"
+                "$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null
+                ;;
+            *)
+                echo "tycho-keyring-init: warning: ssh-add probe ($SSH_ADD_BIN) exited $probe_rc; preserving existing fallback ssh-agent socket: $fallback_sock" >&2
+                ;;
+        esac
     else
         "$SSH_AGENT_BIN" -a "$fallback_sock" >/dev/null
     fi

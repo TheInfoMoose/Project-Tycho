@@ -489,6 +489,66 @@ EOF
     [[ -L "$sym_path" && -f "$sym_target" ]] \
         || fail "symlink at fallback socket path must not be deleted"
 
+    # (f) Missing (exit 127) and non-executable (exit 126) TYCHO_SSH_ADD_BIN preserve existing fallback socket.
+    local preserve_runtime="$TEST_TMP/runtime-preserve"
+    mkdir -p "$preserve_runtime"
+    local preserve_sock="$preserve_runtime/tycho-ssh-agent.sock"
+    create_stale_unix_socket "$preserve_sock"
+    local orig_inode
+    orig_inode="$(stat -c '%i' "$preserve_sock")"
+
+    rm -f "$ssh_agent_argv"
+    local missing_add_stderr="$TEST_TMP/missing-ssh-add.stderr"
+    local missing_add_out
+    missing_add_out="$(
+        env -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
+            XDG_RUNTIME_DIR="$preserve_runtime" \
+            TYCHO_KEYRING_CONFIG="$CONF_FILE" \
+            TYCHO_KEYRING_BACKEND="oo7" \
+            TYCHO_OO7_BIN="$mock_oo7_ok" \
+            TYCHO_SSH_AGENT_BIN="$mock_ssh_agent" \
+            TYCHO_SSH_ADD_BIN="$TEST_TMP/nonexistent-ssh-add" \
+            TYCHO_TEST_SSH_AGENT_ARGV="$ssh_agent_argv" \
+            "$INIT_BIN" --no-systemd --print-env 2>"$missing_add_stderr"
+    )"
+    [[ ! -e "$ssh_agent_argv" ]] \
+        || fail "missing TYCHO_SSH_ADD_BIN must not spawn mock-ssh-agent"
+    [[ -S "$preserve_sock" && "$(stat -c '%i' "$preserve_sock")" == "$orig_inode" ]] \
+        || fail "missing TYCHO_SSH_ADD_BIN must preserve fallback socket inode"
+    [[ "$missing_add_out" == "SSH_AUTH_SOCK=${preserve_sock}" ]] \
+        || fail "missing TYCHO_SSH_ADD_BIN --print-env mismatch: $missing_add_out"
+    grep -qF "preserving existing fallback ssh-agent socket" "$missing_add_stderr" \
+        || fail "missing TYCHO_SSH_ADD_BIN must warn on stderr, got: $(cat "$missing_add_stderr")"
+
+    local nonexec_ssh_add="$TEST_TMP/nonexec-ssh-add"
+    cat >"$nonexec_ssh_add" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    chmod 0644 "$nonexec_ssh_add"
+    rm -f "$ssh_agent_argv"
+    local nonexec_add_stderr="$TEST_TMP/nonexec-ssh-add.stderr"
+    local nonexec_add_out
+    nonexec_add_out="$(
+        env -u SSH_AUTH_SOCK -u GNOME_KEYRING_CONTROL \
+            XDG_RUNTIME_DIR="$preserve_runtime" \
+            TYCHO_KEYRING_CONFIG="$CONF_FILE" \
+            TYCHO_KEYRING_BACKEND="oo7" \
+            TYCHO_OO7_BIN="$mock_oo7_ok" \
+            TYCHO_SSH_AGENT_BIN="$mock_ssh_agent" \
+            TYCHO_SSH_ADD_BIN="$nonexec_ssh_add" \
+            TYCHO_TEST_SSH_AGENT_ARGV="$ssh_agent_argv" \
+            "$INIT_BIN" --no-systemd --print-env 2>"$nonexec_add_stderr"
+    )"
+    [[ ! -e "$ssh_agent_argv" ]] \
+        || fail "non-executable TYCHO_SSH_ADD_BIN must not spawn mock-ssh-agent"
+    [[ -S "$preserve_sock" && "$(stat -c '%i' "$preserve_sock")" == "$orig_inode" ]] \
+        || fail "non-executable TYCHO_SSH_ADD_BIN must preserve fallback socket inode"
+    [[ "$nonexec_add_out" == "SSH_AUTH_SOCK=${preserve_sock}" ]] \
+        || fail "non-executable TYCHO_SSH_ADD_BIN --print-env mismatch: $nonexec_add_out"
+    grep -qF "preserving existing fallback ssh-agent socket" "$nonexec_add_stderr" \
+        || fail "non-executable TYCHO_SSH_ADD_BIN must warn on stderr, got: $(cat "$nonexec_add_stderr")"
+
     echo "PASS: keyring-secrets self-test completed."
 }
 
