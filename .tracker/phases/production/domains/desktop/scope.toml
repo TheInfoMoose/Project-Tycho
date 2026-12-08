@@ -358,7 +358,7 @@ created_at = "2026-12-08T12:08:46Z"
 [[items.tasks]]
 id = "TASK-0124"
 title = "Fix OpenVPN inline-tag parser differential (ASCII-only whitespace trimming/tokenization, exact lowercase <tag>/</tag> matching, reject nested <...> inside opaque blocks) and block genkey, memstats, ifconfig-pool-persist in components/network/src/vpn.rs (BUG-0097)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:54:32Z"
 

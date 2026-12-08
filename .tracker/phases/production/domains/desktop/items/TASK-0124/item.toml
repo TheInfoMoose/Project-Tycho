@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0124"
 type = "task"
 title = "Fix OpenVPN inline-tag parser differential (ASCII-only whitespace trimming/tokenization, exact lowercase <tag>/</tag> matching, reject nested <...> inside opaque blocks) and block genkey, memstats, ifconfig-pool-persist in components/network/src/vpn.rs (BUG-0097)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:54:32Z"
-updated_at = "2026-12-08T12:54:32Z"
+updated_at = "2026-12-08T13:07:44Z"
 source_ref = "STEP 4K"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0124@2026-12-08T13:05:13Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "b8ee585"
+summary = "STEP 4K: Close OpenVPN Inline-Tag Parser Differential & Missing File-Writing Directives (`BUG-0097`) (phased check PASS)"
