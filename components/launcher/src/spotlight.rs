@@ -1,0 +1,443 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::desktop::DesktopEntry;
+use crate::{LoadedSlots, SlotCommand};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpotlightKind {
+    App,
+    Action,
+    Run,
+}
+
+impl SpotlightKind {
+    pub fn badge(&self) -> &'static str {
+        match self {
+            SpotlightKind::App => "App",
+            SpotlightKind::Action => "Action",
+            SpotlightKind::Run => "Run",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpotlightAction {
+    pub name: String,
+    pub comment: String,
+    pub icon: String,
+    pub keywords: Vec<String>,
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpotlightItem {
+    App(DesktopEntry),
+    Action(SpotlightAction),
+    ShellCmd(String),
+}
+
+impl SpotlightItem {
+    pub fn title(&self) -> &str {
+        match self {
+            SpotlightItem::App(entry) => &entry.name,
+            SpotlightItem::Action(action) => &action.name,
+            SpotlightItem::ShellCmd(cmd) => cmd,
+        }
+    }
+
+    pub fn subtitle(&self) -> &str {
+        match self {
+            SpotlightItem::App(entry) => &entry.comment,
+            SpotlightItem::Action(action) => &action.comment,
+            SpotlightItem::ShellCmd(_) => "Run shell command",
+        }
+    }
+
+    pub fn icon(&self) -> &str {
+        match self {
+            SpotlightItem::App(entry) => {
+                if entry.icon.is_empty() {
+                    "application-x-executable"
+                } else {
+                    &entry.icon
+                }
+            }
+            SpotlightItem::Action(action) => &action.icon,
+            SpotlightItem::ShellCmd(_) => "utilities-terminal-symbolic",
+        }
+    }
+
+    pub fn kind(&self) -> SpotlightKind {
+        match self {
+            SpotlightItem::App(_) => SpotlightKind::App,
+            SpotlightItem::Action(_) => SpotlightKind::Action,
+            SpotlightItem::ShellCmd(_) => SpotlightKind::Run,
+        }
+    }
+}
+
+fn slot_or_default(slots: &LoadedSlots, id: &str, fallback_cmd: &str) -> SlotCommand {
+    slots.get(id).cloned().unwrap_or(SlotCommand {
+        command: fallback_cmd.to_string(),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+    })
+}
+
+fn direct_action(
+    name: &str,
+    comment: &str,
+    icon: &str,
+    keywords: &[&str],
+    slot: SlotCommand,
+    extra_args: &[&str],
+) -> SpotlightItem {
+    let mut args = slot.args;
+    args.extend(extra_args.iter().map(|a| (*a).to_string()));
+    SpotlightItem::Action(SpotlightAction {
+        name: name.to_string(),
+        comment: comment.to_string(),
+        icon: icon.to_string(),
+        keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
+        program: slot.command,
+        args,
+        env: slot.env,
+    })
+}
+
+fn terminal_wrapped_action(
+    name: &str,
+    comment: &str,
+    icon: &str,
+    keywords: &[&str],
+    terminal: &SlotCommand,
+    inner: SlotCommand,
+    extra_inner_args: &[&str],
+) -> SpotlightItem {
+    let mut args = terminal.args.clone();
+    args.push("-e".to_string());
+    args.push(inner.command);
+    args.extend(inner.args);
+    args.extend(extra_inner_args.iter().map(|a| (*a).to_string()));
+
+    let mut env = terminal.env.clone();
+    env.extend(inner.env);
+
+    SpotlightItem::Action(SpotlightAction {
+        name: name.to_string(),
+        comment: comment.to_string(),
+        icon: icon.to_string(),
+        keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
+        program: terminal.command.clone(),
+        args,
+        env,
+    })
+}
+
+/// Builds Tycho-native Spotlight builtin actions strictly from resolved `slots`.
+pub fn builtin_actions(slots: &LoadedSlots) -> Vec<SpotlightItem> {
+    let terminal = slot_or_default(slots, "terminal", "rio");
+    let control = slot_or_default(slots, "control", "tycho-control");
+    let browser = slot_or_default(slots, "browser", "chromium");
+    let file_manager = slot_or_default(slots, "file_manager", "yazi");
+    let system_monitor = slot_or_default(slots, "system_monitor", "btop");
+    let bluetooth = slot_or_default(slots, "bluetooth", "bluetui");
+    let power_menu = slot_or_default(slots, "power_menu", "tycho-power-session");
+    let lock = slot_or_default(slots, "lock", "tycho-lock");
+
+    vec![
+        direct_action(
+            "System Settings",
+            "Open Tycho Control GUI settings",
+            "preferences-system-symbolic",
+            &["settings", "config", "control", "preferences"],
+            control.clone(),
+            &["gui"],
+        ),
+        terminal_wrapped_action(
+            "Control Deck (TUI)",
+            "Open Tycho Control terminal deck",
+            "preferences-system-symbolic",
+            &["control", "deck", "tui", "settings"],
+            &terminal,
+            control,
+            &["tui"],
+        ),
+        direct_action(
+            "Terminal",
+            "Launch default terminal emulator",
+            "utilities-terminal-symbolic",
+            &["shell", "console", "term"],
+            terminal.clone(),
+            &[],
+        ),
+        direct_action(
+            "Web Browser",
+            "Launch default web browser",
+            "web-browser-symbolic",
+            &["browser", "internet", "web"],
+            browser,
+            &[],
+        ),
+        terminal_wrapped_action(
+            "File Manager",
+            "Open terminal file manager",
+            "system-file-manager-symbolic",
+            &["files", "folders", "directory"],
+            &terminal,
+            file_manager,
+            &[],
+        ),
+        terminal_wrapped_action(
+            "System Monitor",
+            "Inspect CPU, memory, and process usage",
+            "utilities-system-monitor-symbolic",
+            &["monitor", "processes", "cpu", "ram", "top"],
+            &terminal,
+            system_monitor,
+            &[],
+        ),
+        terminal_wrapped_action(
+            "Bluetooth",
+            "Manage Bluetooth devices",
+            "bluetooth-active-symbolic",
+            &["bt", "wireless", "audio", "devices"],
+            &terminal,
+            bluetooth,
+            &[],
+        ),
+        direct_action(
+            "Power Menu",
+            "Open session power and logout menu",
+            "system-shutdown-symbolic",
+            &["shutdown", "reboot", "suspend", "logout", "power"],
+            power_menu,
+            &[],
+        ),
+        direct_action(
+            "Lock Screen",
+            "Lock the active Wayland session",
+            "system-lock-screen-symbolic",
+            &["lock", "screen", "session"],
+            lock,
+            &[],
+        ),
+    ]
+}
+
+fn match_rank(
+    title: &str,
+    subtitle: &str,
+    keywords: &[String],
+    id: Option<&str>,
+    query_lower: &str,
+) -> Option<u8> {
+    let title_lower = title.to_lowercase();
+    if title_lower == query_lower {
+        return Some(0);
+    }
+    if title_lower.starts_with(query_lower) {
+        return Some(1);
+    }
+    if title_lower
+        .split(|c: char| c.is_whitespace() || c == '-' || c == '_')
+        .any(|word| !word.is_empty() && word.starts_with(query_lower))
+    {
+        return Some(2);
+    }
+    if title_lower.contains(query_lower) {
+        return Some(3);
+    }
+    if subtitle.to_lowercase().contains(query_lower)
+        || keywords
+            .iter()
+            .any(|kw| kw.to_lowercase().contains(query_lower))
+        || id
+            .map(|desktop_id| desktop_id.to_lowercase().contains(query_lower))
+            .unwrap_or(false)
+    {
+        return Some(4);
+    }
+    None
+}
+
+/// Searches apps and builtin actions for Spotlight mode.
+///
+/// - Prefix `> <cmd>` returns a single `SpotlightItem::ShellCmd`.
+/// - Empty query returns up to 5 pinned apps followed by up to 3 builtin actions, truncated to
+///   `max_results`.
+/// - Non-empty query ranks matches `0..=4` (exact < prefix < word-prefix < substring <
+///   comment/keyword/id) with alphabetical tie-breaking, truncated to `max_results`.
+pub fn search_spotlight(
+    apps: &[DesktopEntry],
+    actions: &[SpotlightItem],
+    pinned_ids: &[String],
+    raw_query: &str,
+    max_results: usize,
+) -> Vec<SpotlightItem> {
+    if max_results == 0 {
+        return Vec::new();
+    }
+
+    let query = raw_query.trim();
+    if let Some(rest) = query.strip_prefix('>') {
+        let cmd = rest.trim();
+        if cmd.is_empty() {
+            return Vec::new();
+        }
+        return vec![SpotlightItem::ShellCmd(cmd.to_string())];
+    }
+
+    if query.is_empty() {
+        let mut results = Vec::new();
+        for pinned_id in pinned_ids {
+            if results.len() >= 5 {
+                break;
+            }
+            if let Some(entry) = apps
+                .iter()
+                .find(|app| app.id.eq_ignore_ascii_case(pinned_id))
+            {
+                results.push(SpotlightItem::App(entry.clone()));
+            }
+        }
+        for action in actions.iter().take(3) {
+            results.push(action.clone());
+        }
+        results.truncate(max_results);
+        return results;
+    }
+
+    let query_lower = query.to_lowercase();
+    let mut ranked: Vec<(u8, String, u8, SpotlightItem)> = Vec::new();
+
+    for app in apps {
+        if let Some(rank) = match_rank(
+            &app.name,
+            &app.comment,
+            &app.keywords,
+            Some(&app.id),
+            &query_lower,
+        ) {
+            ranked.push((
+                rank,
+                app.name.to_lowercase(),
+                0,
+                SpotlightItem::App(app.clone()),
+            ));
+        }
+    }
+
+    for item in actions {
+        let (title, subtitle, keywords) = match item {
+            SpotlightItem::Action(action) => (
+                action.name.as_str(),
+                action.comment.as_str(),
+                action.keywords.as_slice(),
+            ),
+            SpotlightItem::App(entry) => (
+                entry.name.as_str(),
+                entry.comment.as_str(),
+                entry.keywords.as_slice(),
+            ),
+            SpotlightItem::ShellCmd(cmd) => (cmd.as_str(), "", &[][..]),
+        };
+        if let Some(rank) = match_rank(title, subtitle, keywords, None, &query_lower) {
+            ranked.push((rank, title.to_lowercase(), 1, item.clone()));
+        }
+    }
+
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+
+    ranked
+        .into_iter()
+        .take(max_results)
+        .map(|(_, _, _, item)| item)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn sample_app(id: &str, name: &str, comment: &str, keywords: &[&str]) -> DesktopEntry {
+        DesktopEntry {
+            id: id.to_string(),
+            path: PathBuf::from(format!("/usr/share/applications/{id}")),
+            name: name.to_string(),
+            comment: comment.to_string(),
+            icon: "application-x-executable".to_string(),
+            exec: format!("{id}-bin"),
+            working_dir: None,
+            terminal: false,
+            categories: vec!["Utility".to_string()],
+            keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn spotlight_ranking_run_prefix_and_tycho_builtin_actions() {
+        let slots = LoadedSlots::default();
+        let actions = builtin_actions(&slots);
+        assert_eq!(actions.len(), 9);
+
+        // Assert zero legacy sway/personal-path strings in any builtin action.
+        for item in &actions {
+            if let SpotlightItem::Action(action) = item {
+                for text in std::iter::once(action.program.as_str())
+                    .chain(action.args.iter().map(String::as_str))
+                    .chain(std::iter::once(action.comment.as_str()))
+                {
+                    assert!(!text.contains("swaymsg"), "unexpected swaymsg in {text}");
+                    assert!(!text.contains("waybar"), "unexpected waybar in {text}");
+                    assert!(!text.contains("foot"), "unexpected foot in {text}");
+                    assert!(!text.contains("/home/"), "unexpected /home/ in {text}");
+                }
+            }
+        }
+
+        let apps = vec![
+            sample_app("mid.desktop", "HyperCode", "Substring match", &["editor"]),
+            sample_app("word.desktop", "Tycho Code", "Word-prefix match", &[]),
+            sample_app("prefix.desktop", "Code Studio", "Prefix match", &[]),
+            sample_app("exact.desktop", "Code", "Exact match", &[]),
+            sample_app("kw.desktop", "Notes", "Write snippets", &["code-notes"]),
+            sample_app("rio.desktop", "Rio", "Terminal emulator", &[]),
+            sample_app("chromium.desktop", "Chromium", "Web browser", &[]),
+        ];
+        let pinned = vec!["chromium.desktop".to_string(), "rio.desktop".to_string()];
+
+        // Ranking order: exact (0) < prefix (1) < word-prefix (2) < substring (3) < keyword (4)
+        let results = search_spotlight(&apps, &[], &pinned, "code", 10);
+        let titles: Vec<&str> = results.iter().map(SpotlightItem::title).collect();
+        assert_eq!(
+            titles,
+            vec!["Code", "Code Studio", "Tycho Code", "HyperCode", "Notes"]
+        );
+
+        // `> echo hello` returns SpotlightKind::Run
+        let run_results = search_spotlight(&apps, &actions, &pinned, "> echo hello", 10);
+        assert_eq!(run_results.len(), 1);
+        assert_eq!(run_results[0].kind(), SpotlightKind::Run);
+        assert_eq!(run_results[0].kind().badge(), "Run");
+        assert_eq!(run_results[0].title(), "echo hello");
+
+        // Empty query returns pinned apps (up to 5) + builtin actions (up to 3)
+        let default_results = search_spotlight(&apps, &actions, &pinned, "", 10);
+        assert_eq!(default_results.len(), 5);
+        assert_eq!(default_results[0].title(), "Chromium");
+        assert_eq!(default_results[1].title(), "Rio");
+        assert_eq!(default_results[2].kind(), SpotlightKind::Action);
+        assert_eq!(default_results[3].kind(), SpotlightKind::Action);
+        assert_eq!(default_results[4].kind(), SpotlightKind::Action);
+    }
+}
