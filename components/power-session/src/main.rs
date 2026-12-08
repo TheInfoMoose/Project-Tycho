@@ -7,14 +7,23 @@ use tycho_power_session::ui::{
     default_toggle_socket_path, format_menu_dry_run_summary, run_power_menu,
 };
 use tycho_power_session::{
-    ActionRunner, HardwareKey, PowerAction, PowerDispatcher, PowerError, PowerSessionConfig,
-    SystemActionRunner, IPC_SOCKET_ENV,
+    ActionRunner, HardwareKey, PowerAction, PowerDispatcher, PowerError, PowerProfile,
+    PowerProfileStatus, PowerSessionConfig, SystemActionRunner, IPC_SOCKET_ENV,
+    POWER_PROFILE_CONTRACT_VERSION,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProfileCommand {
+    Get,
+    Set(PowerProfile),
+    Cycle,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliMode {
     Action(PowerAction),
     Key(HardwareKey),
+    Profile(ProfileCommand),
     Menu,
     ListActions,
     Help,
@@ -40,7 +49,10 @@ Modes (specify one):
   --key <KEY>              Dispatch hardware key and emit versioned OSD JSON:
                            volume-up | volume-down | volume-mute | mic-mute |
                            brightness-up | brightness-down |
-                           media-play-pause | media-next | media-prev | lid-close
+                           media-play-pause | media-next | media-prev |
+                           lid-close | power-profile-cycle
+  --profile <SUBCOMMAND>   Query or switch system power profile (JSON status):
+                           get | set <performance|balanced|power-saver> | cycle
   --menu                   Open the GTK 4 layer-shell power popup menu.
   --list-actions           Print JSON array of canonical power action descriptors.
   -h, --help               Show this help text.
@@ -66,7 +78,8 @@ where
     let mut set_mode = |next: CliMode| -> Result<(), String> {
         if mode.is_some() {
             return Err(
-                "specify only one of --action, --key, --menu, or --list-actions".to_owned(),
+                "specify only one of --action, --key, --profile, --menu, or --list-actions"
+                    .to_owned(),
             );
         }
         mode = Some(next);
@@ -96,6 +109,27 @@ where
                     .next()
                     .ok_or_else(|| "--key requires a key name".to_owned())?;
                 set_mode(CliMode::Key(HardwareKey::from_str(&raw)?))?;
+            }
+            "--profile" => {
+                let sub = iter.next().ok_or_else(|| {
+                    "--profile requires a subcommand (get, set <PROFILE>, or cycle)".to_owned()
+                })?;
+                let cmd = match sub.as_str() {
+                    "get" => ProfileCommand::Get,
+                    "set" => {
+                        let raw = iter
+                            .next()
+                            .ok_or_else(|| "--profile set requires a profile name".to_owned())?;
+                        ProfileCommand::Set(PowerProfile::from_str(&raw)?)
+                    }
+                    "cycle" => ProfileCommand::Cycle,
+                    other => {
+                        return Err(format!(
+                            "unknown --profile subcommand `{other}` (expected get, set, or cycle)"
+                        ));
+                    }
+                };
+                set_mode(CliMode::Profile(cmd))?;
             }
             "--menu" => {
                 set_mode(CliMode::Menu)?;
@@ -132,7 +166,8 @@ where
 
     let Some(mode) = mode else {
         return Err(
-            "missing mode (--action, --key, --menu, or --list-actions; see --help)".to_owned(),
+            "missing mode (--action, --key, --profile, --menu, or --list-actions; see --help)"
+                .to_owned(),
         );
     };
 
@@ -148,6 +183,7 @@ where
 struct DryRunActionRunner {
     audio_ctl_command: String,
     brightness_ctl_command: String,
+    power_profiles_ctl_command: String,
 }
 
 impl ActionRunner for DryRunActionRunner {
@@ -158,6 +194,14 @@ impl ActionRunner for DryRunActionRunner {
         }
         if program == self.brightness_ctl_command && args == ["-m"] {
             return Ok("backlight,backlight,50,50%,100\n".to_owned());
+        }
+        if program == self.power_profiles_ctl_command {
+            if args == ["get"] {
+                return Ok("balanced\n".to_owned());
+            }
+            if args == ["list"] {
+                return Ok("  performance:\n* balanced:\n  power-saver:\n".to_owned());
+            }
         }
         Ok(String::new())
     }
@@ -199,6 +243,16 @@ fn run_with_dispatcher<R: ActionRunner>(
             }
             Ok(())
         }
+        CliMode::Profile(cmd) => {
+            let status = match cmd {
+                ProfileCommand::Get => dispatcher.get_power_profile()?,
+                ProfileCommand::Set(profile) => dispatcher.set_power_profile(profile)?,
+                ProfileCommand::Cycle => dispatcher.cycle_power_profile()?,
+            };
+            let json = serde_json::to_string(&status)?;
+            println!("{json}");
+            Ok(())
+        }
         CliMode::Menu | CliMode::ListActions | CliMode::Help => Ok(()),
     }
 }
@@ -227,7 +281,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        CliMode::Action(_) | CliMode::Key(_) | CliMode::Menu => {}
+        CliMode::Action(_) | CliMode::Key(_) | CliMode::Profile(_) | CliMode::Menu => {}
     }
 
     let config = match opts.config.as_deref() {
@@ -263,10 +317,56 @@ fn main() -> ExitCode {
         };
     }
 
+    if let CliMode::Profile(cmd) = opts.mode {
+        if opts.dry_run {
+            let status = match cmd {
+                ProfileCommand::Get => {
+                    eprintln!("[dry-run] profile get");
+                    PowerProfileStatus {
+                        version: POWER_PROFILE_CONTRACT_VERSION,
+                        profile: PowerProfile::Balanced,
+                        backend: "dry-run".to_owned(),
+                        available: PowerProfile::ALL.to_vec(),
+                    }
+                }
+                ProfileCommand::Set(profile) => {
+                    eprintln!("[dry-run] profile set {}", profile.as_id());
+                    PowerProfileStatus {
+                        version: POWER_PROFILE_CONTRACT_VERSION,
+                        profile,
+                        backend: "dry-run".to_owned(),
+                        available: PowerProfile::ALL.to_vec(),
+                    }
+                }
+                ProfileCommand::Cycle => {
+                    let next = PowerProfile::Balanced.next();
+                    eprintln!("[dry-run] profile cycle -> {}", next.as_id());
+                    PowerProfileStatus {
+                        version: POWER_PROFILE_CONTRACT_VERSION,
+                        profile: next,
+                        backend: "dry-run".to_owned(),
+                        available: PowerProfile::ALL.to_vec(),
+                    }
+                }
+            };
+            return match serde_json::to_string(&status) {
+                Ok(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("error: failed to serialize power profile status: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
+
     let result = if opts.dry_run {
         let runner = DryRunActionRunner {
             audio_ctl_command: config.audio_ctl_command.clone(),
             brightness_ctl_command: config.brightness_ctl_command.clone(),
+            power_profiles_ctl_command: config.power_profiles_ctl_command.clone(),
         };
         let mut dispatcher = PowerDispatcher::new(config, runner);
         run_with_dispatcher(&mut dispatcher, opts.mode, socket.as_deref())
@@ -372,5 +472,43 @@ mod tests {
         assert!(summary.contains("toggle_socket: /tmp/test.sock"));
         assert!(summary.contains("lock (Lock Screen)"));
         assert!(summary.contains("shutdown (Shut Down)"));
+    }
+
+    #[test]
+    fn parse_profile_cli_flags() {
+        let get = parse_args(to_strings(&["--profile", "get"])).expect("parse --profile get");
+        assert_eq!(get.mode, CliMode::Profile(ProfileCommand::Get));
+        assert!(!get.dry_run);
+
+        let set_perf = parse_args(to_strings(&["--profile", "set", "performance"]))
+            .expect("parse --profile set performance");
+        assert_eq!(
+            set_perf.mode,
+            CliMode::Profile(ProfileCommand::Set(PowerProfile::Performance))
+        );
+
+        let set_saver = parse_args(to_strings(&["--profile", "set", "power-saver"]))
+            .expect("parse --profile set power-saver");
+        assert_eq!(
+            set_saver.mode,
+            CliMode::Profile(ProfileCommand::Set(PowerProfile::PowerSaver))
+        );
+
+        let cycle_dry = parse_args(to_strings(&["--profile", "cycle", "--dry-run"]))
+            .expect("parse --profile cycle --dry-run");
+        assert_eq!(cycle_dry.mode, CliMode::Profile(ProfileCommand::Cycle));
+        assert!(cycle_dry.dry_run);
+
+        let key_cycle = parse_args(to_strings(&["--key", "power-profile-cycle"]))
+            .expect("parse --key power-profile-cycle");
+        assert_eq!(key_cycle.mode, CliMode::Key(HardwareKey::PowerProfileCycle));
+
+        assert!(parse_args(to_strings(&["--profile"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "set"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "set", "turbo"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "unknown"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "get", "--action", "lock"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "get", "--menu"])).is_err());
+        assert!(parse_args(to_strings(&["--profile", "get", "--key", "volume-up"])).is_err());
     }
 }

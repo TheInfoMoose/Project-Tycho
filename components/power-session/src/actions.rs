@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -8,6 +9,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{OsdEvent, PowerError, PowerSessionConfig};
+
+/// Current version of the `PowerProfileStatus` JSON contract.
+pub const POWER_PROFILE_CONTRACT_VERSION: u32 = 1;
 
 /// Current version of the `TYCHO_COMPOSITOR_SOCK` newline-delimited JSON protocol.
 pub const IPC_PROTOCOL_VERSION: u32 = 1;
@@ -128,7 +132,89 @@ pub struct PowerActionDescriptor {
     pub danger: bool,
 }
 
-/// Hardware media, audio, brightness, and lid-switch keys handled by `power-session`.
+/// System power profile tiers per D9 (`Performance`, `Balanced`, `Power Saver`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerProfile {
+    Performance,
+    Balanced,
+    PowerSaver,
+}
+
+impl PowerProfile {
+    /// All supported power profiles in canonical order.
+    pub const ALL: [Self; 3] = [Self::Performance, Self::Balanced, Self::PowerSaver];
+
+    /// Returns the stable CLI/config identifier for this profile.
+    pub const fn as_id(self) -> &'static str {
+        match self {
+            Self::Performance => "performance",
+            Self::Balanced => "balanced",
+            Self::PowerSaver => "power-saver",
+        }
+    }
+
+    /// Returns the human-readable UI label for this profile.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Performance => "Performance",
+            Self::Balanced => "Balanced",
+            Self::PowerSaver => "Power Saver",
+        }
+    }
+
+    /// Returns the Linux ACPI `platform_profile` sysfs token for this profile.
+    pub const fn as_sysfs_name(self) -> &'static str {
+        match self {
+            Self::Performance => "performance",
+            Self::Balanced => "balanced",
+            Self::PowerSaver => "low-power",
+        }
+    }
+
+    /// Returns the next profile in canonical cycle order.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Performance => Self::Balanced,
+            Self::Balanced => Self::PowerSaver,
+            Self::PowerSaver => Self::Performance,
+        }
+    }
+}
+
+impl FromStr for PowerProfile {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "performance" => Ok(Self::Performance),
+            "balanced" => Ok(Self::Balanced),
+            "power-saver" | "low-power" => Ok(Self::PowerSaver),
+            other => Err(format!("unknown power profile `{other}`")),
+        }
+    }
+}
+
+/// Backend selection strategy for reading and setting system power profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerProfileBackendKind {
+    #[default]
+    Auto,
+    PowerProfilesCtl,
+    Sysfs,
+}
+
+/// Versioned JSON status payload for system power profile queries and updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerProfileStatus {
+    pub version: u32,
+    pub profile: PowerProfile,
+    pub backend: String,
+    pub available: Vec<PowerProfile>,
+}
+
+/// Hardware media, audio, brightness, lid-switch, and power-profile keys handled by `power-session`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HardwareKey {
@@ -142,6 +228,7 @@ pub enum HardwareKey {
     MediaNext,
     MediaPrev,
     LidClose,
+    PowerProfileCycle,
 }
 
 impl FromStr for HardwareKey {
@@ -159,6 +246,7 @@ impl FromStr for HardwareKey {
             "media-next" => Ok(Self::MediaNext),
             "media-prev" => Ok(Self::MediaPrev),
             "lid-close" => Ok(Self::LidClose),
+            "power-profile-cycle" => Ok(Self::PowerProfileCycle),
             other => Err(format!("unknown hardware key `{other}`")),
         }
     }
@@ -471,8 +559,180 @@ impl<R: ActionRunner> PowerDispatcher<R> {
                 self.execute_action(self.config.lid_close_action, compositor_socket)?;
                 Ok(None)
             }
+            HardwareKey::PowerProfileCycle => {
+                let status = self.cycle_power_profile()?;
+                Ok(Some(OsdEvent::PowerProfile {
+                    profile: status.profile,
+                }))
+            }
         }
     }
+
+    /// Reads the active system power profile using the configured backend strategy.
+    pub fn get_power_profile(&mut self) -> Result<PowerProfileStatus, PowerError> {
+        match self.config.power_profile_backend {
+            PowerProfileBackendKind::PowerProfilesCtl => self.get_power_profile_ppd(),
+            PowerProfileBackendKind::Sysfs => self.get_power_profile_sysfs(),
+            PowerProfileBackendKind::Auto => match self.get_power_profile_ppd() {
+                Ok(status) => Ok(status),
+                Err(PowerError::CommandSpawn { .. } | PowerError::CommandFailed { .. }) => {
+                    self.get_power_profile_sysfs()
+                }
+                Err(err) => Err(err),
+            },
+        }
+    }
+
+    /// Sets the active system power profile using the configured backend strategy.
+    pub fn set_power_profile(
+        &mut self,
+        profile: PowerProfile,
+    ) -> Result<PowerProfileStatus, PowerError> {
+        match self.config.power_profile_backend {
+            PowerProfileBackendKind::PowerProfilesCtl => self.set_power_profile_ppd(profile),
+            PowerProfileBackendKind::Sysfs => self.set_power_profile_sysfs(profile),
+            PowerProfileBackendKind::Auto => match self.set_power_profile_ppd(profile) {
+                Ok(status) => Ok(status),
+                Err(PowerError::CommandSpawn { .. } | PowerError::CommandFailed { .. }) => {
+                    self.set_power_profile_sysfs(profile)
+                }
+                Err(err) => Err(err),
+            },
+        }
+    }
+
+    /// Cycles to the next available power profile and applies it.
+    pub fn cycle_power_profile(&mut self) -> Result<PowerProfileStatus, PowerError> {
+        let status = self.get_power_profile()?;
+        let next = if status.available.is_empty() {
+            status.profile.next()
+        } else if let Some(idx) = status.available.iter().position(|&p| p == status.profile) {
+            status.available[(idx + 1) % status.available.len()]
+        } else {
+            status.profile.next()
+        };
+        self.set_power_profile(next)
+    }
+
+    fn get_power_profile_ppd(&mut self) -> Result<PowerProfileStatus, PowerError> {
+        let raw = self
+            .runner
+            .run_output(&self.config.power_profiles_ctl_command, &["get"])?;
+        let profile = PowerProfile::from_str(raw.trim()).map_err(PowerError::ParseOutput)?;
+        let available = self.list_power_profiles_ppd();
+        Ok(PowerProfileStatus {
+            version: POWER_PROFILE_CONTRACT_VERSION,
+            profile,
+            backend: "power-profiles-daemon".to_owned(),
+            available,
+        })
+    }
+
+    fn set_power_profile_ppd(
+        &mut self,
+        profile: PowerProfile,
+    ) -> Result<PowerProfileStatus, PowerError> {
+        self.runner.run_output(
+            &self.config.power_profiles_ctl_command,
+            &["set", profile.as_id()],
+        )?;
+        let available = self.list_power_profiles_ppd();
+        Ok(PowerProfileStatus {
+            version: POWER_PROFILE_CONTRACT_VERSION,
+            profile,
+            backend: "power-profiles-daemon".to_owned(),
+            available,
+        })
+    }
+
+    fn list_power_profiles_ppd(&mut self) -> Vec<PowerProfile> {
+        let Ok(output) = self
+            .runner
+            .run_output(&self.config.power_profiles_ctl_command, &["list"])
+        else {
+            return PowerProfile::ALL.to_vec();
+        };
+        let parsed = parse_powerprofilesctl_list(&output);
+        if parsed.is_empty() {
+            PowerProfile::ALL.to_vec()
+        } else {
+            parsed
+        }
+    }
+
+    fn get_power_profile_sysfs(&self) -> Result<PowerProfileStatus, PowerError> {
+        let raw = fs::read_to_string(&self.config.platform_profile_sysfs_path)?;
+        let profile = PowerProfile::from_str(raw.trim()).map_err(PowerError::ParseOutput)?;
+        let available = self
+            .read_sysfs_profile_choices()
+            .filter(|list| !list.is_empty())
+            .unwrap_or_else(|| PowerProfile::ALL.to_vec());
+        Ok(PowerProfileStatus {
+            version: POWER_PROFILE_CONTRACT_VERSION,
+            profile,
+            backend: "sysfs".to_owned(),
+            available,
+        })
+    }
+
+    fn set_power_profile_sysfs(
+        &self,
+        profile: PowerProfile,
+    ) -> Result<PowerProfileStatus, PowerError> {
+        let choices = self.read_sysfs_profile_choices();
+        if let Some(ref supported) = choices {
+            if !supported.is_empty() && !supported.contains(&profile) {
+                return Err(PowerError::ParseOutput(format!(
+                    "power profile `{}` is not supported by `{}`",
+                    profile.as_id(),
+                    self.config.platform_profile_choices_sysfs_path.display()
+                )));
+            }
+        }
+        fs::write(
+            &self.config.platform_profile_sysfs_path,
+            format!("{}\n", profile.as_sysfs_name()),
+        )?;
+        let available = choices
+            .filter(|list| !list.is_empty())
+            .unwrap_or_else(|| PowerProfile::ALL.to_vec());
+        Ok(PowerProfileStatus {
+            version: POWER_PROFILE_CONTRACT_VERSION,
+            profile,
+            backend: "sysfs".to_owned(),
+            available,
+        })
+    }
+
+    fn read_sysfs_profile_choices(&self) -> Option<Vec<PowerProfile>> {
+        let raw = fs::read_to_string(&self.config.platform_profile_choices_sysfs_path).ok()?;
+        let mut profiles = Vec::new();
+        for token in raw.split_whitespace() {
+            if let Ok(profile) = PowerProfile::from_str(token) {
+                if !profiles.contains(&profile) {
+                    profiles.push(profile);
+                }
+            }
+        }
+        Some(profiles)
+    }
+}
+
+fn parse_powerprofilesctl_list(output: &str) -> Vec<PowerProfile> {
+    let mut profiles = Vec::new();
+    for line in output.lines() {
+        let candidate = line
+            .trim()
+            .trim_start_matches('*')
+            .trim()
+            .trim_end_matches(':');
+        if let Ok(profile) = PowerProfile::from_str(candidate) {
+            if !profiles.contains(&profile) {
+                profiles.push(profile);
+            }
+        }
+    }
+    profiles
 }
 
 fn spawn_configured_command<R: ActionRunner>(
@@ -506,6 +766,10 @@ mod tests {
     impl MockRunner {
         fn push_output(&mut self, output: impl Into<String>) {
             self.outputs.push_back(Ok(output.into()));
+        }
+
+        fn push_error(&mut self, err: PowerError) {
+            self.outputs.push_back(Err(err));
         }
     }
 
@@ -726,5 +990,173 @@ mod tests {
             assert!(!desc.label.to_ascii_lowercase().contains("cosmic"));
             assert!(!desc.label.to_ascii_lowercase().contains("sway"));
         }
+    }
+
+    #[test]
+    fn power_profile_ppd_and_sysfs_fallback_round_trip() {
+        // PowerProfile parsing, labels, sysfs names, and canonical cycling.
+        assert_eq!(
+            PowerProfile::from_str("performance"),
+            Ok(PowerProfile::Performance)
+        );
+        assert_eq!(
+            PowerProfile::from_str("balanced"),
+            Ok(PowerProfile::Balanced)
+        );
+        assert_eq!(
+            PowerProfile::from_str("power-saver"),
+            Ok(PowerProfile::PowerSaver)
+        );
+        assert_eq!(
+            PowerProfile::from_str("low-power"),
+            Ok(PowerProfile::PowerSaver)
+        );
+        assert!(PowerProfile::from_str("turbo").is_err());
+
+        assert_eq!(PowerProfile::Performance.as_id(), "performance");
+        assert_eq!(PowerProfile::Balanced.as_id(), "balanced");
+        assert_eq!(PowerProfile::PowerSaver.as_id(), "power-saver");
+        assert_eq!(PowerProfile::Performance.label(), "Performance");
+        assert_eq!(PowerProfile::Balanced.label(), "Balanced");
+        assert_eq!(PowerProfile::PowerSaver.label(), "Power Saver");
+        assert_eq!(PowerProfile::Performance.as_sysfs_name(), "performance");
+        assert_eq!(PowerProfile::Balanced.as_sysfs_name(), "balanced");
+        assert_eq!(PowerProfile::PowerSaver.as_sysfs_name(), "low-power");
+        assert_eq!(PowerProfile::Performance.next(), PowerProfile::Balanced);
+        assert_eq!(PowerProfile::Balanced.next(), PowerProfile::PowerSaver);
+        assert_eq!(PowerProfile::PowerSaver.next(), PowerProfile::Performance);
+
+        // powerprofilesctl get / set / cycle via MockRunner.
+        let ppd_list = "  performance:\n    CpuDriver: amd_pstate\n\n* balanced:\n    CpuDriver: amd_pstate\n\n  power-saver:\n    CpuDriver: amd_pstate\n";
+        let mut mock = MockRunner::default();
+        mock.push_output("balanced\n");
+        mock.push_output(ppd_list);
+        mock.push_output("");
+        mock.push_output(ppd_list);
+        mock.push_output("performance\n");
+        mock.push_output(ppd_list);
+        mock.push_output("");
+        mock.push_output(ppd_list);
+
+        let mut dispatcher = PowerDispatcher::new(PowerSessionConfig::default(), mock);
+        let status = dispatcher
+            .get_power_profile()
+            .expect("ppd get_power_profile");
+        assert_eq!(status.version, POWER_PROFILE_CONTRACT_VERSION);
+        assert_eq!(status.profile, PowerProfile::Balanced);
+        assert_eq!(status.backend, "power-profiles-daemon");
+        assert_eq!(
+            status.available,
+            vec![
+                PowerProfile::Performance,
+                PowerProfile::Balanced,
+                PowerProfile::PowerSaver,
+            ]
+        );
+
+        let set_status = dispatcher
+            .set_power_profile(PowerProfile::Performance)
+            .expect("ppd set_power_profile");
+        assert_eq!(set_status.profile, PowerProfile::Performance);
+        assert_eq!(set_status.backend, "power-profiles-daemon");
+
+        let cycled = dispatcher
+            .cycle_power_profile()
+            .expect("ppd cycle_power_profile");
+        assert_eq!(cycled.profile, PowerProfile::Balanced);
+        assert_eq!(cycled.backend, "power-profiles-daemon");
+
+        // Auto fallback to temp sysfs platform_profile + platform_profile_choices.
+        let (dir, _) = unique_socket_path("sysfs-profile");
+        let profile_path = dir.join("platform_profile");
+        let choices_path = dir.join("platform_profile_choices");
+        fs::write(&profile_path, "low-power\n").expect("write platform_profile");
+        fs::write(&choices_path, "low-power balanced performance\n")
+            .expect("write platform_profile_choices");
+
+        let mut fallback_mock = MockRunner::default();
+        // 1) get_power_profile fails spawn -> falls back to sysfs (reads low-power -> PowerSaver)
+        fallback_mock.push_error(PowerError::CommandSpawn {
+            program: "powerprofilesctl".to_owned(),
+            source: io::Error::new(ErrorKind::NotFound, "not found"),
+        });
+        // 2) set_power_profile fails command -> falls back to sysfs (writes performance\n)
+        fallback_mock.push_error(PowerError::CommandFailed {
+            command: "powerprofilesctl set performance".to_owned(),
+            code: Some(1),
+            stderr: "daemon unavailable".to_owned(),
+        });
+        // 3) handle_key(PowerProfileCycle): get fails spawn -> sysfs reads performance -> cycles to low-power (PowerSaver);
+        //    set fails spawn -> sysfs writes low-power\n
+        fallback_mock.push_error(PowerError::CommandSpawn {
+            program: "powerprofilesctl".to_owned(),
+            source: io::Error::new(ErrorKind::NotFound, "not found"),
+        });
+        fallback_mock.push_error(PowerError::CommandSpawn {
+            program: "powerprofilesctl".to_owned(),
+            source: io::Error::new(ErrorKind::NotFound, "not found"),
+        });
+
+        let sysfs_cfg = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Auto,
+            platform_profile_sysfs_path: profile_path.clone(),
+            platform_profile_choices_sysfs_path: choices_path.clone(),
+            ..PowerSessionConfig::default()
+        };
+        let mut fallback_dispatcher = PowerDispatcher::new(sysfs_cfg, fallback_mock);
+
+        let sysfs_status = fallback_dispatcher
+            .get_power_profile()
+            .expect("auto fallback to sysfs get");
+        assert_eq!(sysfs_status.profile, PowerProfile::PowerSaver);
+        assert_eq!(sysfs_status.backend, "sysfs");
+        assert_eq!(
+            sysfs_status.available,
+            vec![
+                PowerProfile::PowerSaver,
+                PowerProfile::Balanced,
+                PowerProfile::Performance,
+            ]
+        );
+
+        let sysfs_set = fallback_dispatcher
+            .set_power_profile(PowerProfile::Performance)
+            .expect("auto fallback to sysfs set");
+        assert_eq!(sysfs_set.profile, PowerProfile::Performance);
+        assert_eq!(sysfs_set.backend, "sysfs");
+        assert_eq!(
+            fs::read_to_string(&profile_path).expect("read updated sysfs profile"),
+            "performance\n"
+        );
+
+        let osd_event = fallback_dispatcher
+            .handle_key(HardwareKey::PowerProfileCycle, None)
+            .expect("PowerProfileCycle key via sysfs fallback");
+        assert_eq!(
+            osd_event,
+            Some(OsdEvent::PowerProfile {
+                profile: PowerProfile::PowerSaver,
+            })
+        );
+        assert_eq!(
+            fs::read_to_string(&profile_path).expect("read cycled sysfs profile"),
+            "low-power\n"
+        );
+
+        // Verify unsupported profile rejected when choices restricts it.
+        fs::write(&choices_path, "low-power balanced\n").expect("restrict choices");
+        let restricted_cfg = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            platform_profile_sysfs_path: profile_path,
+            platform_profile_choices_sysfs_path: choices_path,
+            ..PowerSessionConfig::default()
+        };
+        let mut restricted_dispatcher = PowerDispatcher::new(restricted_cfg, MockRunner::default());
+        let err = restricted_dispatcher
+            .set_power_profile(PowerProfile::Performance)
+            .expect_err("unsupported sysfs profile must fail");
+        assert!(matches!(err, PowerError::ParseOutput(_)));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -3,7 +3,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{PowerAction, PowerActionDescriptor, PowerError, PowerSessionConfig};
+use crate::{
+    ActionRunner, PowerAction, PowerActionDescriptor, PowerDispatcher, PowerError,
+    PowerSessionConfig,
+};
 
 /// Wayland layer-shell namespace for the power popup surface.
 pub const MENU_NAMESPACE: &str = "tycho-power-session";
@@ -191,6 +194,18 @@ pub fn format_menu_dry_run_summary(
     out
 }
 
+/// Executes a menu action deferred until after the popup window and toggle socket have closed.
+pub fn run_deferred_menu_action<R: ActionRunner>(
+    selected: Option<PowerAction>,
+    dispatcher: &mut PowerDispatcher<R>,
+    compositor_socket: Option<&Path>,
+) -> Result<(), PowerError> {
+    match selected {
+        Some(action) => dispatcher.execute_action(action, compositor_socket),
+        None => Ok(()),
+    }
+}
+
 /// Runs the GTK 4 + `gtk4-layer-shell` power popup menu.
 #[cfg(feature = "gtk4-ui")]
 pub fn run_power_menu(
@@ -199,8 +214,9 @@ pub fn run_power_menu(
     toggle_socket: PathBuf,
     dry_run: bool,
 ) -> Result<(), PowerError> {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io;
+    use std::rc::Rc;
     use std::str::FromStr;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -210,7 +226,7 @@ pub fn run_power_menu(
     use gtk4::{gdk, glib, pango};
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-    use crate::{acquire_or_toggle, ActionRunner, PowerDispatcher, SystemActionRunner};
+    use crate::{acquire_or_toggle, SystemActionRunner};
 
     thread_local! {
         static ACTIVE_WINDOW: RefCell<Option<glib::WeakRef<gtk4::Window>>> = const { RefCell::new(None) };
@@ -254,7 +270,7 @@ pub fn run_power_menu(
 
     let toggle_requested = Arc::new(AtomicBool::new(false));
     let toggle_flag = Arc::clone(&toggle_requested);
-    let Some(_toggle_guard) = acquire_or_toggle(&toggle_socket, move || {
+    let Some(toggle_guard) = acquire_or_toggle(&toggle_socket, move || {
         toggle_flag.store(true, Ordering::SeqCst);
         glib::MainContext::default().invoke(close_active_window);
     })?
@@ -314,6 +330,7 @@ pub fn run_power_menu(
         .margin_end(6)
         .build();
 
+    let selected_action: Rc<Cell<Option<PowerAction>>> = Rc::new(Cell::new(None));
     let entries = build_menu_items(&config);
     for entry in entries {
         match entry {
@@ -342,23 +359,13 @@ pub fn run_power_menu(
                 button.set_child(Some(&row));
 
                 let action_id = desc.id;
-                let action_config = config.clone();
-                let action_socket = compositor_socket.clone();
+                let selected_slot = Rc::clone(&selected_action);
                 let window_weak = window.downgrade();
 
                 button.connect_clicked(move |_| {
                     if let Ok(action) = PowerAction::from_str(action_id) {
-                        let outcome = if dry_run {
-                            let mut dispatcher =
-                                PowerDispatcher::new(action_config.clone(), MenuDryRunRunner);
-                            dispatcher.execute_action(action, action_socket.as_deref())
-                        } else {
-                            let mut dispatcher =
-                                PowerDispatcher::new(action_config.clone(), SystemActionRunner);
-                            dispatcher.execute_action(action, action_socket.as_deref())
-                        };
-                        if let Err(err) = outcome {
-                            eprintln!("error: failed to execute `{action_id}`: {err}");
+                        if selected_slot.get().is_none() {
+                            selected_slot.set(Some(action));
                         }
                     } else {
                         eprintln!("error: unknown power action `{action_id}`");
@@ -409,8 +416,18 @@ pub fn run_power_menu(
     let loop_for_close = main_loop.clone();
     window.connect_close_request(move |_| {
         clear_active_window();
-        loop_for_close.quit();
+        if loop_for_close.is_running() {
+            loop_for_close.quit();
+        }
         glib::Propagation::Proceed
+    });
+
+    let loop_for_destroy = main_loop.clone();
+    window.connect_destroy(move |_| {
+        clear_active_window();
+        if loop_for_destroy.is_running() {
+            loop_for_destroy.quit();
+        }
     });
 
     ACTIVE_WINDOW.with(|slot| {
@@ -425,7 +442,17 @@ pub fn run_power_menu(
     }
 
     clear_active_window();
-    Ok(())
+    drop(window);
+    drop(toggle_guard);
+
+    let selected = selected_action.get();
+    if dry_run {
+        let mut dispatcher = PowerDispatcher::new(config, MenuDryRunRunner);
+        run_deferred_menu_action(selected, &mut dispatcher, compositor_socket.as_deref())
+    } else {
+        let mut dispatcher = PowerDispatcher::new(config, SystemActionRunner);
+        run_deferred_menu_action(selected, &mut dispatcher, compositor_socket.as_deref())
+    }
 }
 
 /// Stub when compiled without the `gtk4-ui` feature.
@@ -545,5 +572,77 @@ mod tests {
         assert!(summary.contains("/tmp/tycho-compositor.sock"));
         assert!(summary.contains("lock (Lock Screen)"));
         assert!(summary.contains("full-power-menu (Full Power Screen)"));
+    }
+
+    #[derive(Debug, Default)]
+    struct MockRunner {
+        calls: Vec<(String, String, Vec<String>)>,
+    }
+
+    impl ActionRunner for MockRunner {
+        fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError> {
+            self.calls.push((
+                "run_output".to_owned(),
+                program.to_owned(),
+                args.iter().map(|s| (*s).to_owned()).collect(),
+            ));
+            Ok(String::new())
+        }
+
+        fn spawn_detached(&mut self, program: &str, args: &[&str]) -> Result<(), PowerError> {
+            self.calls.push((
+                "spawn_detached".to_owned(),
+                program.to_owned(),
+                args.iter().map(|s| (*s).to_owned()).collect(),
+            ));
+            Ok(())
+        }
+
+        fn exit_compositor(&mut self, socket_path: &Path) -> Result<(), PowerError> {
+            self.calls.push((
+                "exit_compositor".to_owned(),
+                socket_path.display().to_string(),
+                Vec::new(),
+            ));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn deferred_menu_action_executes_only_when_selected() {
+        let mut dispatcher =
+            PowerDispatcher::new(PowerSessionConfig::default(), MockRunner::default());
+        run_deferred_menu_action(None, &mut dispatcher, None).expect("None is a no-op");
+        assert!(dispatcher.runner().calls.is_empty());
+
+        run_deferred_menu_action(Some(PowerAction::Suspend), &mut dispatcher, None)
+            .expect("Suspend executes systemctl suspend");
+        assert_eq!(
+            dispatcher.runner().calls,
+            vec![(
+                "run_output".to_owned(),
+                "systemctl".to_owned(),
+                vec!["suspend".to_owned()],
+            )]
+        );
+
+        let sock = Path::new("/tmp/tycho-compositor-test.sock");
+        run_deferred_menu_action(Some(PowerAction::Logout), &mut dispatcher, Some(sock))
+            .expect("Logout executes exit_compositor");
+        assert_eq!(
+            dispatcher.runner().calls,
+            vec![
+                (
+                    "run_output".to_owned(),
+                    "systemctl".to_owned(),
+                    vec!["suspend".to_owned()],
+                ),
+                (
+                    "exit_compositor".to_owned(),
+                    sock.display().to_string(),
+                    Vec::new(),
+                ),
+            ]
+        );
     }
 }

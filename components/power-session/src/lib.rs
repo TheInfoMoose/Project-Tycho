@@ -16,8 +16,9 @@ use thiserror::Error;
 
 pub use actions::{
     parse_brightnessctl_machine_output, send_exit_session, ActionRunner, HardwareKey, PowerAction,
-    PowerActionDescriptor, PowerDispatcher, SystemActionRunner, IPC_PROTOCOL_VERSION,
-    IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
+    PowerActionDescriptor, PowerDispatcher, PowerProfile, PowerProfileBackendKind,
+    PowerProfileStatus, SystemActionRunner, IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV,
+    MAX_IPC_LINE_BYTES, POWER_PROFILE_CONTRACT_VERSION,
 };
 
 /// Current version of the `OsdEnvelope` JSON contract consumed by `osd`.
@@ -35,6 +36,7 @@ pub enum OsdEvent {
     Brightness { brightness_pct: u16 },
     Media { action: String },
     CapsLock { active: bool },
+    PowerProfile { profile: PowerProfile },
 }
 
 impl OsdEvent {
@@ -111,6 +113,10 @@ pub struct PowerSessionConfig {
     pub volume_max_pct: u16,
     pub brightness_step_pct: u16,
     pub lid_close_action: PowerAction,
+    pub power_profile_backend: PowerProfileBackendKind,
+    pub power_profiles_ctl_command: String,
+    pub platform_profile_sysfs_path: PathBuf,
+    pub platform_profile_choices_sysfs_path: PathBuf,
 }
 
 impl Default for PowerSessionConfig {
@@ -125,6 +131,12 @@ impl Default for PowerSessionConfig {
             volume_max_pct: 150,
             brightness_step_pct: 5,
             lid_close_action: PowerAction::Suspend,
+            power_profile_backend: PowerProfileBackendKind::Auto,
+            power_profiles_ctl_command: "powerprofilesctl".to_owned(),
+            platform_profile_sysfs_path: PathBuf::from("/sys/firmware/acpi/platform_profile"),
+            platform_profile_choices_sysfs_path: PathBuf::from(
+                "/sys/firmware/acpi/platform_profile_choices",
+            ),
         }
     }
 }
@@ -336,5 +348,19 @@ mod tests {
         assert!(json.contains("\"kind\":\"volume\""));
         let decoded: OsdEnvelope = serde_json::from_str(&json).expect("deserialize OsdEnvelope");
         assert_eq!(decoded, envelope);
+
+        let profile_envelope = OsdEvent::PowerProfile {
+            profile: PowerProfile::PowerSaver,
+        }
+        .into_envelope();
+        let profile_json =
+            serde_json::to_string(&profile_envelope).expect("serialize PowerProfile OsdEnvelope");
+        assert_eq!(
+            profile_json,
+            r#"{"version":1,"event":{"kind":"power_profile","profile":"power-saver"}}"#
+        );
+        let decoded_profile: OsdEnvelope =
+            serde_json::from_str(&profile_json).expect("deserialize PowerProfile OsdEnvelope");
+        assert_eq!(decoded_profile, profile_envelope);
     }
 }
