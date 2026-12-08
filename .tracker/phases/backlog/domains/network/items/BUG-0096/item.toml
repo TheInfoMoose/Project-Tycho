@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0096"
+type = "bug"
+title = "network: remove unused toml dependency from components/network/Cargo.toml"
+status = "pending"
+severity = "low"
+scope_ref = "network"
+created_at = "2026-12-08T11:58:17Z"
+updated_at = "2026-12-08T11:59:25Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

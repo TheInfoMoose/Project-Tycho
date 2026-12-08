@@ -1,0 +1,8 @@
+[scope]
+id = "network"
+target = "crates/network"
+tech_stack = []
+
+[items]
+bugs = []
+features = []

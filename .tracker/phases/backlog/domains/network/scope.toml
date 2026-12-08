@@ -1,0 +1,28 @@
+[scope]
+id = "network"
+target = "crates/network"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0092"
+title = "network: Wi-Fi passphrase exposed in iwctl argv and CLI lacks -- separator for leading-hyphen SSIDs/paths"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T11:58:13Z"
+
+[[items.bugs]]
+id = "BUG-0094"
+title = "network & sharing: early pkexec exit during stdin write leaks child and masks stderr with BrokenPipe"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T11:58:15Z"
+
+[[items.bugs]]
+id = "BUG-0096"
+title = "network: remove unused toml dependency from components/network/Cargo.toml"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T11:58:17Z"

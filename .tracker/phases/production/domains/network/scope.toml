@@ -1,0 +1,35 @@
+[scope]
+id = "network"
+target = "crates/network"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0085"
+title = "network: validate_openvpn_conf allows config include, quoted directives, file-write directives and rejects <connection> remotes"
+status = "pending"
+severity = "high"
+created_at = "2026-12-08T11:57:50Z"
+
+[[items.bugs]]
+id = "BUG-0086"
+title = "network: unprivileged tycho-network-ctl vpn list fails with PermissionDenied on 0o700 VPN directories"
+status = "pending"
+severity = "high"
+created_at = "2026-12-08T11:57:51Z"
+
+[[items.bugs]]
+id = "BUG-0089"
+title = "network: render_wireguard_manual_config rejects valid IPv6 endpoints containing brackets"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T11:57:53Z"
+
+[[items.bugs]]
+id = "BUG-0090"
+title = "network: SystemdIwdBackend::snapshot hard-fails on unavailable Wi-Fi/Bluetooth and checks only first wlan link"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T11:57:54Z"

@@ -1,0 +1,8 @@
+[scope]
+id = "sharing"
+target = "crates/sharing"
+tech_stack = []
+
+[items]
+bugs = []
+features = []

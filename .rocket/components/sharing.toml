@@ -34,4 +34,22 @@ id = "sharing_f1"
 title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"
 pushed = false
 
-external_tasks = []
+[[external_tasks]]
+external_id = "BUG-0087"
+title = "sharing: tycho-sharing-ctl exposes no CLI subcommand for tycho-sharing-helper set-mdns"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0088"
+title = "sharing: sshd.service fails systemctl enable on Debian where ssh.service is the real unit"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0091"
+title = "sharing: SMB validation misses Debian merged-usr symlinks, /run, trailing backslash continuation, and trailing-space dedup"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0118"
+title = "sharing & network: add CLI execution (run_cli/execute_command) and unprivileged vpn list tests"
+status = "pending"

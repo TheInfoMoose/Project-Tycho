@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0094"
+type = "bug"
+title = "network & sharing: early pkexec exit during stdin write leaks child and masks stderr with BrokenPipe"
+status = "pending"
+severity = "low"
+scope_ref = "network"
+created_at = "2026-12-08T11:58:15Z"
+updated_at = "2026-12-08T11:59:24Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

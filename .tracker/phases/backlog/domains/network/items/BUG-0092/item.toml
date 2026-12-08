@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0092"
+type = "bug"
+title = "network: Wi-Fi passphrase exposed in iwctl argv and CLI lacks -- separator for leading-hyphen SSIDs/paths"
+status = "pending"
+severity = "medium"
+scope_ref = "network"
+created_at = "2026-12-08T11:58:13Z"
+updated_at = "2026-12-08T11:59:21Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
