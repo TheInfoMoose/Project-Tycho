@@ -267,7 +267,7 @@ created_at = "2026-12-08T03:20:48Z"
 [[items.tasks]]
 id = "TASK-0109"
 title = "Implement wp-tearing-control-v1 Wayland protocol (TearingControlManagerState, TearingHint, double-buffered commit/destroy, TearingControlExists protocol error) and fullscreen/session-lock-gated tearing eligibility (evaluate_tearing_active, should_tear_next_frame) in tycho-compositor (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
 

@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0109"
 type = "task"
 title = "Implement wp-tearing-control-v1 Wayland protocol (TearingControlManagerState, TearingHint, double-buffered commit/destroy, TearingControlExists protocol error) and fullscreen/session-lock-gated tearing eligibility (evaluate_tearing_active, should_tear_next_frame) in tycho-compositor (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T03:20:48Z"
-updated_at = "2026-12-08T03:20:48Z"
+updated_at = "2026-12-08T03:32:27Z"
 source_ref = "STEP 3AC"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0109@2026-12-08T03:27:49Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "2968299"
+summary = "STEP 3AC: Implement `wp-tearing-control-v1` Protocol & Tearing Eligibility Engine in `tycho-compositor` (phased check PASS)"
