@@ -11,28 +11,28 @@ bound_component = "tui-suite"
 [[items.bugs]]
 id = "BUG-0103"
 title = "tui-suite: tycho-slot-launch drops configured args and env from slots.toml"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-08T14:11:23Z"
 
 [[items.bugs]]
 id = "BUG-0104"
 title = "tui-suite: tycho-slot-launch ignores partial user overlay and user.d/*.toml drop-ins"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T14:11:23Z"
 
 [[items.features]]
 id = "FEAT-0022"
 title = "Optional keyboard-first TUI companion slots with unpinned defaults compiled by tycho-control"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0008"
 title = "Implement Integrated TUI Suite (tui-suite) component"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T02:53:29Z"
 

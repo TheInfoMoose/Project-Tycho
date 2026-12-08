@@ -2,11 +2,11 @@
 id = "BUG-0110"
 type = "bug"
 title = "tycho-control: slots set <ID> --dry-run writes --dry-run as command and --arg -h triggers help"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-control"
 created_at = "2026-12-08T14:11:23Z"
-updated_at = "2026-12-08T14:11:23Z"
+updated_at = "2026-12-08T20:29:46Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6ad9175"
+summary = "Resolved in STEP 4Q (Phase 4B.1): CLI slots set rejects leading-hyphen <CMD> and scopes -h/--help outside value arguments"

@@ -89,6 +89,11 @@ id = "tycho-control"
 type = "rust_crate"
 path = "domains/tycho-control"
 
+[[scopes.manifest]]
+id = "tui-suite"
+type = "rust_crate"
+path = "domains/tui-suite"
+
 [summary]
-total_items = 48
+total_items = 52
 completed_items = 2

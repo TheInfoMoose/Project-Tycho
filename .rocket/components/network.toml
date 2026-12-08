@@ -61,4 +61,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0101"
 title = "network: validate_openvpn_conf opaque-tag bypass via ASCII VT (0x0b) or FF (0x0c)"
-status = "pending"
+status = "complete"

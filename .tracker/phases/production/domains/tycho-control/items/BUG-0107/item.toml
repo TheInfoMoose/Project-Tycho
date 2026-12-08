@@ -2,11 +2,11 @@
 id = "BUG-0107"
 type = "bug"
 title = "tycho-control: run_gui blocks GTK 4 main thread on synchronous IPC/Polkit calls and discards exit code"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-control"
 created_at = "2026-12-08T14:11:23Z"
-updated_at = "2026-12-08T14:11:23Z"
+updated_at = "2026-12-08T20:29:44Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6ad9175"
+summary = "Resolved in STEP 4R (Phase 4B.1): run_gui dispatches snapshot and mutations off-thread via gio::spawn_blocking and propagates GTK exit code via check_gtk_exit_code"

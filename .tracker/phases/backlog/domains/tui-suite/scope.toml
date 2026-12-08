@@ -1,0 +1,14 @@
+[scope]
+id = "tui-suite"
+target = "crates/tui-suite"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0116"
+title = "tui-suite: tycho-slot-launch checks command -v before applying [slots.<id>.env] PATH overrides"
+status = "pending"
+severity = "low"
+created_at = "2026-12-08T20:29:02Z"

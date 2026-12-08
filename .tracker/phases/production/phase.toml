@@ -76,7 +76,7 @@ path = "domains/session-entry"
 
 [[scopes.manifest]]
 id = "tui-suite"
-type = "custom"
+type = "rust_crate"
 path = "domains/tui-suite"
 
 [[scopes.manifest]]
@@ -161,4 +161,4 @@ path = "domains/sharing"
 
 [summary]
 total_items = 168
-completed_items = 143
+completed_items = 157

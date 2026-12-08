@@ -2,11 +2,11 @@
 id = "BUG-0109"
 type = "bug"
 title = "tycho-control: TUI action dispatch and degraded row-count mismatches on Network, Audio, Input, Power, and Sharing"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-control"
 created_at = "2026-12-08T14:11:23Z"
-updated_at = "2026-12-08T14:11:23Z"
+updated_at = "2026-12-08T20:29:45Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6ad9175"
+summary = "Resolved in STEP 4R (Phase 4B.1): TUI row-scoped Enter dispatch across Network/Audio/Input/Power, degraded Power item_count==1, and tab-switch firewall cancel message"

@@ -2,11 +2,11 @@
 id = "FEAT-0026"
 type = "feature"
 title = "user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings port, zero animations)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-control"
 created_at = "2026-12-06T04:57:03Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-08T20:29:58Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "6ad9175"
+summary = "Completed in Phases 4B–4B.1 (STEP 4L–4N, 4Q–4R): user.d/-preserving config compiler, ratatui Control Deck, and zero-animation GTK 4 settings UI hardened and verified"

@@ -44,6 +44,6 @@ created_at = "2026-12-08T12:32:17Z"
 [[items.bugs]]
 id = "BUG-0101"
 title = "network: validate_openvpn_conf opaque-tag bypass via ASCII VT (0x0b) or FF (0x0c)"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-08T14:11:23Z"
