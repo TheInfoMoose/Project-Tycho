@@ -59,6 +59,7 @@ use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{IpcError, IpcEvent, IpcServer, TouchAction};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 use crate::session::SessionLockStatus;
+use crate::tearing::{TearingControlManagerState, TearingHint};
 use crate::virtual_input::VirtualInputState;
 #[cfg(feature = "xwayland")]
 use crate::xwayland_bridge::XWaylandRuntime;
@@ -256,6 +257,7 @@ pub struct TychoCompositorState {
     pub dmabuf_global: Option<DmabufGlobal>,
     dmabuf_formats: HashSet<DrmFormat>,
     pub screencopy_state: ScreencopyManagerState,
+    pub tearing_control_state: TearingControlManagerState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
     pub workspaces: WorkspaceSet,
@@ -324,6 +326,7 @@ impl TychoCompositorState {
             FractionalScaleManagerState::new::<Self>(&display_handle);
         let dmabuf_state = DmabufState::new();
         let screencopy_state = ScreencopyManagerState::new(&display_handle);
+        let tearing_control_state = TearingControlManagerState::new(&display_handle);
 
         let output = Output::new(
             "tycho-0".to_string(),
@@ -385,6 +388,7 @@ impl TychoCompositorState {
             dmabuf_global: None,
             dmabuf_formats: HashSet::new(),
             screencopy_state,
+            tearing_control_state,
             damage_tracker,
             output,
             workspaces,
@@ -461,6 +465,54 @@ impl TychoCompositorState {
     /// Returns `true` while the session is locking or locked via `ext-session-lock-v1`.
     pub fn is_session_locked(&self) -> bool {
         self.session_lock_status.is_locked()
+    }
+
+    /// Returns the committed [`TearingHint`] of the active workspace's focused
+    /// fullscreen window along with whether a live fullscreen surface is active.
+    ///
+    /// Always returns `(TearingHint::Vsync, false)` while the session is locked
+    /// via `ext-session-lock-v1`.
+    pub fn active_tearing_surface_hint(&self) -> (TearingHint, bool) {
+        if self.is_session_locked() {
+            return (TearingHint::Vsync, false);
+        }
+        let Some(tile_id) = self.workspaces.focused_window() else {
+            return (TearingHint::Vsync, false);
+        };
+        if !matches!(
+            self.workspaces.window_mode(tile_id),
+            Some(WindowMode::Fullscreen { .. })
+        ) {
+            return (TearingHint::Vsync, false);
+        }
+        let Some(window) = self.tile_to_window.get(&tile_id) else {
+            return (TearingHint::Vsync, false);
+        };
+        let Some(wl_surface) = self.wl_surface_for_window(window) else {
+            return (TearingHint::Vsync, false);
+        };
+        if !wl_surface.is_alive() {
+            return (TearingHint::Vsync, false);
+        }
+        (crate::tearing::surface_tearing_hint(&wl_surface), true)
+    }
+
+    /// Evaluates whether the next compositor frame is eligible to tear based on
+    /// output policy, session lock state, driver async-flip capability, and the
+    /// active focused fullscreen surface's committed presentation hint.
+    pub fn should_tear_next_frame(
+        &self,
+        output_allow_tearing: bool,
+        async_flip_supported: bool,
+    ) -> bool {
+        let (active_surface_hint, surface_fullscreen) = self.active_tearing_surface_hint();
+        crate::tearing::evaluate_tearing_active(
+            output_allow_tearing,
+            self.is_session_locked(),
+            async_flip_supported,
+            active_surface_hint,
+            surface_fullscreen,
+        )
     }
 
     pub(crate) fn clear_session_lock_interrupted_state(&mut self) {

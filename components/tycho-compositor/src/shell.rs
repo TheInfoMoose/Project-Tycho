@@ -63,6 +63,7 @@ impl CompositorHandler for TychoCompositorState {
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         self.sync_surface_fractional_scale(surface);
+        let _ = crate::tearing::commit_tearing_hint(surface);
 
         if let Some((toplevel, requested_fullscreen)) = self.take_pending_toplevel(surface) {
             let _ = self.map_toplevel_with_fullscreen(toplevel, requested_fullscreen);

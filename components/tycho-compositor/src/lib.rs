@@ -11,6 +11,7 @@ pub mod output_config;
 pub mod session;
 pub mod shell;
 pub mod state;
+pub mod tearing;
 pub mod virtual_input;
 pub mod xwayland_bridge;
 
@@ -36,6 +37,9 @@ pub use session::SessionLockStatus;
 pub use state::{
     check_init_headless, init_headless_compositor, ClientState, CompositorInitError,
     HeadlessBootstrap, TychoCompositorState, DEFAULT_REFRESH_MHZ,
+};
+pub use tearing::{
+    evaluate_tearing_active, surface_tearing_hint, TearingControlManagerState, TearingHint,
 };
 pub use virtual_input::VirtualInputState;
 pub use xwayland_bridge::xft_dpi_for_scale;
