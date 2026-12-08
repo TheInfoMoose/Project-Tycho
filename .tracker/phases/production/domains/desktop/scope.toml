@@ -232,7 +232,7 @@ created_at = "2026-12-08T02:32:37Z"
 [[items.tasks]]
 id = "TASK-0103"
 title = "Integrate removable-media (removable-media.conf, headless udiskie daemon + systemd user unit, tycho-removable-media-ctl safe udisksctl mount/unmount/eject CLI, README, and --self-test verifier) (FEAT-0018, TASK-0021)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T02:32:37Z"
 

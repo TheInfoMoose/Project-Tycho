@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0103"
 type = "task"
 title = "Integrate removable-media (removable-media.conf, headless udiskie daemon + systemd user unit, tycho-removable-media-ctl safe udisksctl mount/unmount/eject CLI, README, and --self-test verifier) (FEAT-0018, TASK-0021)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T02:32:37Z"
-updated_at = "2026-12-08T02:32:37Z"
+updated_at = "2026-12-08T02:49:05Z"
 source_ref = "STEP 3X"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0103@2026-12-08T02:45:38Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "dfaab80"
+summary = "STEP 3X: Integrate `removable-media` (`FEAT-0018`, `TASK-0021`) (phased check PASS)"
