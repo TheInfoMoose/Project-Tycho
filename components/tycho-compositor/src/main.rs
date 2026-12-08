@@ -7,6 +7,7 @@ use smithay::desktop::utils::send_frames_surface_tree;
 use tracing::{error, info};
 use tycho_compositor::drm_backend::{run_drm_compositor, DrmBackendConfig};
 use tycho_compositor::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
+use tycho_compositor::output_config::{load_output_profiles_file, OutputProfileConfig};
 use tycho_compositor::state::{check_init_headless, init_headless_compositor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,7 @@ struct CliArgs {
     width: u32,
     height: u32,
     socket: PathBuf,
+    outputs_config: Option<PathBuf>,
     check_init: bool,
     enable_xwayland: bool,
 }
@@ -54,6 +56,7 @@ where
     let mut width = DEFAULT_OUTPUT_WIDTH;
     let mut height = DEFAULT_OUTPUT_HEIGHT;
     let mut socket = default_ipc_socket_path();
+    let mut outputs_config = None;
     let mut check_init = false;
     let mut enable_xwayland = false;
 
@@ -105,6 +108,12 @@ where
                     .ok_or_else(|| "--socket requires a path".to_string())?;
                 socket = PathBuf::from(value.as_ref());
             }
+            "--outputs-config" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--outputs-config requires a path".to_string())?;
+                outputs_config = Some(PathBuf::from(value.as_ref()));
+            }
             "--check-init" => {
                 check_init = true;
             }
@@ -113,7 +122,7 @@ where
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: tycho-compositor [--backend <headless|winit|drm>] [--width <u32>] [--height <u32>] [--socket <PATH>] [--check-init] [--xwayland]"
+                    "Usage: tycho-compositor [--backend <headless|winit|drm>] [--width <u32>] [--height <u32>] [--socket <PATH>] [--outputs-config <PATH>] [--check-init] [--xwayland]"
                 );
                 return Ok(None);
             }
@@ -128,6 +137,7 @@ where
         width,
         height,
         socket,
+        outputs_config,
         check_init,
         enable_xwayland,
     }))
@@ -137,9 +147,17 @@ fn parse_args() -> Result<Option<CliArgs>, String> {
     parse_args_from(env::args().skip(1))
 }
 
-fn run_headless(args: &CliArgs) -> Result<(), String> {
+fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<(), String> {
     let mut bootstrap = init_headless_compositor(args.width, args.height, args.socket.clone())
         .map_err(|err| err.to_string())?;
+
+    if let Some(profile) = output_profiles.first() {
+        bootstrap.state.set_output_display_policy(
+            Some(profile.connector.clone()),
+            profile.vrr,
+            profile.allow_tearing,
+        );
+    }
 
     if args.enable_xwayland {
         #[cfg(feature = "xwayland")]
@@ -194,7 +212,7 @@ fn run_headless(args: &CliArgs) -> Result<(), String> {
 }
 
 #[cfg(feature = "winit-backend")]
-fn run_winit(args: &CliArgs) -> Result<(), String> {
+fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<(), String> {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -240,6 +258,13 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
     let ipc_server = IpcServer::bind(&args.socket).map_err(|err| err.to_string())?;
     let mut state =
         TychoCompositorState::new(display_handle, initial_w, initial_h, Some(ipc_server));
+    if let Some(profile) = output_profiles.first() {
+        state.set_output_display_policy(
+            Some(profile.connector.clone()),
+            profile.vrr,
+            profile.allow_tearing,
+        );
+    }
     state.attach_idle_notifier(event_loop.handle());
     state.resize_output(initial_w, initial_h, initial_scale);
     let dmabuf_formats = backend
@@ -456,7 +481,7 @@ fn run_winit(args: &CliArgs) -> Result<(), String> {
 }
 
 #[cfg(not(feature = "winit-backend"))]
-fn run_winit(_args: &CliArgs) -> Result<(), String> {
+fn run_winit(_args: &CliArgs, _output_profiles: &[OutputProfileConfig]) -> Result<(), String> {
     Err("winit backend is not compiled in (enable Cargo feature `winit-backend`)".to_string())
 }
 
@@ -477,6 +502,21 @@ fn main() -> ExitCode {
         }
     };
 
+    let output_profiles = match args.outputs_config.as_deref() {
+        Some(path) => match load_output_profiles_file(path) {
+            Ok(profiles) => profiles,
+            Err(err) => {
+                error!(
+                    path = %path.display(),
+                    error = %err,
+                    "failed to load --outputs-config"
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+        None => Vec::new(),
+    };
+
     if args.check_init {
         return match check_init_headless(args.width, args.height, args.socket.clone()) {
             Ok((wl_socket, ipc_path)) => {
@@ -495,10 +535,10 @@ fn main() -> ExitCode {
     }
 
     let result = match args.backend {
-        Backend::Headless => run_headless(&args),
-        Backend::Winit => run_winit(&args),
+        Backend::Headless => run_headless(&args, &output_profiles),
+        Backend::Winit => run_winit(&args, &output_profiles),
         Backend::Drm => run_drm_compositor(DrmBackendConfig {
-            output_profiles: Vec::new(),
+            output_profiles,
             ipc_socket_path: Some(args.socket.clone()),
             enable_xwayland: args.enable_xwayland,
         })
@@ -543,5 +583,27 @@ mod tests {
         assert!(parse_args_from(["--help"])
             .expect("--help should parse")
             .is_none());
+    }
+
+    #[test]
+    fn parse_args_accepts_outputs_config_and_rejects_missing_value() {
+        let with_cfg = parse_args_from(["--outputs-config", "/etc/tycho/outputs.toml"])
+            .expect("--outputs-config with path should parse")
+            .expect("--outputs-config should return Some");
+        assert_eq!(
+            with_cfg.outputs_config,
+            Some(PathBuf::from("/etc/tycho/outputs.toml"))
+        );
+
+        let without_cfg = parse_args_from(["--backend", "headless"])
+            .expect("args without --outputs-config should parse")
+            .expect("args should return Some");
+        assert_eq!(without_cfg.outputs_config, None);
+
+        let missing = parse_args_from(["--outputs-config"]);
+        assert!(
+            missing.is_err(),
+            "bare --outputs-config without value must return Err"
+        );
     }
 }

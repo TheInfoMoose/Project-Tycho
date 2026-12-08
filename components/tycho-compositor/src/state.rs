@@ -56,8 +56,9 @@ use tycho_tiler::{Edge, PixelRect, TileId};
 
 use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
-use crate::ipc::{IpcError, IpcEvent, IpcServer, TouchAction};
+use crate::ipc::{IpcError, IpcEvent, IpcServer, OutputDisplayState, TouchAction};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
+use crate::output_config::{VrrMode, VrrSupportState};
 use crate::session::SessionLockStatus;
 use crate::tearing::{TearingControlManagerState, TearingHint};
 use crate::virtual_input::VirtualInputState;
@@ -263,6 +264,7 @@ pub struct TychoCompositorState {
     pub workspaces: WorkspaceSet,
     pub input_router: InputRouter,
     pub ipc_server: Option<IpcServer>,
+    output_display: OutputDisplayState,
     wayland_display: Option<String>,
     pub running: bool,
     pub start_time: Instant,
@@ -394,6 +396,7 @@ impl TychoCompositorState {
             workspaces,
             input_router: InputRouter::new(),
             ipc_server,
+            output_display: OutputDisplayState::default(),
             wayland_display: None,
             running: true,
             start_time: Instant::now(),
@@ -513,6 +516,94 @@ impl TychoCompositorState {
             active_surface_hint,
             surface_fullscreen,
         )
+    }
+
+    /// Returns `true` iff the session is unlocked and the active workspace's focused
+    /// window is mapped in [`WindowMode::Fullscreen`].
+    pub fn has_fullscreen_window(&self) -> bool {
+        if self.is_session_locked() {
+            return false;
+        }
+        let Some(tile_id) = self.workspaces.focused_window() else {
+            return false;
+        };
+        matches!(
+            self.workspaces.window_mode(tile_id),
+            Some(WindowMode::Fullscreen { .. })
+        ) && self.tile_to_window.contains_key(&tile_id)
+    }
+
+    /// Returns the live output VRR/tearing policy and hardware telemetry state.
+    pub fn output_display_state(&self) -> &OutputDisplayState {
+        &self.output_display
+    }
+
+    /// Updates the configured output VRR and tearing policy (and optional connector name),
+    /// recalculates `tearing_active`, mirrors the state into [`IpcServer`], and broadcasts
+    /// [`IpcEvent::OutputsChanged`] when the observable [`OutputDisplayState`] changes.
+    pub fn set_output_display_policy(
+        &mut self,
+        name: Option<String>,
+        vrr_mode: VrrMode,
+        allow_tearing: bool,
+    ) {
+        let prev = self.output_display.clone();
+        if let Some(connector) = name {
+            self.output_display.name = connector;
+        }
+        self.output_display.vrr_mode = vrr_mode;
+        self.output_display.allow_tearing = allow_tearing;
+        self.output_display.tearing_active = self.should_tear_next_frame(
+            self.output_display.allow_tearing,
+            self.output_display.tearing_supported,
+        );
+        if let Some(ipc) = self.ipc_server.as_mut() {
+            ipc.set_output_display_policy(
+                self.output_display.vrr_mode,
+                self.output_display.allow_tearing,
+            );
+            ipc.sync_output_hardware_state(
+                self.output_display.name.clone(),
+                self.output_display.vrr_support,
+                self.output_display.vrr_enabled,
+                self.output_display.tearing_supported,
+                self.output_display.tearing_active,
+            );
+        }
+        if self.output_display != prev {
+            self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+        }
+    }
+
+    /// Updates live DRM output connector name, VRR support/enabled flags, and async-flip
+    /// tearing support, recalculates `tearing_active`, syncs into [`IpcServer`], and
+    /// broadcasts [`IpcEvent::OutputsChanged`] when the observable state changes.
+    pub fn update_output_hardware_caps(
+        &mut self,
+        name: impl Into<String>,
+        vrr_support: VrrSupportState,
+        vrr_enabled: bool,
+        tearing_supported: bool,
+    ) {
+        let prev = self.output_display.clone();
+        self.output_display.name = name.into();
+        self.output_display.vrr_support = vrr_support;
+        self.output_display.vrr_enabled = vrr_enabled;
+        self.output_display.tearing_supported = tearing_supported;
+        self.output_display.tearing_active =
+            self.should_tear_next_frame(self.output_display.allow_tearing, tearing_supported);
+        if let Some(ipc) = self.ipc_server.as_mut() {
+            ipc.sync_output_hardware_state(
+                self.output_display.name.clone(),
+                self.output_display.vrr_support,
+                self.output_display.vrr_enabled,
+                self.output_display.tearing_supported,
+                self.output_display.tearing_active,
+            );
+        }
+        if self.output_display != prev {
+            self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+        }
     }
 
     pub(crate) fn clear_session_lock_interrupted_state(&mut self) {
@@ -1926,15 +2017,50 @@ impl TychoCompositorState {
             })
             .collect();
 
+        self.output_display.tearing_active = self.should_tear_next_frame(
+            self.output_display.allow_tearing,
+            self.output_display.tearing_supported,
+        );
         let mods = self.input_router.modifiers();
         ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked());
+        ipc.sync_output_hardware_state(
+            self.output_display.name.clone(),
+            self.output_display.vrr_support,
+            self.output_display.vrr_enabled,
+            self.output_display.tearing_supported,
+            self.output_display.tearing_active,
+        );
         let _ = ipc.poll_once(&mut self.workspaces);
         if ipc.exit_requested() {
             self.running = false;
         }
+        let ipc_display = ipc.output_display_state();
+        let display_policy_changed = ipc_display.vrr_mode != self.output_display.vrr_mode
+            || ipc_display.allow_tearing != self.output_display.allow_tearing;
+        if display_policy_changed {
+            self.output_display.vrr_mode = ipc_display.vrr_mode;
+            self.output_display.allow_tearing = ipc_display.allow_tearing;
+        }
+        let updated_tearing_active = self.should_tear_next_frame(
+            self.output_display.allow_tearing,
+            self.output_display.tearing_supported,
+        );
+        if updated_tearing_active != self.output_display.tearing_active {
+            self.output_display.tearing_active = updated_tearing_active;
+            ipc.sync_output_hardware_state(
+                self.output_display.name.clone(),
+                self.output_display.vrr_support,
+                self.output_display.vrr_enabled,
+                self.output_display.tearing_supported,
+                self.output_display.tearing_active,
+            );
+        }
         let focus_requested = ipc.take_focus_window_requested();
         let touch_actions = ipc.take_pending_touch_actions();
         self.ipc_server = Some(ipc);
+        if display_policy_changed {
+            self.request_redraw();
+        }
 
         let mut geometry_changed = false;
         for (tile_id, prev_rect, prev_mode) in before_windows {
@@ -6181,6 +6307,110 @@ mod tests {
                 );
             }
             other => panic!("expected Ok(State), got {other:?}"),
+        }
+
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compositor_ipc_vrr_and_tearing_toggle_syncs_state_and_requests_redraw() {
+        use std::thread;
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION,
+        };
+
+        let dir = unique_temp_dir("ipc-vrr-tearing-toggle");
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let mut bootstrap = init_headless_compositor(
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            ipc_path.clone(),
+        )
+        .expect("headless compositor init failed");
+
+        let _ = bootstrap.state.take_needs_redraw();
+        assert!(!bootstrap.state.needs_redraw());
+        assert_eq!(
+            bootstrap.state.output_display_state().vrr_mode,
+            VrrMode::Off
+        );
+        assert!(!bootstrap.state.output_display_state().allow_tearing);
+
+        let req_path = ipc_path.clone();
+        let client = thread::spawn(move || {
+            let vrr_resp = send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::SetOutputVrr {
+                        output: None,
+                        mode: VrrMode::On,
+                    },
+                },
+            )?;
+            let tear_resp = send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::SetOutputTearing {
+                        output: None,
+                        allow_tearing: true,
+                    },
+                },
+            )?;
+            let outputs_resp = send_ipc_request(
+                &req_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::GetOutputs,
+                },
+            )?;
+            Ok::<_, IpcError>((vrr_resp, tear_resp, outputs_resp))
+        });
+
+        while !client.is_finished() {
+            bootstrap.state.poll_ipc();
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let (vrr_resp, tear_resp, outputs_resp) = client
+            .join()
+            .expect("client thread panicked")
+            .expect("IPC VRR/tearing requests failed");
+
+        assert!(matches!(
+            vrr_resp,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        ));
+        assert!(matches!(
+            tear_resp,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        ));
+        assert_eq!(bootstrap.state.output_display_state().vrr_mode, VrrMode::On);
+        assert!(bootstrap.state.output_display_state().allow_tearing);
+        assert!(
+            bootstrap.state.needs_redraw(),
+            "IPC VRR/tearing toggle must request redraw"
+        );
+
+        match outputs_resp {
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Outputs(outputs),
+            } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].vrr_mode, VrrMode::On);
+                assert!(outputs[0].allow_tearing);
+            }
+            other => panic!("expected Ok(Outputs), got {other:?}"),
         }
 
         drop(bootstrap);

@@ -3,8 +3,27 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::output_config::OutputProfileConfig;
+use crate::output_config::{OutputProfileConfig, VrrMode, VrrSupportState};
 use crate::state::CompositorInitError;
+
+/// Resolves whether Adaptive Sync (VRR) should be enabled on a DRM output given the
+/// configured [`VrrMode`], hardware [`VrrSupportState`], session lock status, and whether
+/// a fullscreen window is active.
+pub const fn resolve_target_vrr_enabled(
+    mode: VrrMode,
+    support: VrrSupportState,
+    session_locked: bool,
+    has_fullscreen_window: bool,
+) -> bool {
+    if session_locked || matches!(support, VrrSupportState::NotSupported) {
+        return false;
+    }
+    match mode {
+        VrrMode::Off => false,
+        VrrMode::On => true,
+        VrrMode::FullscreenOnly => has_fullscreen_window,
+    }
+}
 
 /// Candidate hardware display mode reported by a DRM connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -624,6 +643,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::backend::allocator::Fourcc;
     use smithay::backend::drm::{
         DrmDevice, DrmDeviceFd, DrmError, DrmEvent, GbmBufferedSurface, GbmBufferedSurfaceError,
+        VrrSupport,
     };
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::input::{
@@ -642,6 +662,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::reexports::drm::control::{
         connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
     };
+    use smithay::reexports::drm::{Device as DrmBasicDevice, DriverCapability};
     use smithay::reexports::input::Libinput;
     use smithay::reexports::rustix::fs::OFlags;
     use smithay::utils::{DeviceFd, Logical, Size};
@@ -702,6 +723,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
     struct SelectedDrmOutput {
         connector: connector::Handle,
+        connector_name: String,
         crtc: crtc::Handle,
         drm_mode: DrmControlMode,
         candidate: DrmModeCandidate,
@@ -833,18 +855,18 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 continue;
             };
 
-            let selected = SelectedDrmOutput {
-                connector: *connector_handle,
-                crtc,
-                drm_mode: hw_modes[mode_idx],
-                candidate: candidates[mode_idx],
-            };
-
             let conn_name = format!(
                 "{}-{}",
                 conn_info.interface().as_str(),
                 conn_info.interface_id()
             );
+            let selected = SelectedDrmOutput {
+                connector: *connector_handle,
+                connector_name: conn_name.clone(),
+                crtc,
+                drm_mode: hw_modes[mode_idx],
+                candidate: candidates[mode_idx],
+            };
             if preferred_connector_name.is_some_and(|wanted| wanted == conn_name) {
                 return Ok(selected);
             }
@@ -862,8 +884,11 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         gbm_surface: ScanoutSurface,
         buffer_state: ScanoutBufferState,
         connector: connector::Handle,
+        connector_name: String,
         crtc: crtc::Handle,
         drm_mode: DrmControlMode,
+        vrr_support: VrrSupportState,
+        async_flip_supported: bool,
     }
 
     impl VtSwitchSurfaceReset for ActiveScanout {
@@ -918,12 +943,28 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         )
         .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
 
+        let vrr_support = match gbm_surface.vrr_supported(selected.connector) {
+            Ok(VrrSupport::Supported) => VrrSupportState::Supported,
+            Ok(VrrSupport::RequiresModeset) => VrrSupportState::RequiresModeset,
+            Ok(VrrSupport::NotSupported) | Err(_) => VrrSupportState::NotSupported,
+        };
+        let async_cap = if gbm_surface.surface().is_legacy() {
+            DriverCapability::ASyncPageFlip
+        } else {
+            DriverCapability::AtomicASyncPageFlip
+        };
+        let async_flip_supported =
+            matches!(DrmBasicDevice::get_driver_capability(drm, async_cap), Ok(v) if v != 0);
+
         Ok(ActiveScanout {
             gbm_surface,
             buffer_state: ScanoutBufferState::new(),
             connector: selected.connector,
+            connector_name: selected.connector_name.clone(),
             crtc: selected.crtc,
             drm_mode: selected.drm_mode,
+            vrr_support,
+            async_flip_supported,
         })
     }
 
@@ -955,6 +996,27 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         chosen_w,
         chosen_h,
         chosen_refresh_mhz,
+    );
+
+    let initial_profile = config
+        .output_profiles
+        .iter()
+        .find(|profile| profile.connector == initial_scanout.connector_name)
+        .or_else(|| config.output_profiles.first());
+    let (initial_vrr_mode, initial_allow_tearing) = match initial_profile {
+        Some(profile) => (profile.vrr, profile.allow_tearing),
+        None => (VrrMode::Off, false),
+    };
+    bootstrap.state.set_output_display_policy(
+        Some(initial_scanout.connector_name.clone()),
+        initial_vrr_mode,
+        initial_allow_tearing,
+    );
+    bootstrap.state.update_output_hardware_caps(
+        &initial_scanout.connector_name,
+        initial_scanout.vrr_support,
+        initial_scanout.gbm_surface.vrr_enabled(),
+        initial_scanout.async_flip_supported,
     );
 
     if config.enable_xwayland {
@@ -1007,6 +1069,49 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             kept
         }
 
+        fn sync_vrr_and_tearing(&mut self) {
+            let locked = self.bootstrap.state.is_session_locked();
+            let has_fullscreen = self.bootstrap.state.has_fullscreen_window();
+            let vrr_mode = self.bootstrap.state.output_display_state().vrr_mode;
+
+            let Some(scanout) = self.scanout.as_mut() else {
+                return;
+            };
+
+            let desired_vrr =
+                resolve_target_vrr_enabled(vrr_mode, scanout.vrr_support, locked, has_fullscreen);
+            let mut vrr_changed = false;
+            if desired_vrr != scanout.gbm_surface.vrr_enabled() {
+                match scanout.gbm_surface.use_vrr(desired_vrr) {
+                    Ok(()) => {
+                        vrr_changed = true;
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            connector = %scanout.connector_name,
+                            desired_vrr,
+                            error = %err,
+                            "failed to update DRM VRR state; keeping scanout intact"
+                        );
+                    }
+                }
+            }
+            let actual_vrr = scanout.gbm_surface.vrr_enabled();
+            let connector_name = scanout.connector_name.clone();
+            let vrr_support = scanout.vrr_support;
+            let async_flip_supported = scanout.async_flip_supported;
+
+            self.bootstrap.state.update_output_hardware_caps(
+                connector_name,
+                vrr_support,
+                actual_vrr,
+                async_flip_supported,
+            );
+            if vrr_changed {
+                self.bootstrap.state.request_redraw();
+            }
+        }
+
         fn reconfigure_scanout(&mut self, reason: ReconfigureReason) {
             match select_connected_drm_output(
                 &self.drm,
@@ -1054,6 +1159,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                     self.tracker.on_scanout_reconfigured(Some(
                                         selected.candidate.refresh_mhz,
                                     ));
+                                    self.sync_vrr_and_tearing();
                                     self.bootstrap.state.request_redraw();
                                     return;
                                 }
@@ -1077,6 +1183,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                             self.bootstrap.state.resize_output(w, h, self.scale);
                             sync_output_refresh(&self.bootstrap.state.output, w, h, refresh_mhz);
                             self.tracker.on_scanout_reconfigured(Some(refresh_mhz));
+                            self.sync_vrr_and_tearing();
                             self.bootstrap.state.request_redraw();
                         }
                         Err(err) => {
@@ -1277,6 +1384,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     }
                     ActivateDecision::ResetExistingBuffers => {
                         if runtime.reset_existing_scanout_after_vt_switch() {
+                            runtime.sync_vrr_and_tearing();
                             runtime.bootstrap.state.request_redraw();
                         } else {
                             runtime.reconfigure_scanout(ReconfigureReason::SessionActivate);
@@ -1416,6 +1524,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         scale,
         preferred_connector,
     };
+    runtime.sync_vrr_and_tearing();
 
     while runtime.bootstrap.state.running {
         let drm_timeout = runtime
@@ -1431,6 +1540,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime.bootstrap.state.poll_ipc();
         runtime.bootstrap.state.cleanup_dead_lock_surfaces();
+        runtime.sync_vrr_and_tearing();
 
         let flip_damaged = if runtime
             .tracker
@@ -1959,5 +2069,44 @@ mod tests {
             .expect_err("default build must return FeatureDisabled");
         assert!(matches!(err, DrmBackendError::FeatureDisabled));
         assert!(err.to_string().contains("--features drm-kms"));
+    }
+
+    #[test]
+    fn resolve_target_vrr_enabled_respects_mode_support_fullscreen_and_lock() {
+        let modes = [VrrMode::Off, VrrMode::On, VrrMode::FullscreenOnly];
+        let supports = [
+            VrrSupportState::NotSupported,
+            VrrSupportState::RequiresModeset,
+            VrrSupportState::Supported,
+        ];
+
+        for mode in modes {
+            for support in supports {
+                for session_locked in [false, true] {
+                    for has_fullscreen_window in [false, true] {
+                        let expected =
+                            if session_locked || matches!(support, VrrSupportState::NotSupported) {
+                                false
+                            } else {
+                                match mode {
+                                    VrrMode::Off => false,
+                                    VrrMode::On => true,
+                                    VrrMode::FullscreenOnly => has_fullscreen_window,
+                                }
+                            };
+                        assert_eq!(
+                            resolve_target_vrr_enabled(
+                                mode,
+                                support,
+                                session_locked,
+                                has_fullscreen_window
+                            ),
+                            expected,
+                            "mismatch for mode={mode:?}, support={support:?}, locked={session_locked}, fullscreen={has_fullscreen_window}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
