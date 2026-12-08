@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0104"
+type = "bug"
+title = "tui-suite: tycho-slot-launch ignores partial user overlay and user.d/*.toml drop-ins"
+status = "pending"
+severity = "medium"
+scope_ref = "tui-suite"
+created_at = "2026-12-08T14:11:23Z"
+updated_at = "2026-12-08T14:11:23Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

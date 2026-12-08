@@ -8,8 +8,19 @@ tech_stack = [
 description = "Curated config & popover wrappers for existing TUI/browser tools: Yazi, wiremix/ncpamixer, impala, bluetui, bottom, Neovim/Helix, Lazygit, mpv, Chawan, and qutebrowser."
 bound_component = "tui-suite"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0103"
+title = "tui-suite: tycho-slot-launch drops configured args and env from slots.toml"
+status = "pending"
+severity = "high"
+created_at = "2026-12-08T14:11:23Z"
+
+[[items.bugs]]
+id = "BUG-0104"
+title = "tui-suite: tycho-slot-launch ignores partial user overlay and user.d/*.toml drop-ins"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-08T14:11:23Z"
 
 [[items.features]]
 id = "FEAT-0022"

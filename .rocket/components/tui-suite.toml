@@ -32,6 +32,16 @@ title = "Optional keyboard-first TUI companion slots with unpinned defaults comp
 status = "pending"
 
 [[external_tasks]]
+external_id = "BUG-0103"
+title = "tui-suite: tycho-slot-launch drops configured args and env from slots.toml"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0104"
+title = "tui-suite: tycho-slot-launch ignores partial user overlay and user.d/*.toml drop-ins"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0008"
 title = "Implement Integrated TUI Suite (tui-suite) component"
 status = "pending"

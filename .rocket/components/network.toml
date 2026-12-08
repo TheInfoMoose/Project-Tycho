@@ -56,4 +56,9 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0097"
 title = "network: validate_openvpn_conf inline-tag parser differential (< ca >) and missing file-write directives (genkey, memstats, ifconfig-pool-persist)"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0101"
+title = "network: validate_openvpn_conf opaque-tag bypass via ASCII VT (0x0b) or FF (0x0c)"
 status = "pending"
