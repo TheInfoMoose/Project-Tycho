@@ -28,18 +28,17 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 3E):** Close all 5 pending Phase 3D review follow-ups (`BUG-0072` `power-session` `--key power-profile-cycle --dry-run` sysfs non-mutation; `BUG-0075` `power-session` GTK 4 `GMainContext` drain + `gdk::Display::sync()` before deferred menu actions; `BUG-0076` `session-entry` Linux `/proc` `hidepid=2` `EPERM` handling; `BUG-0073` `screenshot-capture` `record stop` timeout PID preservation & exit `1`; `BUG-0074` `removable-media` colon support in `/dev/disk/by-id/` and `/dev/disk/by-path/`) and deliver high-priority gaming display support (`D9`): `wp-tearing-control-v1` protocol + fullscreen/lock-gated tearing eligibility engine, per-output VRR (`VrrMode`, `VrrSupportState`) and `allow_tearing` config/TOML loader (`--outputs-config`), live session-lock-gated Unix-socket IPC toggles (`SetOutputVrr`, `SetOutputTearing`) + `OutputInfo` telemetry, DRM/KMS Adaptive Sync (`vrr_supported`/`use_vrr`) & async-flip driver capability detection, and `display-wallpaper` `outputs.toml` + verifier + README alignment.
+**Phase goal (Phase 4A):** Close the 2 pending Phase 3E `tycho-compositor` review follow-ups (`BUG-0079` DRM `use_vrr` retry/warn-spam latch; `BUG-0080` `poll_ipc` `IpcEvent::OutputsChanged` broadcast on `tearing_active` transitions) ahead of Phase 4B IPC consumers, and implement the two isolated, replaceable Phase 4A system-service components: `components/network` (`D7` — swappable `NetworkBackend` trait, Debian `systemd-networkd` + `iwd` default backend, `bluetui`/`bluez` Bluetooth status & launcher, WireGuard `.conf` & OpenVPN `.ovpn` manual/file upload ingestion, and privileged Rust Polkit helper) and `components/sharing` (`D8` — declarative `sharing.toml` schema, `systemd-resolved` mDNS + `wsdd`, pluggable `wayvnc` remote-desktop slot, SSH/SFTP + optional FTP slot, declarative Samba share/permission renderer, user-confirmed `ufw` firewall planner, and privileged Rust Polkit helper).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 3AA** | `/goal` | Route `power-session` sysfs profile reads/writes through `ActionRunner` so `--key power-profile-cycle --dry-run` never mutates files (`BUG-0072`), and drain `GMainContext` + call `gdk::Display::sync()` before deferred GTK 4 menu actions (`BUG-0075`) | `components/power-session/src/{actions,main,ui}.rs` | — |
-| 2 | **STEP 3AB** | `/goal` | Fix `session-entry` `is_process_alive` `EPERM` handling under Linux `/proc` `hidepid=2` (`BUG-0076`), preserve PID file & exit `1` in `screenshot-capture` `record stop` when recorder survives `SIGINT` timeout (`BUG-0073`), and allow `:`/`+` in `removable-media` `validate_block_dev` for `/dev/disk/by-id/` & `/dev/disk/by-path/` (`BUG-0074`) | `components/session-entry/src/ipc.rs`, `components/screenshot-capture/bin/{tycho-capture,tycho-capture-verify.sh}`, `components/removable-media/bin/{tycho-removable-media-ctl,tycho-removable-media-verify.sh}` | — |
-| 3 | **STEP 3AC** | `/boost` | Implement `wp-tearing-control-v1` Wayland protocol (`TearingControlManagerState`, `TearingHint`, double-buffered commit/destroy, `TearingControlExists` protocol error) and fullscreen/session-lock-gated tearing eligibility (`evaluate_tearing_active`, `should_tear_next_frame`) in `tycho-compositor` (`D9`) | `components/tycho-compositor/src/{tearing,lib,state,shell}.rs` | — |
-| 4 | **STEP 3AD** | `/goal` | Add `VrrMode`, `VrrSupportState`, `allow_tearing`, and `outputs.toml` parser (`load_output_profiles_from_str`, `load_output_profiles_file`) in `output_config.rs`, extend `OutputInfo` (`#[serde(default)]`) + session-lock-gated `IpcCommand::{SetOutputVrr, SetOutputTearing}` in `ipc.rs`, and update `drm_backend.rs` profile test literal (`D9`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock,src/{lib,output_config,ipc,drm_backend}.rs}` | `STEP 3AC` |
-| 5 | **STEP 3AE** | `/boost` | Wire DRM/KMS per-output Adaptive Sync detection (`vrr_supported`/`use_vrr`), `resolve_target_vrr_enabled`, async-flip driver capability probing (`AtomicASyncPageFlip`/`ASyncPageFlip`), `--outputs-config <PATH>` CLI loading across backends, and live IPC VRR/tearing state sync in `tycho-compositor` (`D9`, `Carbon` escalation candidate) | `components/tycho-compositor/src/{state,drm_backend,main}.rs` | `STEP 3AD` |
-| 6 | **STEP 3AF** | `/goal` | Align `display-wallpaper` `config/outputs.toml`, `tycho-display-wallpaper-verify.sh`, `display-wallpaper/README.md`, and `tycho-compositor/README.md` with VRR (`vrr`) and `allow_tearing` output schema, `--outputs-config`, and `wp-tearing-control-v1` / IPC docs (`D9`) | `components/display-wallpaper/{config/outputs.toml,bin/tycho-display-wallpaper-verify.sh,README.md}`, `components/tycho-compositor/README.md` | `STEP 3AE` |
+| 1 | **STEP 4A** | `/goal` | Latch DRM VRR `use_vrr()` attempts on `ActiveScanout` to eliminate failing ioctl/warn spam (`BUG-0079`) and broadcast `IpcEvent::OutputsChanged` in `poll_ipc()` whenever `tearing_active` transitions (`BUG-0080`) | `components/tycho-compositor/src/{drm_backend,state}.rs` | — |
+| 2 | **STEP 4B** | `/goal` | Implement standalone `components/network` core crate (`tycho-network` lib + `tycho-network-ctl` CLI): swappable `NetworkBackend` trait, Debian `systemd-networkd` + `iwd` backend, `bluetui`/`bluez` Bluetooth status & slot launcher, and versioned JSON `NetworkSnapshot` (`D7`) | `components/network/{Cargo.toml,Cargo.lock,src/{lib,backend,main}.rs}` | — |
+| 3 | **STEP 4C** | `/boost` | Add WireGuard (`.conf` via `wg-quick@`) & OpenVPN (`.ovpn` via `openvpn-client@`) manual entry + config-file upload ingestion, privileged Rust Polkit helper (`tycho-network-helper`), Polkit policy XML, CLI `vpn` subcommands, and README to `components/network` (`D7`) | `components/network/{Cargo.toml,Cargo.lock,src/{vpn,lib,main}.rs,src/bin/tycho-network-helper.rs,polkit/org.tycho.network.policy,README.md}` | `STEP 4B` |
+| 4 | **STEP 4D** | `/goal` | Implement standalone `components/sharing` core crate (`tycho-sharing` lib + `tycho-sharing-ctl` CLI): declarative `sharing.toml` schema/validator, deterministic Samba `tycho-shares.conf` & mDNS renderers, pluggable `wayvnc`/FTP slots, and versioned JSON `SharingSnapshot` (`D8`) | `components/sharing/{Cargo.toml,Cargo.lock,src/{lib,config,main}.rs}` | — |
+| 5 | **STEP 4E** | `/boost` | Add user-confirmed `ufw` firewall planner (`ConfirmationRequired` gate), privileged Rust Polkit helper (`tycho-sharing-helper`), Polkit policy XML, default `config/sharing.toml`, CLI `firewall`/`service`/`apply-smb` subcommands, and README to `components/sharing` (`D8`) | `components/sharing/{Cargo.toml,Cargo.lock,src/{firewall,lib,main}.rs,src/bin/tycho-sharing-helper.rs,polkit/org.tycho.sharing.policy,config/sharing.toml,README.md}` | `STEP 4D` |
 
 ### Completed
 
@@ -111,15 +110,14 @@
 | 64 | **STEP 3X** | `COMPLETED (2026-12-07)` | Integrate `removable-media` (`removable-media.conf`, headless `udiskie` daemon + systemd user unit, `tycho-removable-media-ctl` safe `udisksctl` mount/unmount/eject CLI, README, and `--self-test` verifier) (`FEAT-0018`, `TASK-0021`) | `components/removable-media/{README.md,config/removable-media.conf,systemd/tycho-removable-media.service,bin/tycho-removable-media-daemon,bin/tycho-removable-media-ctl,bin/tycho-removable-media-verify.sh}` |
 | 65 | **STEP 3Y** | `COMPLETED (2026-12-07)` | Refine `audio-media` with gaming dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`), `libspa-0.2-bluetooth` WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and `--self-test` verifier (`D9`) | `components/audio-media/{README.md,config/{pipewire-tycho.conf,wireplumber-bluetooth-tycho.conf,wireplumber-tycho.conf},bin/tycho-audio-verify.sh}` |
 | 66 | **STEP 3Z** | `COMPLETED (2026-12-07)` | Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across all 24 child components in `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`) | `.rocket/project.toml`, `.rocket/components/*.toml` (24 children), `components/{network,sharing,tycho-files}/{nebulous.component.toml,README.md}` |
+| 67 | **STEP 3AA** | `COMPLETED (2026-12-07)` | Route `power-session` sysfs profile reads/writes through `ActionRunner` so `--key power-profile-cycle --dry-run` never mutates files (`BUG-0072`), and drain `GMainContext` + call `gdk::Display::sync()` before deferred GTK 4 menu actions (`BUG-0075`) | `components/power-session/src/{actions,main,ui}.rs` |
+| 68 | **STEP 3AB** | `COMPLETED (2026-12-07)` | Fix `session-entry` `is_process_alive` `EPERM` handling under Linux `/proc` `hidepid=2` (`BUG-0076`), preserve PID file & exit `1` in `screenshot-capture` `record stop` when recorder survives `SIGINT` timeout (`BUG-0073`), and allow `:`/`+` in `removable-media` `validate_block_dev` for `/dev/disk/by-id/` & `/dev/disk/by-path/` (`BUG-0074`) | `components/session-entry/src/ipc.rs`, `components/screenshot-capture/bin/{tycho-capture,tycho-capture-verify.sh}`, `components/removable-media/bin/{tycho-removable-media-ctl,tycho-removable-media-verify.sh}` |
+| 69 | **STEP 3AC** | `COMPLETED (2026-12-07)` | Implement `wp-tearing-control-v1` Wayland protocol (`TearingControlManagerState`, `TearingHint`, double-buffered commit/destroy, `TearingControlExists` protocol error) and fullscreen/session-lock-gated tearing eligibility (`evaluate_tearing_active`, `should_tear_next_frame`) in `tycho-compositor` (`D9`) | `components/tycho-compositor/src/{tearing,lib,state,shell}.rs` |
+| 70 | **STEP 3AD** | `COMPLETED (2026-12-07)` | Add `VrrMode`, `VrrSupportState`, `allow_tearing`, and `outputs.toml` parser (`load_output_profiles_from_str`, `load_output_profiles_file`) in `output_config.rs`, extend `OutputInfo` (`#[serde(default)]`) + session-lock-gated `IpcCommand::{SetOutputVrr, SetOutputTearing}` in `ipc.rs`, and update `drm_backend.rs` profile test literal (`D9`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock,src/{lib,output_config,ipc,drm_backend}.rs}` |
+| 71 | **STEP 3AE** | `COMPLETED (2026-12-07)` | Wire DRM/KMS per-output Adaptive Sync detection (`vrr_supported`/`use_vrr`), `resolve_target_vrr_enabled`, async-flip driver capability probing (`AtomicASyncPageFlip`/`ASyncPageFlip`), `--outputs-config <PATH>` CLI loading across backends, and live IPC VRR/tearing state sync in `tycho-compositor` (`D9`) | `components/tycho-compositor/src/{state,drm_backend,main}.rs` |
+| 72 | **STEP 3AF** | `COMPLETED (2026-12-07)` | Align `display-wallpaper` `config/outputs.toml`, `tycho-display-wallpaper-verify.sh`, `display-wallpaper/README.md`, and `tycho-compositor/README.md` with VRR (`vrr`) and `allow_tearing` output schema, `--outputs-config`, and `wp-tearing-control-v1` / IPC docs (`D9`) | `components/display-wallpaper/{config/outputs.toml,bin/tycho-display-wallpaper-verify.sh,README.md}`, `components/tycho-compositor/README.md` |
 
 ### Future phases
-
-- **Phase 4A — Replaceable System Services: `network` & `sharing` (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
-  - **Goal:** Build the isolated, replaceable `components/network` (Debian `systemd-networkd` + `iwd` + WireGuard/OpenVPN + `bluetui`) and `components/sharing` (`systemd-resolved` mDNS + `wsdd`, `wayvnc`, SSH/SFTP + optional FTP, declarative SMB shares/permissions, user-confirmed `ufw`) backends and Polkit helpers.
-  - **Done looks like:** Both crates run cleanly standalone via CLI + Polkit without compositor/shell coupling, ingest WireGuard `.conf` and OpenVPN `.ovpn` profiles (manual + file upload), manage SMB share folder permissions declaratively, and prompt user confirmation before altering `ufw`.
-  - **Step titles:**
-    1. Implement `components/network` (`NetworkBackend` trait, `systemd-networkd` + `iwd` default backend, WireGuard `.conf` & OpenVPN `.ovpn` manual/file ingestion, `bluetui`/`bluez` launch & status contract, Polkit helper) (`D7`)
-    2. Implement `components/sharing` (`systemd-resolved` mDNS + `wsdd` discoverability, `wayvnc` remote-desktop slot toggle, OpenSSH/SFTP + optional FTP slot toggle, declarative SMB folder share/permission config, user-confirmed `ufw` updater) (`D8`)
 
 - **Phase 4B — Modular Shell Chrome (GTK 4 First), Dual `tycho-control` Settings & Pinned App Slots (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
   - **Goal:** Deliver the daily-driver GTK 4 shell chrome (`bar`, `launcher`, `notifications`, `osd`), dual-UI `tycho-control` (GTK 4 `sway-settings` port + `ratatui` Control Deck covering Display/VRR, Audio, Power Profiles, Input, Network/VPN/BT, Sharing/SMB/Firewall, Slots), and pinned default app slots (`rio`, Debian `chromium`, `btop`, `bluetui`, temporary `file_manager` slot).
@@ -4854,6 +4852,437 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh --self-test && (cd components/tycho-compositor && tmp_rt="$(mktemp -d)" && XDG_RUNTIME_DIR="$tmp_rt" cargo run --quiet -- --backend headless --outputs-config ../display-wallpaper/config/outputs.toml --socket "$tmp_rt/tycho.sock" --check-init; rc=$?; rm -rf "$tmp_rt"; exit "$rc") && grep -qE '^vrr[[:space:]]*=[[:space:]]*"(off|on|fullscreen-only)"$' components/display-wallpaper/config/outputs.toml && grep -qE '^allow_tearing[[:space:]]*=[[:space:]]*(true|false)$' components/display-wallpaper/config/outputs.toml && grep -qF 'wp_tearing_control_v1' components/tycho-compositor/README.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4A: Fix `tycho-compositor` DRM VRR Retry Latch & `poll_ipc` `tearing_active` Broadcast (`BUG-0079`, `BUG-0080`)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0079`, `BUG-0080`
+
+```text
+[STEP_ID]
+STEP 4A: Latch DRM `use_vrr()` attempts on `ActiveScanout` to eliminate per-tick failing ioctl/warn spam (`BUG-0079`) and broadcast `IpcEvent::OutputsChanged` in `TychoState::poll_ipc()` whenever `tearing_active` transitions (`BUG-0080`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/src/state.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/drm_backend.rs:351-403 (VtSwitchSurfaceReset, try_reset_scanout_after_vt_switch)
+  - components/tycho-compositor/src/drm_backend.rs:883-969 (ActiveScanout, build_gbm_scanout_surface)
+  - components/tycho-compositor/src/drm_backend.rs:1072-1155 (sync_vrr_and_tearing, reconfigure_scanout)
+  - components/tycho-compositor/src/state.rs:544-608 (set_output_display_policy, update_output_hardware_caps)
+  - components/tycho-compositor/src/state.rs:2000-2065 (poll_ipc)
+  - components/tycho-compositor/src/state.rs:6317-6419 (compositor_ipc_vrr_and_tearing_toggle_syncs_state_and_requests_redraw)
+  - components/tycho-compositor/src/ipc.rs:865-915 (SetOutputVrr, SetOutputTearing, IpcEvent::OutputsChanged)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `Cargo.toml`, `Cargo.lock`, `ipc.rs`, `tearing.rs`, `output_config.rs`, `main.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Stop failing DRM `use_vrr()` calls from retrying and spamming warnings on every event-loop tick, and ensure IPC event subscribers (`bar`, `tycho-control`) reliably receive `IpcEvent::OutputsChanged` whenever `tearing_active` transitions via `wp_tearing_control_v1` hints, fullscreen toggles, or session lock/unlock.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/drm_backend.rs` (`BUG-0079`):
+     - Define pure helper `pub fn should_attempt_vrr_update(desired_vrr: bool, actual_vrr: bool, last_attempted: Option<bool>) -> bool` (compiled unconditionally so default and `--features drm-kms` unit tests both exercise it): returns `true` if and only if `desired_vrr != actual_vrr && last_attempted != Some(desired_vrr)`.
+     - Add `last_attempted_vrr: Option<bool>` to `ActiveScanout`, initialized to `None` in `build_gbm_scanout_surface()`.
+     - In `DrmRuntime::sync_vrr_and_tearing()`:
+       - Read `actual_vrr = scanout.gbm_surface.vrr_enabled()`.
+       - When `desired_vrr == actual_vrr`, clear `scanout.last_attempted_vrr = None`.
+       - Otherwise, call `scanout.gbm_surface.use_vrr(desired_vrr)` only when `should_attempt_vrr_update(desired_vrr, actual_vrr, scanout.last_attempted_vrr)` is `true`: record `scanout.last_attempted_vrr = Some(desired_vrr)` before/on failure; on `Ok(())`, set `vrr_changed = true` and clear `scanout.last_attempted_vrr = None`; on `Err(err)`, log the single `tracing::warn!` and keep `last_attempted_vrr = Some(desired_vrr)` so subsequent loop ticks do not retry or spam logs while `desired_vrr` remains unchanged.
+     - Clear `last_attempted_vrr = None` on VT-switch surface reset (`ActiveScanout::reset_swapchain_buffers()`) and on `UnchangedScanoutAction::RefreshSurfaceState` in `reconfigure_scanout()` (rebuilt scanouts naturally start with `None`).
+  2. `components/tycho-compositor/src/state.rs` (`BUG-0080`):
+     - In `TychoState::poll_ipc()`:
+       - Capture `prev_tearing_active = self.output_display.tearing_active` prior to computing `pre_poll_tearing_active = self.should_tear_next_frame(self.output_display.allow_tearing, self.output_display.tearing_supported)`.
+       - Update `self.output_display.tearing_active = pre_poll_tearing_active`, sync hardware state into `ipc` via `ipc.sync_output_hardware_state(...)` before `ipc.poll_once(&mut self.workspaces)`, and record `tearing_changed_pre_poll = pre_poll_tearing_active != prev_tearing_active`.
+       - After `ipc.poll_once(&mut self.workspaces)`, recompute `updated_tearing_active` and sync into `ipc` if it differs (`tearing_changed_post_poll`).
+       - Whenever `(tearing_changed_pre_poll || tearing_changed_post_poll) && !display_policy_changed` (so `SetOutputVrr`/`SetOutputTearing` do not emit duplicate `OutputsChanged` events), call `ipc.broadcast_event(&IpcEvent::OutputsChanged)` before storing `self.ipc_server = Some(ipc)`, and call `self.request_redraw()`.
+
+Must still work:
+  - Existing DRM VRR transitions (`Off` / `On` / `FullscreenOnly`), `update_output_hardware_caps()`, `SetOutputVrr` / `SetOutputTearing` IPC toggles, and all existing `tycho-compositor` default and `--features drm-kms` tests continue passing unchanged.
+  - No duplicate `IpcEvent::OutputsChanged` emitted when `SetOutputTearing` toggles `allow_tearing` or when steady-state `poll_ipc()` ticks run with unchanged `tearing_active`.
+
+Drops: none
+
+Tests:
+  - `should_attempt_vrr_update_latches_failed_attempts_and_resets` in `components/tycho-compositor/src/drm_backend.rs`: asserts `should_attempt_vrr_update` returns `true` for `(true, false, None)` and `(false, true, Some(true))`, and returns `false` for `(true, false, Some(true))`, `(false, true, Some(false))`, `(true, true, None)`, and `(false, false, Some(true))`.
+  - `poll_ipc_broadcasts_outputs_changed_when_tearing_active_transitions` in `components/tycho-compositor/src/state.rs`: attaches a live `IpcServer` and `SubscribeEvents` client to `TychoState` with `allow_tearing = true`, `tearing_supported = true`, and a focused fullscreen `xdg_toplevel`; commits `wp_tearing_control_v1` `PresentationHint::Async`, calls `poll_ipc()`, asserts the subscriber receives `IpcEvent::OutputsChanged` and `GetOutputs` reports `tearing_active == true`; runs another `poll_ipc()` with no change and asserts no spurious event is queued; then commits `PresentationHint::Vsync` (or drops fullscreen), calls `poll_ipc()`, and asserts `IpcEvent::OutputsChanged` is broadcast again with `tearing_active == false`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo clippy --features drm-kms --all-targets -- -D warnings && cargo test --features drm-kms --lib) && grep -qE 'pub fn should_attempt_vrr_update' components/tycho-compositor/src/drm_backend.rs && grep -qF 'last_attempted_vrr' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn should_attempt_vrr_update_latches_failed_attempts_and_resets' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn poll_ipc_broadcasts_outputs_changed_when_tearing_active_transitions' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4B: Implement `network` Core Crate (`NetworkBackend`, `systemd-networkd` + `iwd`, `bluetui`/`bluez`, JSON CLI) (`D7`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 4B: Create standalone Rust crate `tycho-network` (`tycho-network-ctl` CLI) under `components/network/` implementing the swappable `NetworkBackend` trait, Debian `systemd-networkd` + `iwd` backend, `bluetui`/`bluez` Bluetooth status & slot launcher, and versioned JSON `NetworkSnapshot` contract (`D7`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/network/Cargo.toml (NEW)
+  - components/network/Cargo.lock (NEW)
+  - components/network/src/lib.rs (NEW)
+  - components/network/src/backend.rs (NEW)
+  - components/network/src/main.rs (NEW)
+READ_ONLY_REFS:
+  - components/network/README.md:1-19 (network responsibilities and out-of-scope boundaries)
+  - .rocket/components/network.toml:1-36 (component metadata and network_f1)
+  - components/audio-media/Cargo.toml:1-18 (offline-cached dependency pattern)
+  - components/audio-media/src/lib.rs:1-60 (versioned JSON contract and CommandRunner/error pattern)
+  - docs/DE_ARCHITECTURE.md:17,29,74,128 (non-workspace isolation and D7 networking/Bluetooth spec)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` workspace and NEVER add path dependencies to other components. Resolve `Cargo.lock` strictly offline (`CARGO_NET_OFFLINE=true`) using pre-cached crates (`serde`, `serde_json`, `toml`, `thiserror`). Do not modify `.rocket/*`, `.tracker/*`, `components/network/README.md`, `components/network/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver an isolated, testable networking & Bluetooth Rust library and CLI (`tycho-network-ctl`) backed by a swappable `NetworkBackend` trait defaulting to Debian's `systemd-networkd` + `iwd` + `bluez`/`bluetui` so `tycho-control` and `bar` can inspect and control networking without coupling to a hardcoded daemon.
+
+Contract & Behavior:
+  1. Standalone crate manifest (`components/network/Cargo.toml`, `Cargo.lock`):
+     - Package `tycho-network`, `edition = "2021"`, `[lib] name = "tycho_network"`, `[[bin]] name = "tycho-network-ctl" path = "src/main.rs"`.
+     - Direct dependencies strictly from offline cache: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`. Zero workspace, zero path deps, zero network fetches.
+  2. Versioned JSON contract & command runner (`components/network/src/lib.rs`):
+     - `pub const NETWORK_CONTRACT_VERSION: u32 = 1;`
+     - `pub enum NetworkError` (`thiserror::Error`) with variants covering `Validation(String)`, `ParseError(String)`, `CommandSpawn { program: String, source: std::io::Error }`, `CommandFailed { command: String, code: Option<i32>, stderr: String }`, `NotFound(String)`, `Unsupported(String)`, and `Io(#[from] std::io::Error)`.
+     - `pub struct CommandOutput { pub status_code: i32, pub stdout: String, pub stderr: String }`
+     - `pub trait CommandRunner { fn run(&self, program: &str, args: &[&str], stdin: Option<&[u8]>) -> Result<CommandOutput, NetworkError>; }` + `pub struct SystemCommandRunner` executing real OS commands (piping `stdin` when `Some`).
+     - Serializable structs (`#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]`):
+       - `pub struct NetworkLink { pub index: u32, pub name: String, pub link_type: String, pub operational_state: String, pub setup_state: String }`
+       - `pub struct WifiNetwork { pub ssid: String, pub security: String, pub signal_bars: u8, pub connected: bool }`
+       - `pub struct BluetoothStatus { pub powered: bool, pub discoverable: bool, pub connected_devices: Vec<String>, pub tui_command: String }`
+       - `pub struct NetworkSnapshot { pub version: u32, pub backend: String, pub links: Vec<NetworkLink>, pub wifi_interface: Option<String>, pub active_ssid: Option<String>, pub bluetooth: BluetoothStatus }`
+     - Re-export `pub mod backend;` and primary `backend` symbols.
+  3. Swappable `NetworkBackend` trait & Debian `systemd-networkd` + `iwd` backend (`components/network/src/backend.rs`):
+     - `pub trait NetworkBackend`:
+       - `fn backend_name(&self) -> &'static str;`
+       - `fn list_links(&self) -> Result<Vec<NetworkLink>, NetworkError>;`
+       - `fn scan_wifi(&self, iface: &str) -> Result<Vec<WifiNetwork>, NetworkError>;`
+       - `fn connect_wifi(&self, iface: &str, ssid: &str, passphrase: Option<&str>) -> Result<(), NetworkError>;`
+       - `fn disconnect_wifi(&self, iface: &str) -> Result<(), NetworkError>;`
+       - `fn bluetooth_status(&self) -> Result<BluetoothStatus, NetworkError>;`
+       - `fn set_bluetooth_power(&self, powered: bool) -> Result<(), NetworkError>;`
+       - `fn snapshot(&self) -> Result<NetworkSnapshot, NetworkError>;`
+     - Input validators:
+       - `pub fn validate_interface_name(iface: &str) -> Result<(), NetworkError>`: enforces `1..=15` ASCII chars matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$` (rejecting empty, leading `-`/`.`, spaces, `/`, control chars).
+       - `pub fn validate_ssid(ssid: &str) -> Result<(), NetworkError>`: enforces non-empty UTF-8 string `<= 32` bytes containing no NUL (`\0`), `\r`, or `\n`.
+       - `pub fn resolve_bluetooth_tui_command(override_cmd: Option<&str>) -> Result<String, NetworkError>`: defaults to `"bluetui"` when `None`, accepts a non-empty trimmed command with no NUL/newline/control chars when `Some`, and rejects empty/whitespace-only or control-char strings.
+     - Parsers:
+       - `pub fn parse_networkctl_list(output: &str) -> Vec<NetworkLink>`: parses `networkctl list --no-legend --no-pager` rows (`IDX LINK TYPE OPERATIONAL SETUP`), skipping blank/header/malformed lines.
+       - `pub fn parse_iwctl_get_networks(output: &str) -> Vec<WifiNetwork>`: strips ANSI CSI escape codes, skips header/separator lines, detects connected `>` marker, preserves spaces in SSIDs, extracts security column and signal bar count (`0..=4` from `*` characters).
+       - `pub fn parse_bluetoothctl_show(output: &str) -> (bool, bool)` and `pub fn parse_bluetoothctl_devices(output: &str) -> Vec<String>`: extract `(powered, discoverable)` from `Powered: yes|no` / `Discoverable: yes|no` and device names from `Device <MAC> <Name>` lines.
+     - `pub struct SystemdIwdBackend<'a>` over `&'a dyn CommandRunner` (with optional `bluetooth_tui_override: Option<String>`):
+       - `backend_name()` returns `"systemd-networkd+iwd"`.
+       - `list_links()` invokes `networkctl list --no-legend --no-pager`.
+       - `scan_wifi(iface)` validates `iface`, runs `iwctl station <iface> scan` (best-effort; ignore transient scan-in-progress stderr if `get-networks` succeeds) and `iwctl station <iface> get-networks`.
+       - `connect_wifi(iface, ssid, passphrase)` validates `iface`, `ssid`, and rejects NUL/newline in `passphrase`; invokes `iwctl [--passphrase <pass>] station <iface> connect <ssid>` (never logging passphrase in errors).
+       - `disconnect_wifi(iface)` validates `iface` and invokes `iwctl station <iface> disconnect`.
+       - `bluetooth_status()` queries `bluetoothctl show` and `bluetoothctl devices Connected` (gracefully returning `powered: false, discoverable: false, connected_devices: []` if `bluetoothctl` reports no default controller) and populates `tui_command` via `resolve_bluetooth_tui_command(...)`.
+       - `set_bluetooth_power(powered)` runs `bluetoothctl power on|off`.
+       - `snapshot()` composes `NetworkSnapshot` with `version: NETWORK_CONTRACT_VERSION`, `links`, first `"wlan"` link as `wifi_interface`, active SSID from `get-networks` when a Wi-Fi link is present, and `bluetooth` status.
+  4. CLI (`components/network/src/main.rs` — `tycho-network-ctl`):
+     - Honors `TYCHO_BLUETOOTH_TUI` env var for the `bluetui` slot override.
+     - Subcommands: `status`, `wifi scan <IFACE>`, `wifi connect <IFACE> <SSID> [--passphrase-stdin]`, `wifi disconnect <IFACE>`, `bt status`, `bt power <on|off>`, `bt launch-cmd`, plus `--dry-run` and `--help`/`-h`.
+     - Prints single-line JSON to stdout; `--dry-run` validates all inputs and prints a planned JSON object without spawning system commands (redacting any passphrase).
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`; zero live `systemd-networkd`, `iwd`, or `bluez` daemons required for `cargo test --workspace`.
+  - No real IPs, MACs, SSIDs, or hostnames in tests (use reserved placeholders such as `example-wifi`, `02:00:00:00:00:01`).
+
+Drops: none
+
+Tests:
+  - `parse_networkctl_and_iwctl_outputs_accurately` in `components/network/src/backend.rs`: feeds realistic `networkctl list --no-legend --no-pager` output (loopback, `eth0` `ether`, `wlan0` `wlan`) and ANSI-colored `iwctl station wlan0 get-networks` output (including connected `>` row and multi-word SSID `"Office Guest Net"`) and asserts exact parsed `NetworkLink` and `WifiNetwork` structs.
+  - `systemd_iwd_backend_snapshot_and_wifi_validation` in `components/network/src/backend.rs`: drives `SystemdIwdBackend` with a mock `CommandRunner`, verifies `snapshot()` returns `version == 1`, `backend == "systemd-networkd+iwd"`, `wifi_interface == Some("wlan0")`, and `active_ssid == Some("Office Guest Net")`, and asserts `validate_interface_name` / `validate_ssid` reject `../eth0`, `-bad`, empty, and newline-injected values.
+  - `bluetooth_status_and_bluetui_slot_override` in `components/network/src/backend.rs`: verifies `bluetooth_status()` parses `Powered: yes`, `Discoverable: no`, and connected device names from `bluetoothctl`, defaults `tui_command` to `"bluetui"`, honors a valid custom slot override (`"custom-bt-tui"`), and rejects empty or newline-containing overrides.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/network && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub trait NetworkBackend' components/network/src/backend.rs && grep -qE 'pub struct SystemdIwdBackend' components/network/src/backend.rs && grep -qE 'pub struct NetworkSnapshot' components/network/src/lib.rs && grep -qE 'fn parse_networkctl_and_iwctl_outputs_accurately' components/network/src/backend.rs && grep -qE 'fn systemd_iwd_backend_snapshot_and_wifi_validation' components/network/src/backend.rs && grep -qE 'fn bluetooth_status_and_bluetui_slot_override' components/network/src/backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4C: Add WireGuard/OpenVPN Manual & File Ingestion, Privileged Rust Polkit Helper, Policy XML & README to `network` (`D7`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 4C: Add WireGuard (`.conf` via `wg-quick@`) and OpenVPN (`.ovpn` via `openvpn-client@`) manual entry + config-file upload ingestion, hardened Rust Polkit helper (`tycho-network-helper`), Polkit policy XML, CLI `vpn` subcommands, and README updates to `components/network/` (`D7`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/network/Cargo.toml
+  - components/network/Cargo.lock
+  - components/network/src/vpn.rs (NEW)
+  - components/network/src/bin/tycho-network-helper.rs (NEW)
+  - components/network/src/lib.rs
+  - components/network/src/main.rs
+  - components/network/polkit/org.tycho.network.policy (NEW)
+  - components/network/README.md
+READ_ONLY_REFS:
+  - components/network/src/lib.rs:1-120 (NetworkError, CommandRunner, NETWORK_CONTRACT_VERSION)
+  - components/network/src/backend.rs:1-80 (SystemdIwdBackend, validators)
+  - components/portals-polkit/README.md:24-43 (Polkit agent & install path conventions)
+  - docs/DE_ARCHITECTURE.md:29,74,128 (D7 WireGuard/OpenVPN + Polkit helper requirements)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` workspace and NEVER add path dependencies to other components. Resolve `Cargo.lock` strictly offline (`CARGO_NET_OFFLINE=true`). Do not modify `.rocket/*`, `.tracker/*`, `components/network/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/network/Cargo.toml && grep -qE 'pub trait NetworkBackend' components/network/src/backend.rs
+
+[MUTATION_SPEC]
+Goal: Enable safe WireGuard (`.conf`) and OpenVPN (`.ovpn`) profile ingestion (both structured manual entry and config-file upload) plus systemd tunnel control through a hardened, least-privilege Rust Polkit helper (`tycho-network-helper`) and Polkit policy XML.
+
+Contract & Behavior:
+  1. `components/network/Cargo.toml`:
+     - Add second binary target `[[bin]] name = "tycho-network-helper" path = "src/bin/tycho-network-helper.rs"`.
+     - If adding `tempfile = "3"` under `[dev-dependencies]`, resolve strictly offline (`CARGO_NET_OFFLINE=true`).
+  2. VPN ingestion, validation & profile management (`components/network/src/vpn.rs`):
+     - `pub const MAX_VPN_CONFIG_BYTES: usize = 64 * 1024;`
+     - `pub enum VpnKind { WireGuard, OpenVpn }` (serde `kebab-case`: `"wireguard"`, `"openvpn"`), with `pub fn systemd_unit(&self, profile: &str) -> Result<String, NetworkError>` validating `profile` and returning `"wg-quick@{profile}.service"` or `"openvpn-client@{profile}.service"`.
+     - `pub enum VpnServiceAction { Up, Down, Enable, Disable, Status }` (serde `kebab-case`).
+     - `pub fn validate_vpn_profile_name(name: &str) -> Result<(), NetworkError>`: requires `1..=32` ASCII chars matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$` and forbids `".."` anywhere (blocking path traversal, hidden files, leading `-`, `/`, `@`, whitespace, and shell metacharacters).
+     - Manual entry structs & deterministic renderers:
+       - `pub struct WireGuardManualConfig { pub address: String, pub private_key: String, pub dns: Vec<String>, pub peer_public_key: String, pub preshared_key: Option<String>, pub endpoint: String, pub allowed_ips: Vec<String>, pub persistent_keepalive: Option<u16> }`
+       - `pub fn render_wireguard_manual_config(cfg: &WireGuardManualConfig) -> Result<String, NetworkError>`: rejects empty required fields (`address`, `private_key`, `peer_public_key`, `endpoint`, `allowed_ips`) or any field containing `\r`, `\n`, `\0`, or `[` / `]`, renders valid `[Interface]` + `[Peer]` INI text, and validates via `validate_wireguard_conf`.
+       - `pub struct OpenVpnManualConfig { pub remote_host: String, pub remote_port: u16, pub proto: String, pub cipher: Option<String>, pub ca_cert_pem: String, pub client_cert_pem: Option<String>, pub client_key_pem: Option<String>, pub tls_auth_key: Option<String> }`
+       - `pub fn render_openvpn_manual_config(cfg: &OpenVpnManualConfig) -> Result<String, NetworkError>`: requires `remote_port > 0`, `proto` in `{"udp", "tcp", "udp4", "udp6", "tcp-client"}`, non-empty `remote_host` and `ca_cert_pem`, rejects control chars/newlines in single-line fields and closing-tag injection in PEM blocks, renders valid `.ovpn` with `client`, `dev tun`, `proto`, `remote <host> <port>`, optional `cipher`, and inline `<ca>` / optional `<cert>` / `<key>` / `<tls-auth>`, and validates via `validate_openvpn_conf`.
+     - Upload validators & capped file reader:
+       - `pub fn validate_wireguard_conf(raw: &str) -> Result<(), NetworkError>`: enforces `1..=MAX_VPN_CONFIG_BYTES`, rejects NUL bytes, requires `[Interface]` and `[Peer]` sections plus `PrivateKey` and `PublicKey` entries, and **rejects** shell-hook directives (`PreUp`, `PostUp`, `PreDown`, `PostDown`, case-insensitive key check) to prevent root command execution via Polkit upload.
+       - `pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError>`: enforces `1..=MAX_VPN_CONFIG_BYTES`, rejects NUL bytes, requires at least one `remote ` directive, and **rejects** script/plugin execution directives (`script-security`, `up`, `down`, `route-up`, `route-pre-down`, `ipchange`, `client-connect`, `client-disconnect`, `learn-address`, `tls-verify`, `auth-user-pass-verify`, `plugin`, case-insensitive first token outside `<...>` inline blocks).
+       - `pub fn read_vpn_file_capped(path: &Path) -> Result<String, NetworkError>`: reads at most `MAX_VPN_CONFIG_BYTES + 1` bytes and returns `Err(NetworkError::Validation(_))` if empty or exceeding `MAX_VPN_CONFIG_BYTES`.
+     - Testable directory-scoped install/remove/list & service control:
+       - `pub fn install_vpn_profile_in_dir(dir: &Path, kind: VpnKind, profile: &str, raw_config: &str) -> Result<PathBuf, NetworkError>`: validates `profile` and `raw_config`, creates `dir` with `0o700` on Unix if absent, refuses if target `<dir>/<profile>.conf` is a symlink (`symlink_metadata`), writes atomically via a temporary file in `dir` created with `0o600` (`OpenOptionsExt::mode(0o600)`) and `fs::rename` to `<dir>/<profile>.conf`.
+       - `pub fn remove_vpn_profile_in_dir(dir: &Path, profile: &str) -> Result<bool, NetworkError>`: validates `profile`, refuses symlink target, removes `<dir>/<profile>.conf` if present and returns whether a file was deleted.
+       - `pub fn list_vpn_profiles_in_dir(dir: &Path, kind: VpnKind) -> Result<Vec<String>, NetworkError>`: returns sorted valid `<profile>` stems for `.conf` files in `dir` (empty vec if `dir` does not exist).
+       - `pub fn control_vpn_service(runner: &dyn CommandRunner, kind: VpnKind, profile: &str, action: VpnServiceAction) -> Result<(), NetworkError>`: invokes `systemctl <start|stop|enable|disable|is-active> <unit>` using `kind.systemd_unit(profile)?`.
+  3. Privileged Rust Polkit helper (`components/network/src/bin/tycho-network-helper.rs`):
+     - Hardcodes canonical target directories `/etc/wireguard` and `/etc/openvpn/client` (Debian `openvpn-client@<name>.service` reads `/etc/openvpn/client/<name>.conf` even when uploaded from `.ovpn`). **NEVER** accepts target directory overrides via CLI flags or environment variables.
+     - Supports exact subcommands:
+       - `install <wireguard|openvpn> <PROFILE>` — reads raw config strictly from stdin capped at `MAX_VPN_CONFIG_BYTES + 1` (never via argv so secrets do not leak in `/proc/<pid>/cmdline`), calls `install_vpn_profile_in_dir`.
+       - `remove <wireguard|openvpn> <PROFILE>` — best-effort stops/disables unit then calls `remove_vpn_profile_in_dir`.
+       - `service <wireguard|openvpn> <PROFILE> <up|down|enable|disable>` — calls `control_vpn_service`.
+       - `reload-networkd` — invokes `systemctl reload systemd-networkd.service`.
+     - Rejects unknown or malformed arguments with exit code `1`.
+  4. Library exports & CLI wiring (`components/network/src/lib.rs`, `components/network/src/main.rs`):
+     - Export `pub mod vpn;` and core VPN types from `lib.rs`.
+     - Extend `tycho-network-ctl` with `vpn list`, `vpn import-file <wireguard|openvpn> <PROFILE> <PATH>`, `vpn import-manual <wireguard|openvpn> <PROFILE> --json-stdin`, `vpn remove <wireguard|openvpn> <PROFILE>`, and `vpn <up|down|enable|disable> <wireguard|openvpn> <PROFILE>`: validates all inputs locally first, honors `--dry-run` (printing planned JSON action without spawning `pkexec` or exposing private keys), and otherwise invokes `pkexec /usr/libexec/tycho-network-helper ...` passing config content on stdin.
+  5. Polkit policy XML & README (`components/network/polkit/org.tycho.network.policy`, `components/network/README.md`):
+     - `polkit/org.tycho.network.policy`: valid PolicyKit 1.0 XML defining action `org.tycho.network.manage` (`allow_any=no`, `allow_inactive=no`, `allow_active=auth_admin_keep`, `org.freedesktop.policykit.exec.path=/usr/libexec/tycho-network-helper`).
+     - Update `components/network/README.md` with crate binaries (`tycho-network-ctl`, `tycho-network-helper`), `NetworkBackend` trait boundary, JSON contract, WireGuard/OpenVPN manual + upload security policy (blocked hook directives, `0o600` install paths), Polkit install paths, and offline `cargo test` verification.
+
+Must still work:
+  - All `STEP 4B` `NetworkBackend`, `networkctl`/`iwctl`, and `bluetui` CLI subcommands and unit tests remain green.
+  - Zero real keys, IPs, hostnames, or personal paths in code, tests, or README (use reserved `198.51.100.0/24`, `203.0.113.0/24`, `vpn.example.com`, placeholder base64/PEM strings).
+
+Drops: none
+
+Tests:
+  - `wireguard_and_openvpn_manual_and_upload_validation_blocks_hooks` in `components/network/src/vpn.rs`: renders and validates valid `WireGuardManualConfig` (`198.51.100.2/32`, `203.0.113.10:51820`) and `OpenVpnManualConfig` (`vpn.example.com`, `1194`, `udp`), and asserts `validate_wireguard_conf` rejects `PostUp = ...` / `PreDown = ...` and `validate_openvpn_conf` rejects `script-security 2`, `up /bin/sh`, and `plugin /tmp/evil.so`.
+  - `vpn_profile_install_enforces_0600_and_rejects_traversal_and_symlinks` in `components/network/src/vpn.rs`: uses a temporary directory to assert `install_vpn_profile_in_dir` writes `<profile>.conf` with Unix mode `0o600`, `list_vpn_profiles_in_dir` returns it, `remove_vpn_profile_in_dir` deletes it, invalid names (`../escape`, `.hidden`, `-flag`, `a@b`) and >64 KiB configs fail validation, and a pre-existing symlink target is rejected without modifying its destination.
+  - `vpn_service_control_invokes_exact_systemd_units` in `components/network/src/vpn.rs`: drives `control_vpn_service` with a mock `CommandRunner` and asserts exact `systemctl start|stop|enable|disable` calls for `wg-quick@office.service` and `openvpn-client@corp.service`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/network && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && test -f components/network/polkit/org.tycho.network.policy && grep -qF '/usr/libexec/tycho-network-helper' components/network/polkit/org.tycho.network.policy && grep -qE 'pub fn validate_vpn_profile_name' components/network/src/vpn.rs && grep -qE 'pub fn install_vpn_profile_in_dir' components/network/src/vpn.rs && grep -qE 'fn wireguard_and_openvpn_manual_and_upload_validation_blocks_hooks' components/network/src/vpn.rs && grep -qE 'fn vpn_profile_install_enforces_0600_and_rejects_traversal_and_symlinks' components/network/src/vpn.rs && grep -qE 'fn vpn_service_control_invokes_exact_systemd_units' components/network/src/vpn.rs && grep -qF 'tycho-network-helper' components/network/README.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4D: Implement `sharing` Core Crate, Declarative `sharing.toml` Schema, Samba Share Renderer & Pluggable Service Slots (`D8`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 4D: Create standalone Rust crate `tycho-sharing` (`tycho-sharing-ctl` CLI) under `components/sharing/` implementing the declarative `sharing.toml` schema/validator, deterministic Samba `tycho-shares.conf` & `systemd-resolved` mDNS renderers, pluggable `wayvnc`/FTP slots, and versioned JSON `SharingSnapshot` contract (`D8`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/sharing/Cargo.toml (NEW)
+  - components/sharing/Cargo.lock (NEW)
+  - components/sharing/src/lib.rs (NEW)
+  - components/sharing/src/config.rs (NEW)
+  - components/sharing/src/main.rs (NEW)
+READ_ONLY_REFS:
+  - components/sharing/README.md:1-19 (sharing responsibilities and out-of-scope boundaries)
+  - .rocket/components/sharing.toml:1-37 (component metadata and sharing_f1)
+  - components/audio-media/Cargo.toml:1-18 (offline-cached dependency pattern)
+  - docs/DE_ARCHITECTURE.md:17,30,75,129 (non-workspace isolation and D8 sharing spec)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` workspace and NEVER add path dependencies to other components. Resolve `Cargo.lock` strictly offline (`CARGO_NET_OFFLINE=true`) using pre-cached crates (`serde`, `serde_json`, `toml`, `thiserror`). Do not modify `.rocket/*`, `.tracker/*`, `components/sharing/README.md`, `components/sharing/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver an isolated, declarative sharing core library and CLI (`tycho-sharing-ctl`) that validates `sharing.toml` configs, renders deterministic Samba share and `systemd-resolved` mDNS drop-ins, resolves pluggable `wayvnc` / FTP slots, and reports a versioned JSON `SharingSnapshot` for `tycho-control`.
+
+Contract & Behavior:
+  1. Standalone crate manifest (`components/sharing/Cargo.toml`, `Cargo.lock`):
+     - Package `tycho-sharing`, `edition = "2021"`, `[lib] name = "tycho_sharing"`, `[[bin]] name = "tycho-sharing-ctl" path = "src/main.rs"`.
+     - Direct dependencies strictly offline-cached: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`. Zero workspace, zero path deps.
+  2. Declarative schema, strict validation & renderers (`components/sharing/src/config.rs`):
+     - All config structs derive `Debug, Clone, PartialEq, Eq, Serialize, Deserialize` with `#[serde(deny_unknown_fields)]` and safe-off defaults (`Default`):
+       - `pub struct DiscoverabilityConfig { pub mdns_enabled: bool, pub wsdd_enabled: bool, pub lan_cidr: Option<String> }`
+       - `pub struct RemoteDesktopSlot { pub enabled: bool, pub slot_command: String, pub bind_address: String, pub port: u16, pub extra_args: Vec<String> }` (defaults: `enabled = false`, `slot_command = "wayvnc"`, `bind_address = "127.0.0.1"`, `port = 5900`, `extra_args = []`)
+       - `pub struct SshSftpConfig { pub enabled: bool, pub port: u16, pub sftp_enabled: bool }` (defaults: `enabled = false`, `port = 22`, `sftp_enabled = true`)
+       - `pub struct FtpSlotConfig { pub enabled: bool, pub service_unit: String, pub port: u16, pub require_tls: bool }` (defaults: `enabled = false`, `service_unit = "vsftpd.service"`, `port = 21`, `require_tls = true`)
+       - `pub struct SmbShare { pub name: String, pub path: String, pub read_only: bool, pub browseable: bool, pub guest_ok: bool, pub valid_users: Vec<String>, pub comment: Option<String> }` (defaults: `read_only = true`, `browseable = true`, `guest_ok = false`)
+       - `pub struct SmbConfig { pub enabled: bool, pub shares: Vec<SmbShare> }`
+       - `pub struct SharingConfig { pub discoverability: DiscoverabilityConfig, pub remote_desktop: RemoteDesktopSlot, pub ssh_sftp: SshSftpConfig, pub ftp: FtpSlotConfig, pub smb: SmbConfig }`
+     - `pub fn validate_cidr(cidr: &str) -> Result<(), SharingError>`: validates `<ip>/<prefix>` using `std::net::IpAddr::from_str` and prefix bounds (`<= 32` for IPv4, `<= 128` for IPv6).
+     - `SharingConfig::validate(&self) -> Result<(), SharingError>`:
+       - Validates `lan_cidr` when `Some`.
+       - Rejects `port == 0` on `remote_desktop`, `ssh_sftp`, and `ftp`; rejects empty/whitespace/control-char `slot_command` or `bind_address` (must parse as valid `IpAddr` or `"0.0.0.0"`/`"::"`); restricts `ftp.service_unit` to `{"vsftpd.service", "proftpd.service"}`.
+       - For every `SmbShare`: `name` must match `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,31}$`, must not equal reserved Samba sections (`global`, `homes`, `printers`, `print$`, case-insensitive), and must be unique (case-insensitive) across `smb.shares`; `path` must start with `'/'`, contain no `..` path components or control chars/newlines, and must not target sensitive system directories (`/`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/usr`, `/var/lib` or prefixes thereof when exact/under `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`); every `valid_users` entry must match `^[a-z_][a-z0-9_-]{0,31}$`; when `!guest_ok`, `valid_users` must be non-empty (fail-closed permissions); optional `comment` must contain no control chars/newlines.
+     - `pub fn load_sharing_config_from_str(raw: &str) -> Result<SharingConfig, SharingError>` and `pub fn load_sharing_config_file(path: &Path) -> Result<SharingConfig, SharingError>`: parse TOML and run `validate()`.
+     - `pub fn render_samba_shares_conf(smb: &SmbConfig) -> Result<String, SharingError>`: validates shares and deterministically emits `/etc/samba/tycho-shares.conf` with a header comment and one `[<name>]` section per share (`path`, `read only = yes|no`, `browseable = yes|no`, `guest ok = yes|no`, `valid users = ...` when non-empty, `comment = ...` when present).
+     - `pub fn render_resolved_mdns_conf(enabled: bool) -> String`: renders `[Resolve]\nMulticastDNS=yes\n` or `MulticastDNS=no\n`.
+  3. Service status contract & pluggable `wayvnc` slot (`components/sharing/src/lib.rs`):
+     - `pub const SHARING_CONTRACT_VERSION: u32 = 1;`
+     - `pub enum SharingError` (`thiserror::Error`): `Validation(String)`, `ConfirmationRequired(String)`, `ParseError(String)`, `CommandSpawn { program: String, source: std::io::Error }`, `CommandFailed { command: String, code: Option<i32>, stderr: String }`, `Io(#[from] std::io::Error)`.
+     - `pub struct CommandOutput { pub status_code: i32, pub stdout: String, pub stderr: String }` + `pub trait CommandRunner` + `pub struct SystemCommandRunner`.
+     - `pub struct ServiceStatus { pub unit: String, pub active: bool, pub enabled: bool }`
+     - `pub struct SharingSnapshot { pub version: u32, pub mdns_active: bool, pub wsdd: ServiceStatus, pub remote_desktop_slot: String, pub remote_desktop_active: bool, pub sshd: ServiceStatus, pub ftp: ServiceStatus, pub smbd: ServiceStatus }`
+     - `pub fn build_remote_desktop_launch_argv(slot: &RemoteDesktopSlot) -> Result<Vec<String>, SharingError>`: validates `slot_command`/`bind_address`/`port`/`extra_args` (no control chars), builds `["wayvnc", "<bind_address>", "<port>", ...extra_args]` when `slot_command` ends with `"wayvnc"` (or equals `"wayvnc"`), or `[slot_command, ...extra_args]` for a custom pluggable remote-desktop slot.
+     - `pub struct SharingManager<'a>` over `&'a dyn CommandRunner`:
+       - `snapshot(&self, cfg: &SharingConfig) -> Result<SharingSnapshot, SharingError>`: queries `systemctl is-active` & `systemctl is-enabled` for `wsdd.service`, `sshd.service`, `cfg.ftp.service_unit`, `smbd.service`, queries `systemctl --user is-active wayvnc.service` for `remote_desktop_active`, and checks `resolvectl mdns` (parsing active mDNS `"yes"` state safely, defaulting `false` on non-zero exit).
+  4. CLI (`components/sharing/src/main.rs` — `tycho-sharing-ctl`):
+     - Subcommands: `status [--config <PATH>]`, `validate-config <PATH>`, `render-smb <PATH>`, `vnc launch-cmd [--config <PATH>]`, `--dry-run`, `--help`/`-h`. Emits single-line JSON (or raw Samba drop-in text for `render-smb`).
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0`; zero live `systemd`, `wayvnc`, `smbd`, or `sshd` services required for unit tests.
+  - Strictly reserved placeholders in all tests (`192.0.2.0/24`, `testuser`, `/srv/public`).
+
+Drops: none
+
+Tests:
+  - `sharing_config_validates_shares_and_rejects_unsafe_paths_and_reserved_names` in `components/sharing/src/config.rs`: parses a valid TOML config with `lan_cidr = "192.0.2.0/24"`, `wayvnc`, SSH, `vsftpd.service`, and an SMB share (`/srv/public`, `valid_users = ["testuser"]`), then asserts rejection of reserved share names (`global`, `homes`), duplicate case-insensitive names, `..` traversal paths, `/etc` paths, empty `valid_users` when `guest_ok = false`, invalid CIDR, and unwhitelisted FTP service units.
+  - `render_samba_shares_conf_emits_deterministic_stanzas` in `components/sharing/src/config.rs`: renders 2 shares (one read-only user-scoped, one read-write with comment) and asserts exact `[ShareName]`, `path`, `read only`, `browseable`, `guest ok`, and `valid users` output plus `render_resolved_mdns_conf(true/false)`.
+  - `sharing_manager_snapshot_and_wayvnc_slot_argv` in `components/sharing/src/lib.rs`: drives `SharingManager::snapshot()` with a mock `CommandRunner` and asserts `version == 1`, `mdns_active`, service active/enabled booleans, default `wayvnc` launch argv (`["wayvnc", "127.0.0.1", "5900"]`), and custom pluggable slot argv override.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/sharing && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub struct SharingConfig' components/sharing/src/config.rs && grep -qE 'pub fn render_samba_shares_conf' components/sharing/src/config.rs && grep -qE 'pub struct SharingSnapshot' components/sharing/src/lib.rs && grep -qE 'fn sharing_config_validates_shares_and_rejects_unsafe_paths_and_reserved_names' components/sharing/src/config.rs && grep -qE 'fn render_samba_shares_conf_emits_deterministic_stanzas' components/sharing/src/config.rs && grep -qE 'fn sharing_manager_snapshot_and_wayvnc_slot_argv' components/sharing/src/lib.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4E: Add User-Confirmed `ufw` Firewall Planner, Privileged Rust Polkit Helper, Policy XML, Sample Config & README to `sharing` (`D8`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 4E: Add the user-confirmed `ufw` firewall planner (`ConfirmationRequired` gate), hardened Rust Polkit helper (`tycho-sharing-helper`), Polkit policy XML, default `config/sharing.toml`, CLI `firewall`/`service`/`apply-smb` subcommands, and README updates to `components/sharing/` (`D8`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/sharing/Cargo.toml
+  - components/sharing/Cargo.lock
+  - components/sharing/src/firewall.rs (NEW)
+  - components/sharing/src/bin/tycho-sharing-helper.rs (NEW)
+  - components/sharing/src/lib.rs
+  - components/sharing/src/main.rs
+  - components/sharing/polkit/org.tycho.sharing.policy (NEW)
+  - components/sharing/config/sharing.toml (NEW)
+  - components/sharing/README.md
+READ_ONLY_REFS:
+  - components/sharing/src/config.rs:1-140 (SharingConfig, SmbConfig, render_samba_shares_conf, validate_cidr)
+  - components/sharing/src/lib.rs:1-120 (SharingError, CommandRunner, SharingManager)
+  - components/portals-polkit/README.md:24-43 (Polkit conventions)
+  - docs/DE_ARCHITECTURE.md:30,75,129 (D8 sharing + user-confirmed ufw + Polkit requirements)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` workspace and NEVER add path dependencies to other components. Resolve `Cargo.lock` strictly offline (`CARGO_NET_OFFLINE=true`). Do not modify `.rocket/*`, `.tracker/*`, `components/sharing/nebulous.component.toml`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/sharing/Cargo.toml && grep -qE 'pub fn render_samba_shares_conf' components/sharing/src/config.rs
+
+[MUTATION_SPEC]
+Goal: Complete `components/sharing` with a deterministic, confirmation-gated `ufw` firewall planner and hardened Rust Polkit helper (`tycho-sharing-helper`) so sharing services, declarative Samba shares, mDNS, and firewall rules can be applied safely by `tycho-control` or CLI while strictly preventing unconfirmed firewall mutations.
+
+Contract & Behavior:
+  1. `components/sharing/Cargo.toml`:
+     - Add second binary target `[[bin]] name = "tycho-sharing-helper" path = "src/bin/tycho-sharing-helper.rs"`.
+     - Resolve strictly offline (`CARGO_NET_OFFLINE=true`).
+  2. Firewall planner & privileged config writers (`components/sharing/src/firewall.rs`):
+     - `pub const MAX_SHARING_CONFIG_BYTES: usize = 64 * 1024;`
+     - `pub enum FirewallProto { Tcp, Udp }` (serde lowercase `"tcp"` / `"udp"`).
+     - `pub enum FirewallAction { Allow, DeleteAllow }` (serde `kebab-case`: `"allow"` / `"delete-allow"`).
+     - `pub struct UfwRuleSpec { pub service: String, pub port: u16, pub proto: FirewallProto, pub from_cidr: Option<String>, pub action: FirewallAction }` with `pub fn to_ufw_args(&self) -> Result<Vec<String>, SharingError>`: validates `port > 0` and optional `from_cidr` via `validate_cidr`, emitting deterministic argument arrays (`["allow", "proto", "<proto>", "from", "<cidr>", "to", "any", "port", "<port>"]` when scoped to CIDR, or `["allow", "<port>/<proto>"]` when unscoped, prefixed with `["--force", "delete"]` for `DeleteAllow`) — zero shell interpolation.
+     - `pub struct FirewallPlan { pub rules: Vec<UfwRuleSpec>, pub requires_confirmation: bool, pub summary_lines: Vec<String> }`
+     - `pub fn build_firewall_plan(cfg: &SharingConfig) -> Result<FirewallPlan, SharingError>`: validates `cfg` and derives rules strictly from enabled services:
+       - `discoverability.mdns_enabled`: `5353/udp` (`service = "mdns"`)
+       - `discoverability.wsdd_enabled`: `3702/udp` and `5357/tcp` (`service = "wsdd"`)
+       - `remote_desktop.enabled`: `remote_desktop.port/tcp` (`service = "remote-desktop"`) **only** when `remote_desktop.bind_address` is non-loopback (`!ip.is_loopback()`)
+       - `ssh_sftp.enabled`: `ssh_sftp.port/tcp` (`service = "ssh"`)
+       - `ftp.enabled`: `ftp.port/tcp` (`service = "ftp"`)
+       - `smb.enabled`: `445/tcp` and `139/tcp` (`service = "smb"`)
+       Applies `cfg.discoverability.lan_cidr.clone()` to each rule, populates human-readable `summary_lines`, and sets `requires_confirmation = !rules.is_empty()`.
+     - `pub fn apply_firewall_plan(runner: &dyn CommandRunner, plan: &FirewallPlan, confirmed: bool) -> Result<Vec<Vec<String>>, SharingError>`:
+       - **Hard D8 confirmation gate:** If `!plan.rules.is_empty() && !confirmed`, MUST return `Err(SharingError::ConfirmationRequired(...))` immediately WITHOUT calling `runner`.
+       - When `confirmed == true`, runs `ufw <args>` for each rule via `runner` and returns the executed argument vectors.
+     - Testable privileged config writers & service control:
+       - `pub fn install_samba_shares_conf_in_dir(dir: &Path, smb: &SmbConfig) -> Result<PathBuf, SharingError>`: renders via `render_samba_shares_conf`, creates `dir` if needed, refuses symlink target at `<dir>/tycho-shares.conf`, and atomically writes (`0o644`) via temp file + rename.
+       - `pub fn install_resolved_mdns_conf_in_dir(dir: &Path, enabled: bool) -> Result<PathBuf, SharingError>`: renders via `render_resolved_mdns_conf`, refuses symlink target at `<dir>/60-tycho-mdns.conf`, and atomically writes (`0o644`) via temp file + rename.
+       - `pub fn control_sharing_service(runner: &dyn CommandRunner, unit: &str, enable: bool) -> Result<(), SharingError>`: strictly whitelists `{"systemd-resolved.service", "wsdd.service", "sshd.service", "smbd.service", "vsftpd.service", "proftpd.service"}` (rejecting all other units with `SharingError::Validation`), then runs `systemctl enable --now <unit>` or `systemctl disable --now <unit>`.
+  3. Privileged Rust Polkit helper (`components/sharing/src/bin/tycho-sharing-helper.rs`):
+     - Hardcodes canonical system directories `/etc/samba` and `/etc/systemd/resolved.conf.d` — NEVER accepts target directory overrides via CLI flags or environment variables.
+     - Supports exact subcommands:
+       - `install-smb-conf` (reads TOML `SharingConfig` from stdin capped at `MAX_SHARING_CONFIG_BYTES + 1`, validates, writes `/etc/samba/tycho-shares.conf`)
+       - `set-mdns <on|off>` (writes `/etc/systemd/resolved.conf.d/60-tycho-mdns.conf` and restarts `systemd-resolved.service`)
+       - `service <UNIT> <enable|disable>` (calls `control_sharing_service`)
+       - `apply-firewall --confirm-firewall` (requires literal `--confirm-firewall` flag — refuses with non-zero exit if missing — reads TOML `SharingConfig` from stdin capped at `MAX_SHARING_CONFIG_BYTES + 1`, builds `FirewallPlan`, and runs `apply_firewall_plan(..., true)`).
+  4. Library exports & CLI wiring (`components/sharing/src/lib.rs`, `components/sharing/src/main.rs`):
+     - Export `pub mod firewall;` and core firewall types from `lib.rs`.
+     - Extend `tycho-sharing-ctl` with:
+       - `firewall plan --config <PATH>`: prints JSON `FirewallPlan` (never mutates `ufw`).
+       - `firewall apply --config <PATH> [--confirm]`: refuses with exit code `2` and a clear confirmation message unless `--confirm` is passed; honors `--dry-run` (prints planned JSON without spawning `pkexec`); otherwise invokes `pkexec /usr/libexec/tycho-sharing-helper apply-firewall --confirm-firewall` passing validated config on stdin.
+       - `apply-smb --config <PATH>` and `service <UNIT> <enable|disable>` (validating locally, honoring `--dry-run`, and delegating via `pkexec /usr/libexec/tycho-sharing-helper`).
+  5. Polkit policy XML, default config & README (`components/sharing/polkit/org.tycho.sharing.policy`, `components/sharing/config/sharing.toml`, `components/sharing/README.md`):
+     - `polkit/org.tycho.sharing.policy`: valid PolicyKit 1.0 XML defining `org.tycho.sharing.manage` (`allow_any=no`, `allow_inactive=no`, `allow_active=auth_admin_keep`, `org.freedesktop.policykit.exec.path=/usr/libexec/tycho-sharing-helper`).
+     - `config/sharing.toml`: safe-off declarative template (all services disabled by default, `bind_address = "127.0.0.1"`, commented `lan_cidr = "192.0.2.0/24"` and commented `[[smb.shares]]` example using `/srv/public` and `valid_users = ["testuser"]`, zero real IPs/usernames) that passes `tycho-sharing-ctl validate-config config/sharing.toml`.
+     - Update `components/sharing/README.md` documenting binaries (`tycho-sharing-ctl`, `tycho-sharing-helper`), `sharing.toml` schema, pluggable `wayvnc`/FTP slots, user-confirmed `ufw` + Polkit flow, install paths, and verification commands.
+
+Must still work:
+  - All `STEP 4D` config parsing, Samba rendering, `wayvnc` argv, and snapshot tests remain green.
+  - `tycho-sharing-ctl validate-config config/sharing.toml` exits `0` offline.
+  - Zero real IPs, hostnames, usernames, or internal paths in any config, test, or doc.
+
+Drops: none
+
+Tests:
+  - `firewall_plan_derives_only_enabled_services_and_skips_loopback_vnc` in `components/sharing/src/firewall.rs`: builds plans for (a) all-disabled config -> `0` rules & `requires_confirmation == false`, (b) `wayvnc` bound to `127.0.0.1` -> no VNC firewall rule emitted, and (c) mDNS + wsdd + non-loopback `wayvnc` (`0.0.0.0`) + SSH + SMB with `lan_cidr = "192.0.2.0/24"` -> exact expected ports/protos/CIDR args.
+  - `apply_firewall_plan_refuses_without_explicit_confirmation` in `components/sharing/src/firewall.rs`: asserts `apply_firewall_plan(&runner, &plan, false)` returns `Err(SharingError::ConfirmationRequired(_))` with zero `CommandRunner` invocations, and `apply_firewall_plan(&runner, &plan, true)` invokes `ufw` with the exact validated rule argument vectors.
+  - `sharing_helper_writers_reject_symlinks_and_unwhitelisted_units` in `components/sharing/src/firewall.rs`: asserts `install_samba_shares_conf_in_dir` and `install_resolved_mdns_conf_in_dir` write atomically to a temp directory, refuse symlink targets without touching destinations, and `control_sharing_service` accepts `smbd.service`/`wsdd.service` while rejecting `arbitrary.service`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/sharing && export CARGO_NET_OFFLINE=true && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet --bin tycho-sharing-ctl -- validate-config config/sharing.toml >/dev/null) && test -f components/sharing/polkit/org.tycho.sharing.policy && grep -qF '/usr/libexec/tycho-sharing-helper' components/sharing/polkit/org.tycho.sharing.policy && grep -qE 'pub fn build_firewall_plan' components/sharing/src/firewall.rs && grep -qE 'pub fn apply_firewall_plan' components/sharing/src/firewall.rs && grep -qE 'fn firewall_plan_derives_only_enabled_services_and_skips_loopback_vnc' components/sharing/src/firewall.rs && grep -qE 'fn apply_firewall_plan_refuses_without_explicit_confirmation' components/sharing/src/firewall.rs && grep -qE 'fn sharing_helper_writers_reject_symlinks_and_unwhitelisted_units' components/sharing/src/firewall.rs && grep -qF 'tycho-sharing-helper' components/sharing/README.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

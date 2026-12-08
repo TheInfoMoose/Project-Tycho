@@ -291,3 +291,31 @@ title = "Align display-wallpaper config/outputs.toml, tycho-display-wallpaper-ve
 status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
+
+[[items.tasks]]
+id = "TASK-0114"
+title = "Implement standalone components/network core crate (tycho-network lib + tycho-network-ctl CLI): swappable NetworkBackend trait, Debian systemd-networkd + iwd backend, bluetui/bluez Bluetooth status & slot launcher, and versioned JSON NetworkSnapshot (D7)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T04:11:05Z"
+
+[[items.tasks]]
+id = "TASK-0115"
+title = "Add WireGuard (.conf via wg-quick@) & OpenVPN (.ovpn via openvpn-client@) manual entry + config-file upload ingestion, privileged Rust Polkit helper (tycho-network-helper), Polkit policy XML, CLI vpn subcommands, and README to components/network (D7)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T04:11:05Z"
+
+[[items.tasks]]
+id = "TASK-0116"
+title = "Implement standalone components/sharing core crate (tycho-sharing lib + tycho-sharing-ctl CLI): declarative sharing.toml schema/validator, deterministic Samba tycho-shares.conf & mDNS renderers, pluggable wayvnc/FTP slots, and versioned JSON SharingSnapshot (D8)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T04:11:05Z"
+
+[[items.tasks]]
+id = "TASK-0117"
+title = "Add user-confirmed ufw firewall planner (ConfirmationRequired gate), privileged Rust Polkit helper (tycho-sharing-helper), Polkit policy XML, default config/sharing.toml, CLI firewall/service/apply-smb subcommands, and README to components/sharing (D8)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T04:11:05Z"
