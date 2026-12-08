@@ -1,0 +1,17 @@
+# Project-Tycho Desktop-Scoped MIME Defaults
+#
+# Install target: /etc/xdg/tycho-mimeapps.list
+#
+# Automatically matched by xdg-mime, GLib, and Qt when XDG_CURRENT_DESKTOP=Tycho.
+# Per-user overrides live in ${XDG_CONFIG_HOME:-~/.config}/mimeapps.list and
+# take precedence over this system-wide desktop list.
+
+[Default Applications]
+text/html=firefox.desktop;chromium.desktop;
+x-scheme-handler/http=firefox.desktop;chromium.desktop;
+x-scheme-handler/https=firefox.desktop;chromium.desktop;
+inode/directory=org.gnome.Nautilus.desktop;thunar.desktop;
+application/pdf=org.gnome.Evince.desktop;org.pwmt.zathura.desktop;
+image/png=org.gnome.Loupe.desktop;imv.desktop;
+image/jpeg=org.gnome.Loupe.desktop;imv.desktop;
+text/plain=org.gnome.TextEditor.desktop;nvim.desktop;
