@@ -28,16 +28,18 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 4B.1):** Resolve all 10 Phase 4B review findings across `components/network` (`BUG-0101`), `components/tycho-control` (`BUG-0102`, `BUG-0105`–`BUG-0110`), and `components/tui-suite` (`BUG-0103`, `BUG-0104`) so `tycho-control` bridge/CLI/dual UIs and `tycho-slot-launch` are hardened and contract-complete ahead of Phase 4C (`FEAT-0026`, `TASK-0025`, `FEAT-0022`, `TASK-0008`).
+**Phase goal (Phase 4C):** Implement the 4 modular GTK 4 `gtk4-layer-shell` shell chrome crates (`components/bar`, `components/launcher`, `components/notifications`, `components/osd`) bound directly to `tycho-compositor` IPC, `tycho-control` slot/config contracts, `power-session` `OsdEnvelope` JSON, and D-Bus (`org.kde.StatusNotifierWatcher` / `org.freedesktop.Notifications`) with zero animations, feature-gated `gtk4-ui`, and full headless/narrow-width/long-text test coverage (`FEAT-0002`, `TASK-0001`, `FEAT-0011`, `TASK-0004`, `FEAT-0013`, `FEAT-0014`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 4P** | `/goal` | Reject ASCII control characters outside `\t`/`\n`/`\r` (closing VT `0x0b` / FF `0x0c` opaque-tag bypass) in `components/network/src/vpn.rs` (`BUG-0101`) | `components/network/src/vpn.rs` | — |
-| 2 | **STEP 4Q** | `/goal` | Scrub all 13 inherited `TYCHO_*` input env vars in `SystemControlBackend::apply_input_config` (`BUG-0102`) and harden `tycho-control` CLI `slots set` (`<CMD>` flag rejection, scoped `-h`/`--help` parsing) (`BUG-0110`) | `components/tycho-control/src/{bridge,main}.rs` | — |
-| 3 | **STEP 4R** | `/boost` | Fix `tycho-control` TUI narrow tab bar (`60x18` header row assertion) & row-scoped dispatch/degraded `Power`/tab-switch firewall reset (`BUG-0108`, `BUG-0109`), and fix GTK 4 tearing/Audio/Power labels, `Switch` error sync, non-blocking worker dispatch & exit-code propagation (`BUG-0105`, `BUG-0106`, `BUG-0107`, closes `FEAT-0026`, `TASK-0025`) | `components/tycho-control/src/{tui,gui}.rs` | — |
-| 4 | **STEP 4S** | `/goal` | Fix `tycho-slot-launch` to parse configured `args = [...]` & `[slots.<id>.env]` (`BUG-0103`) and layer `user.d/*.toml` -> user `slots.toml` -> `/etc/tycho/` -> fallback (`BUG-0104`), with `--self-test` & README updates (closes `FEAT-0022`, `TASK-0008`) | `components/tui-suite/{bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` | — |
+| 1 | **STEP 4T** | `/goal` | Implement standalone `components/bar` core crate (`tycho-bar` lib: `BarConfig`, `BarSnapshot`, `tycho-compositor` IPC + audio/network/power/slot bridge, narrow/long-text formatting, and built-in D-Bus `org.kde.StatusNotifierWatcher` / SNI registry via `zbus`) (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,Cargo.lock,src/lib.rs,src/sni.rs}` | — |
+| 2 | **STEP 4U** | `/boost` | Add `components/bar` GTK 4 `gtk4-layer-shell` exclusive-zone panel UI (workspaces, clock, SNI tray, quick-access Network/`bluetui`/Audio/Power/`btop`/Settings/Power-Menu controls, zero animations, non-blocking refresh), `tycho-bar` CLI (`--status`/`--dry-run`), and README (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | `STEP 4T` |
+| 3 | **STEP 4V** | `/goal` | Implement standalone `components/launcher` core crate (`tycho-launcher` lib: `sway-apps-menu` XDG `.desktop` parser ported to `$XDG_CURRENT_DESKTOP`, layered `slots.toml`/`user.d/` loader, `SpotlightItem` ranked search + `>` Run mode + Tycho-native builtin actions, and hardened `0o600` toggle socket) (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,Cargo.lock,src/lib.rs,src/desktop.rs,src/spotlight.rs}` | — |
+| 4 | **STEP 4W** | `/boost` | Add `components/launcher` GTK 4 `gtk4-layer-shell` App Menu & `--spotlight` UI (zero animations, `KeyboardMode::Exclusive`, `Escape`/`Ctrl+F`/`/`/focus-out/toggle dismissal, deferred post-close launch), `tycho-launcher` CLI (`--spotlight`/`--list-apps`/`--search`/`--dry-run`), and README (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | `STEP 4V` |
+| 5 | **STEP 4X** | `/boost` | Implement standalone `components/notifications` daemon (`tycho-notifications`: D-Bus `org.freedesktop.Notifications` via `zbus`, urgency/replacement/expiration/DND store, `0o600` control socket, zero-animation GTK 4 `gtk4-layer-shell` notification stack, CLI, and README) (`FEAT-0013`) | `components/notifications/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | — |
+| 6 | **STEP 4Y** | `/boost` | Implement standalone `components/osd` transient overlay daemon (`tycho-osd`: `OsdEnvelope` v1 JSON over `0o600` Unix socket + stdin, `tycho-compositor` IPC `CapsLock` subscription, auto-hide state machine, zero-animation GTK 4 `gtk4-layer-shell` `Layer::Overlay` pill, CLI, and README) (`FEAT-0014`) | `components/osd/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | — |
 
 ### Completed
 
@@ -130,17 +132,12 @@
 | 85 | **STEP 4M** | `COMPLETED (2026-12-08)` | Add `tycho-control` process-isolated subsystem bridge (`ControlBackend` + `SystemControlBackend` over `TYCHO_COMPOSITOR_SOCK`, `tycho-audio-ctl`, `tycho-power-session`, `tycho-input-apply`, `tycho-network-ctl`, `tycho-sharing-ctl` with graceful degradation & firewall confirmation gate), `tycho-control` CLI, and README (`FEAT-0025`, `FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,bridge,main}.rs` |
 | 86 | **STEP 4N** | `COMPLETED (2026-12-08)` | Implement `tycho-control` dual settings UI: `ratatui` Control Deck (`tui.rs`, 7 tabs, key/narrow/long-text tests) and feature-gated GTK 4 settings app (`gui.rs`, `sway-settings` port with `StackTransitionType::None` zero animations across all 7 pages) wired to `tycho-control tui\|gui` (`FEAT-0026`, `TASK-0025`) | `components/tycho-control/{Cargo.toml,Cargo.lock,README.md}`, `components/tycho-control/src/{lib,tui,gui,main}.rs` |
 | 87 | **STEP 4O** | `COMPLETED (2026-12-08)` | Implement `components/tui-suite` pinned Phase 4 app & TUI companion slots (`rio`, Debian `chromium` Wayland flags + hardening policy, `btop`, `bluetui`, temporary `file_manager` slot, `tycho-slot-launch`, `--self-test`) and align `desktop-compat` `tycho-mimeapps.list` to `chromium.desktop` primary (`FEAT-0022`, `TASK-0008`) | `components/tui-suite/{README.md,config/{slots.toml,chromium-flags.conf,chromium-policy.json},bin/{tycho-slot-launch,tycho-tui-suite-verify.sh}}`, `components/desktop-compat/{config/tycho-mimeapps.list,bin/tycho-desktop-compat-verify.sh,README.md}` |
+| 88 | **STEP 4P** | `COMPLETED (2026-12-08)` | Reject ASCII control characters outside `\t`/`\n`/`\r` (closing VT `0x0b` / FF `0x0c` opaque-tag bypass) in `components/network/src/vpn.rs` (`BUG-0101`) | `components/network/src/vpn.rs` |
+| 89 | **STEP 4Q** | `COMPLETED (2026-12-08)` | Scrub all 13 inherited `TYCHO_*` input env vars in `SystemControlBackend::apply_input_config` (`BUG-0102`) and harden `tycho-control` CLI `slots set` (`<CMD>` flag rejection, scoped `-h`/`--help` parsing) (`BUG-0110`) | `components/tycho-control/src/{bridge,main}.rs` |
+| 90 | **STEP 4R** | `COMPLETED (2026-12-08)` | Fix `tycho-control` TUI narrow tab bar (`60x18` header row assertion) & row-scoped dispatch/degraded `Power`/tab-switch firewall reset (`BUG-0108`, `BUG-0109`), and fix GTK 4 tearing/Audio/Power labels, `Switch` error sync, non-blocking worker dispatch & exit-code propagation (`BUG-0105`, `BUG-0106`, `BUG-0107`, closes `FEAT-0026`, `TASK-0025`) | `components/tycho-control/src/{tui,gui}.rs` |
+| 91 | **STEP 4S** | `COMPLETED (2026-12-08)` | Fix `tycho-slot-launch` to parse configured `args = [...]` & `[slots.<id>.env]` (`BUG-0103`) and layer `user.d/*.toml` -> user `slots.toml` -> `/etc/tycho/` -> fallback (`BUG-0104`), with `--self-test` & README updates (closes `FEAT-0022`, `TASK-0008`) | `components/tui-suite/{bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` |
 
 ### Future phases
-
-- **Phase 4C — Modular GTK 4 Shell Chrome (`bar`, `launcher`, `notifications`, `osd`) (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
-  - **Goal:** Deliver the daily-driver GTK 4 `gtk4-layer-shell` shell chrome components (`bar`, `launcher`, `notifications`, `osd`) bound directly to the finalized `tycho-control` slot/config contracts and `tycho-compositor` IPC (`FEAT-0002`, `TASK-0001`, `FEAT-0011`, `TASK-0004`, `FEAT-0013`, `FEAT-0014`).
-  - **Done looks like:** Status bar (workspaces via compositor IPC, clock, D-Bus `StatusNotifierItem` tray, and quick access to Network/`bluetui`, Audio, Power Profiles, and `btop`), categorized `.desktop` App Menu + `--spotlight` launcher, custom D-Bus `org.freedesktop.Notifications` daemon, and transient OSD overlay all run process-isolated with zero animations and zero compositor coupling.
-  - **Step titles:**
-    1. Implement `components/bar` (GTK 4 `gtk4-layer-shell` status bar: workspaces via `tycho-compositor` IPC, clock, built-in D-Bus `StatusNotifierItem` tray, and quick-access controls for Network/`bluetui`, Audio, Power Profiles, and `btop`) (`D2`, `D4`, `D7`, `D9`)
-    2. Port `sway-apps-menu` (categorized App Menu + `--spotlight` App/Action/Run Launcher) from GTK 3 → GTK 4 into `components/launcher` wired to `$XDG_CURRENT_DESKTOP`, `0o600` Unix toggle socket, `tycho-compositor` IPC, and `tycho-control` slots (`D6`)
-    3. Build custom GTK 4 `components/notifications` daemon (`org.freedesktop.Notifications` over D-Bus via `zbus` + `gtk4-layer-shell`, urgency/expiration/actions/DND, zero animations) (`D2`, `D4`)
-    4. Build custom GTK 4 `components/osd` daemon (`gtk4-layer-shell` overlay consuming `OsdEnvelope` JSON from `power-session` and `tycho-compositor` IPC `CapsLock` events for volume, mic mute, brightness, Caps Lock, media, and power profiles; zero animations) (`D2`, `D4`)
 
 - **Phase 5A — Custom TUI File Manager (`tycho-files`) & Pure-Rust UI Evaluation (`Neon Medium` / `Neon High`; `Carbon` for UI spike; Nebulous stage: `production`):**
   - **Goal:** Build custom stripped Yazi-inspired pure-Rust TUI file manager (`components/tycho-files`) to replace the temporary Phase 4 `file_manager` slot, and benchmark pure-Rust UI toolkits (`iced`, `egui`, `xilem`) on one shell slot (`osd` or `bar`).
@@ -6280,6 +6277,499 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && grep -qE 'user\.d' components/tui-suite/bin/tycho-slot-launch && grep -qE 'user\.d' components/tui-suite/bin/tycho-tui-suite-verify.sh
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 4T: Implement `components/bar` Core Crate (Compositor IPC, Telemetry Bridge, Layout Formatting & D-Bus SNI Watcher)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `FEAT-0002`, `TASK-0001`
+
+```text
+[STEP_ID]
+STEP 4T: Create the standalone `components/bar` (`tycho-bar`) library crate implementing `BarConfig`, `BarSnapshot`, `tycho-compositor` IPC and subsystem telemetry/quick-action bridge, narrow-width/long-text layout formatting, and built-in D-Bus `org.kde.StatusNotifierWatcher` / SNI tray registry via `zbus`.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/Cargo.toml (NEW)
+  - components/bar/Cargo.lock (NEW)
+  - components/bar/src/lib.rs (NEW)
+  - components/bar/src/sni.rs (NEW)
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:16-220 (IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES, IpcRequest, IpcCommand, IpcResponse, IpcPayload, WorkspaceSummary, CompositorStateSnapshot, IpcEvent)
+  - components/audio-media/src/lib.rs:6-40 (AUDIO_CONTRACT_VERSION, AudioTarget, AudioStatus)
+  - components/network/src/lib.rs:24-152 (NETWORK_CONTRACT_VERSION, NetworkSnapshot, NetworkLink, BluetoothStatus)
+  - components/power-session/src/actions.rs:135-216 (POWER_PROFILE_CONTRACT_VERSION, PowerProfile, PowerProfileStatus)
+  - components/power-session/Cargo.toml:1-25 (gtk4 = "0.9", gtk4-layer-shell = "0.5" optional feature convention)
+  - components/bar/nebulous.component.toml:1-20 (component metadata and boundary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` or add any cross-component `path = "../..."` dependency in `components/bar/Cargo.toml`. Do NOT modify `components/tycho-compositor/*`, `components/tycho-control/*`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide a standalone, process-isolated `tycho-bar` library crate that aggregates `tycho-compositor` workspaces/focus, clock, audio, network/Bluetooth, power-profile, and D-Bus `StatusNotifierItem` (SNI) tray state with graceful degradation and deterministic narrow-width formatting, ready for the GTK 4 `gtk4-layer-shell` panel UI in `STEP 4U`.
+
+Contract & Behavior:
+  1. `components/bar/Cargo.toml` (standalone crate, zero root workspace, zero path dependencies):
+     - Package `name = "tycho-bar"`, `version = "0.1.0"`, `edition = "2021"`, `[lib] name = "tycho_bar" path = "src/lib.rs"`.
+     - Features: `default = ["gtk4-ui"]`, `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]`.
+     - Dependencies (matching offline Cargo cache): `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`, `chrono = "0.4"`, `zbus = "5"`, `gtk4 = { version = "0.9", optional = true }`, `gtk4-layer-shell = { version = "0.5", optional = true }`.
+  2. `components/bar/src/lib.rs` (`pub mod sni;`):
+     - Public constants: `BAR_CONTRACT_VERSION: u32 = 1`, `IPC_PROTOCOL_VERSION: u32 = 1`, `IPC_SOCKET_ENV: &str = "TYCHO_COMPOSITOR_SOCK"`, `MAX_IPC_LINE_BYTES: usize = 65_536`, `MIN_BAR_WIDTH_PX: u32 = 800`, `DEFAULT_BAR_HEIGHT_PX: i32 = 30`, `MIN_BAR_HEIGHT_PX: i32 = 20`, `MAX_BAR_HEIGHT_PX: i32 = 64`.
+     - Public `BarError` (`thiserror::Error`): structured variants `Io`, `Json`, `Toml`, `Dbus(String)`, `IpcError { code: String, message: String }`, `FrameTooLarge`, `CommandSpawn { program: String, source: std::io::Error }`, `CommandFailed { command: String, code: Option<i32>, stderr: String }`, `Validation(String)`.
+     - Public `BarPosition` (`Top` default, `Bottom`, `#[serde(rename_all = "kebab-case")]`) and `BarConfig` (`#[serde(default)]`, `from_toml_str(&str) -> Result<Self, BarError>`, `load_from_path(&Path) -> Result<Self, BarError>`, `validate(&self) -> Result<(), BarError>`):
+       - Fields: `position: BarPosition`, `height_px: i32` (`30`, validated `MIN_BAR_HEIGHT_PX..=MAX_BAR_HEIGHT_PX`), `clock_format: String` (`"%a %b %d  %H:%M"`), `refresh_interval_ms: u64` (`2000`, validated `>= 250`), `audio_ctl_command: String` (`"tycho-audio-ctl"`), `network_ctl_command: String` (`"tycho-network-ctl"`), `power_session_command: String` (`"tycho-power-session"`), `slot_launch_command: String` (`"tycho-slot-launch"`), `control_command: String` (`"tycho-control"`), `show_sni_tray: bool` (`true`), `max_title_chars: usize` (`48`, validated `>= 8`).
+     - Public telemetry & snapshot DTOs (`Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`, `Deserialize`):
+       - `WorkspaceItem { pub index: u32, pub active: bool, pub window_count: usize }`
+       - `AudioIndicator { pub volume_pct: u16, pub muted: bool, pub node_description: Option<String> }`
+       - `NetworkIndicator { pub connected: bool, pub wifi_ssid: Option<String>, pub link_summary: String, pub bluetooth_powered: bool }`
+       - `PowerIndicator { pub profile: String }`
+       - `BarSnapshot { pub version: u32, pub workspaces: Vec<WorkspaceItem>, pub active_workspace: u32, pub focused_app_id: Option<String>, pub clock_text: String, pub audio: Option<AudioIndicator>, pub network: Option<NetworkIndicator>, pub power: Option<PowerIndicator>, pub tray_items: Vec<sni::SniItemSummary>, pub compositor_connected: bool }`
+       - `QuickAction` enum (`Launcher`, `NetworkSettings`, `BluetoothTui`, `AudioMixer`, `SystemMonitor`, `PowerMenu`).
+     - Public `BarBackend` trait + `SystemBarBackend`:
+       - Methods: `query_compositor(&self) -> Result<(Vec<WorkspaceItem>, u32, Option<String>), BarError>`, `switch_workspace(&self, index: u32) -> Result<(), BarError>`, `query_audio(&self) -> Result<AudioIndicator, BarError>`, `toggle_audio_mute(&self) -> Result<AudioIndicator, BarError>`, `query_network(&self) -> Result<NetworkIndicator, BarError>`, `query_power_profile(&self) -> Result<PowerIndicator, BarError>`, `cycle_power_profile(&self) -> Result<PowerIndicator, BarError>`, `launch_quick_action(&self, action: QuickAction) -> Result<(), BarError>`.
+       - `SystemBarBackend` communicates with `TYCHO_COMPOSITOR_SOCK` (or explicit `compositor_socket: Option<PathBuf>`) using newline-delimited version-1 `IpcRequest`/`IpcResponse` (`GetWorkspaces`, `GetState`, `SwitchWorkspace`) with `MAX_IPC_LINE_BYTES` framing enforcement and 2s read/write timeouts; queries `tycho-audio-ctl status` / `toggle-mute`, `tycho-network-ctl status`, `tycho-power-session --profile get` / `cycle`; spawns detached quick actions (`tycho-slot-launch launcher`, `tycho-control gui`, `tycho-slot-launch --in-terminal bluetooth`, `tycho-slot-launch --in-terminal mixer`, `tycho-slot-launch --in-terminal system_monitor`, `tycho-power-session --menu`).
+       - Public `collect_bar_snapshot<B: BarBackend>(backend: &B, config: &BarConfig, tray_items: Vec<sni::SniItemSummary>, clock_text: String) -> BarSnapshot`: degrades any failing subsystem independently (`compositor_connected = false`, `audio = None`, `network = None`, `power = None`) without failing snapshot collection.
+     - Public layout & narrow-width/long-text formatting helpers:
+       - `truncate_label(text: &str, max_chars: usize) -> String` (Unicode scalar safe; appends `"..."` when truncated and `max_chars >= 4`, strips ASCII control characters).
+       - `BarRenderedLabels { pub workspaces_summary: String, pub focused_title: String, pub clock: String, pub network: String, pub audio: String, pub power: String, pub tray_summary: String }`
+       - `format_bar_summary(snapshot: &BarSnapshot, width_px: u32, max_title_chars: usize) -> BarRenderedLabels`: at narrow widths (`<= MIN_BAR_WIDTH_PX`, `800px`), caps `focused_title` to at most `18` chars and compacts `network` SSID to at most `12` chars and short `power` label (`"Perf"`/`"Bal"`/`"Save"`), while at wider widths uses full `max_title_chars` and descriptive labels (`"Performance"`/`"Balanced"`/`"Power Saver"`). Offline subsystems render deterministic non-empty fallbacks (`"Net: --"`, `"Vol: --"`, `"Pwr: --"`).
+  3. `components/bar/src/sni.rs` (built-in D-Bus `StatusNotifierWatcher` & SNI tray state per D4):
+     - Public `SniStatus` (`Passive`, `Active`, `NeedsAttention`, `#[serde(rename_all = "snake_case")]`) and `SniItemSummary { pub service: String, pub object_path: String, pub id: String, pub title: String, pub icon_name: String, pub status: SniStatus }`.
+     - Public `SniState` (deterministic pure-Rust registry):
+       - `register_item(&mut self, sender: &str, service_or_path: &str) -> Result<SniItemSummary, BarError>`: supports both SNI registration conventions — bus name (`"org.example.Tray"` -> `object_path = "/StatusNotifierItem"`) and object path (`"/StatusNotifierItem"` or `"/org/ayatana/NotificationItem/app"` -> `service = sender`); rejects empty strings, control chars, or missing sender when object-path form is used; deduplicates by `(service, object_path)`.
+       - `unregister_item(&mut self, key: &str) -> bool`, `remove_by_owner(&mut self, bus_name: &str) -> usize`.
+       - `register_host(&mut self, host_service: &str) -> Result<bool, BarError>`, `is_host_registered(&self) -> bool`, `protocol_version(&self) -> i32` (returns `0`), `registered_items(&self) -> Vec<String>` (sorted deterministic `"<service><object_path>"`), `update_metadata(&mut self, service: &str, object_path: &str, id: String, title: String, icon_name: String, status: SniStatus) -> bool`, `snapshot_items(&self) -> Vec<SniItemSummary>`.
+     - Public `StatusNotifierWatcherDbus` implementing `#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]` (methods `register_status_notifier_item`, `register_status_notifier_host`; properties `registered_status_notifier_items`, `is_status_notifier_host_registered`, `protocol_version`; signals `status_notifier_item_registered`, `status_notifier_item_unregistered`, `status_notifier_host_registered`) and `spawn_sni_watcher` helper starting the D-Bus service on a background thread (returning `Err(BarError::Dbus(_))` cleanly if no session bus is available).
+
+Must still work:
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+  - No root `Cargo.toml` exists and `components/bar` compiles cleanly both with default features (`gtk4-ui`) and `--no-default-features`.
+
+Drops: none
+
+Tests:
+  - `bar_snapshot_graceful_degradation_and_ipc_round_trip`: binds a real temporary `UnixListener` serving `GetWorkspaces`, `GetState`, and `SwitchWorkspace` frames matching `tycho-compositor`, verifies `SystemBarBackend::query_compositor` and `switch_workspace`, and verifies `collect_bar_snapshot` degrades offline audio/network/power cleanly while retaining compositor workspaces and SNI items -> assertions pass.
+  - `bar_narrow_width_and_long_text_formatting`: runs `format_bar_summary` with a 120-char `focused_app_id`, 80-char SSID, and 9 workspaces at `width_px = 800` (`MIN_BAR_WIDTH_PX`) and `2560` -> verifies bounded ellipsis truncation (`<= 18` chars for title and compact indicators at `800px`) and full formatting at `2560px`, plus offline fallback labels.
+  - `sni_registry_register_dedup_metadata_and_owner_cleanup`: tests bus-name (`"org.example.App"`) and object-path (`"/org/ayatana/NotificationItem/example"`) registrations, invalid input rejection, duplicate suppression, host registration, metadata updates, and `remove_by_owner` cleanup -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'fn bar_snapshot_graceful_degradation_and_ipc_round_trip' components/bar/src/lib.rs && grep -qE 'fn bar_narrow_width_and_long_text_formatting' components/bar/src/lib.rs && grep -qE 'fn sni_registry_register_dedup_metadata_and_owner_cleanup' components/bar/src/sni.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4U: Add `components/bar` GTK 4 `gtk4-layer-shell` Panel UI, `tycho-bar` CLI & README
+
+* **Recommended Command:** `/boost`
+* **Advances:** `FEAT-0002`, `TASK-0001`
+
+```text
+[STEP_ID]
+STEP 4U: Implement the GTK 4 + `gtk4-layer-shell` status bar UI, `tycho-bar` CLI (`--status`, `--dry-run`, `--position`, `--height`, `--config`, `--socket`), and `components/bar/README.md` with zero animations and non-blocking async telemetry refresh.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/Cargo.toml
+  - components/bar/Cargo.lock
+  - components/bar/src/lib.rs
+  - components/bar/src/ui.rs (NEW)
+  - components/bar/src/main.rs (NEW)
+  - components/bar/README.md (NEW)
+READ_ONLY_REFS:
+  - components/bar/src/lib.rs:1-400 (BarConfig, BarSnapshot, BarBackend, SystemBarBackend, QuickAction, format_bar_summary, MIN_BAR_WIDTH_PX)
+  - components/bar/src/sni.rs:1-300 (SniState, SniItemSummary, spawn_sni_watcher)
+  - components/power-session/src/ui.rs:1-492 (GTK 4 + gtk4-layer-shell 0.9/0.5 initialization, zero-animation CSS, feature gating)
+  - components/tycho-control/src/gui.rs:280-360 (non-blocking gio::spawn_blocking worker pattern and JoinError recovery)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER block the GTK 4 main thread with synchronous subprocess or socket I/O inside signal handlers. NEVER hardcode `/home/`, `sway`, or `COSMIC` references. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/bar/Cargo.toml && test -f components/bar/src/lib.rs && test -f components/bar/src/sni.rs
+
+[MUTATION_SPEC]
+Goal: Complete `components/bar` (`tycho-bar`) as a runnable GTK 4 `gtk4-layer-shell` status bar with live workspace switching, clock, SNI tray, quick-access controls (Network/`bluetui`, Audio, Power Profiles, `btop`, `tycho-control`, Power Menu), zero animations, and headless `--status`/`--dry-run` inspection modes.
+
+Contract & Behavior:
+  1. `components/bar/Cargo.toml` & `components/bar/src/lib.rs`:
+     - Add `[[bin]] name = "tycho-bar" path = "src/main.rs"` to `components/bar/Cargo.toml` and expose `pub mod ui;` in `components/bar/src/lib.rs`.
+  2. `components/bar/src/ui.rs`:
+     - Public constants: `BAR_NAMESPACE: &str = "tycho-bar"`, `BAR_CSS: &str` (explicit `transition: none;` and `animation: none;` on all bar widgets, dark `#181a1f` surface, crisp `.workspace-btn.active` highlight, `.status-muted` / `.status-alert` states, zero `sway`/`cosmic` references).
+     - Public toolkit-independent helpers (compiled under both default and `--no-default-features`):
+       - `compute_bar_anchors(position: BarPosition) -> (&'static str, &'static str)` (returns `("top", "left|right|top")` or `("bottom", "left|right|bottom")`).
+       - `format_bar_dry_run_summary(config: &BarConfig, snapshot: &BarSnapshot, compositor_socket: Option<&Path>) -> String`: prints namespace, layer (`top`), anchors, `exclusive_zone: auto`, height, compositor socket, narrow (`800px`) and wide (`1920px`) rendered labels, SNI tray count, and quick-action bindings.
+     - Public `run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Result<(), BarError>`:
+       - Under `#[cfg(feature = "gtk4-ui")]`: initializes GTK 4, disables GTK animations (`settings.set_gtk_enable_animations(false)`), loads `BAR_CSS`, configures `gtk4::Window` with `init_layer_shell()`, `Layer::Top`, `namespace = BAR_NAMESPACE`, `Edge::Left | Edge::Right` + `Edge::Top` or `Edge::Bottom`, `auto_exclusive_zone_enable()`, `KeyboardMode::None`, `height_request = config.height_px`.
+       - Builds top-down `gtk4::CenterBox` (`.tycho-bar-root`):
+         - Start (`gtk4::Box` `.bar-left`): Apps launcher button (`QuickAction::Launcher`), dynamic workspace pill buttons (`1..=N`, clicking invokes `SwitchWorkspace` via non-blocking `gio::spawn_blocking`), and focused window/app label (`EllipsizeMode::End`, bounded `max_width_chars`).
+         - Center (`gtk4::Label` `.bar-clock`): live local clock formatted via `chrono::Local::now().format(&config.clock_format)`.
+         - End (`gtk4::Box` `.bar-right`): SNI tray icon container (updated from `SniState` when `config.show_sni_tray` is true) + quick-access controls: Network button (`QuickAction::NetworkSettings`), Bluetooth button (`QuickAction::BluetoothTui`), Audio mute toggle button (runs `toggle_audio_mute` off the main thread with in-flight guard and re-enables on both `Ok` and worker `Err`) + Mixer button (`QuickAction::AudioMixer`), Power Profile cycle button (runs `cycle_power_profile` off the main thread with in-flight guard and `Err` recovery), Monitor button (`QuickAction::SystemMonitor`), and Power Menu button (`QuickAction::PowerMenu`).
+       - Starts `spawn_sni_watcher` (logging warning on D-Bus unavailability without aborting the bar), starts background `TYCHO_COMPOSITOR_SOCK` `SubscribeEvents` listener thread (reconnecting with bounded backoff and scheduling refresh on `WorkspaceChanged`/`FocusChanged`/`OutputsChanged`), and schedules periodic non-blocking telemetry refresh via `glib::timeout_add_local` + `gio::spawn_blocking`.
+       - Under `#[cfg(not(feature = "gtk4-ui"))]`: returns `Err(BarError::Validation("gtk4-ui feature is disabled".to_owned()))`.
+  3. `components/bar/src/main.rs`:
+     - CLI options: `--position <top|bottom>`, `--height <PX>`, `--config <PATH>`, `--socket <PATH>`, `--status` (prints `BarSnapshot` JSON to stdout and exits `0`), `--dry-run` (prints `format_bar_dry_run_summary` to stdout and exits `0`), `-h`/`--help` (prints usage and exits `0`).
+     - Rejects unknown flags, missing option values, invalid `--position`, or out-of-range `--height` with non-zero exit code and stderr diagnostic.
+     - Propagates errors from `run_bar_ui` / config load as non-zero exit code.
+  4. `components/bar/README.md`:
+     - Concise documentation covering responsibility, zero-animation GTK 4 `gtk4-layer-shell` contract, `tycho-compositor` IPC + D-Bus `org.kde.StatusNotifierWatcher` + quick-access slot bindings, CLI usage (`--status`, `--dry-run`, `--position`), standalone non-workspace isolation, and out-of-scope boundaries.
+
+Must still work:
+  - All `STEP 4T` tests in `src/lib.rs` and `src/sni.rs` continue to pass under both default (`gtk4-ui`) and `--no-default-features` builds.
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+
+Drops: none
+
+Tests:
+  - `bar_ui_layout_css_and_dry_run_summary`: verifies `BAR_CSS` contains `transition: none` and `animation: none` and zero `sway`/`cosmic` strings, verifies `compute_bar_anchors` for `Top` and `Bottom`, and verifies `format_bar_dry_run_summary` includes narrow (`800px`) truncated output for a long focused title and all quick-action bindings -> assertions pass.
+  - `bar_cli_parses_flags_and_rejects_invalid_options`: exercises CLI parser with `--status`, `--dry-run`, `--position bottom --height 32 --socket /tmp/tycho.sock`, `--help`, and rejects `--position left`, `--height 5`, and unknown flags -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null && cargo run --quiet -- --status >/dev/null) && test -f components/bar/README.md && grep -qE 'fn bar_ui_layout_css_and_dry_run_summary' components/bar/src/ui.rs && grep -qE 'fn bar_cli_parses_flags_and_rejects_invalid_options' components/bar/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4V: Implement `components/launcher` Core Crate (XDG `.desktop` Parser, `$XDG_CURRENT_DESKTOP`, Spotlight Search, Slot Loader & Toggle Socket)
+
+* **Recommended Command:** `/goal`
+* **Advances:** `FEAT-0011`, `TASK-0004`
+
+```text
+[STEP_ID]
+STEP 4V: Create the standalone `components/launcher` (`tycho-launcher`) library crate porting `sway-apps-menu`'s XDG `.desktop` parser and Spotlight search to `$XDG_CURRENT_DESKTOP` (`Tycho`), layered `slots.toml`/`user.d/` slot lookup, Tycho-native builtin actions, and a hardened `0o600` Unix toggle socket.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/launcher/Cargo.toml (NEW)
+  - components/launcher/Cargo.lock (NEW)
+  - components/launcher/src/lib.rs (NEW)
+  - components/launcher/src/desktop.rs (NEW)
+  - components/launcher/src/spotlight.rs (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:136-146 (D6 sway-apps-menu GTK 3 -> GTK 4 adaptation map)
+  - components/power-session/src/lib.rs:157-261 (ToggleGuard and 0o600 symlink_metadata acquire_or_toggle contract)
+  - components/tycho-control/src/slots.rs:11-189 (canonical SlotRegistry defaults and SlotSpec schema)
+  - components/tui-suite/config/slots.toml:1-65 (default slots.toml structure)
+  - components/launcher/nebulous.component.toml:1-18 (component metadata and boundary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` or add any cross-component `path = "../..."` dependency in `components/launcher/Cargo.toml`. NEVER hardcode personal paths (`/home/...`), `swaymsg`, `waybar`, `foot`, `OnlyShowIn=sway`, or `COSMIC` IDs. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide a standalone, process-isolated `tycho-launcher` library crate implementing XDG `.desktop` discovery with `$XDG_CURRENT_DESKTOP` filtering, XDG `Exec` field-code stripping and `Terminal=true` slot wrapping, ranked Spotlight search (`App`/`Action`/`Run`), Tycho-native slot-backed builtin actions, and a hardened `0o600` single-instance toggle socket.
+
+Contract & Behavior:
+  1. `components/launcher/Cargo.toml` (standalone crate, zero root workspace, zero path dependencies):
+     - Package `name = "tycho-launcher"`, `version = "0.1.0"`, `edition = "2021"`, `[lib] name = "tycho_launcher" path = "src/lib.rs"`.
+     - Features: `default = ["gtk4-ui"]`, `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]`.
+     - Dependencies: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`, `gtk4 = { version = "0.9", optional = true }`, `gtk4-layer-shell = { version = "0.5", optional = true }`.
+  2. `components/launcher/src/lib.rs` (`pub mod desktop; pub mod spotlight;`):
+     - Public constants: `LAUNCHER_CONTRACT_VERSION: u32 = 1`, `DEFAULT_DESKTOP_NAME: &str = "Tycho"`.
+     - Public `LauncherError` (`thiserror::Error`): `Io`, `Toml`, `Json`, `NotASocket(PathBuf)`, `EmptyCommand`, `CommandSpawn { program: String, source: std::io::Error }`, `Validation(String)`.
+     - Public `LauncherConfig` (`#[serde(default)]`, `from_toml_str`, `load_from_path`):
+       - `pinned_ids: Vec<String>` (default `["chromium.desktop", "rio.desktop", "tycho-control.desktop"]`), `max_spotlight_results: usize` (`14`), `menu_width_px: i32` (`600`), `menu_height_px: i32` (`560`), `spotlight_width_px: i32` (`620`), `spotlight_max_height_px: i32` (`420`).
+     - Public layered slot loader (`SlotCommand { pub command: String, pub args: Vec<String>, pub env: BTreeMap<String, String> }`, `LoadedSlots`, `load_slots_from_dirs(user_config_dir: Option<&Path>, system_config_dir: Option<&Path>) -> LoadedSlots`):
+       - Seeds canonical Tycho defaults (`terminal`=`rio`, `browser`=`chromium`, `file_manager`=`yazi`, `system_monitor`=`btop`, `bluetooth`=`bluetui`, `mixer`=`wiremix`, `power_menu`=`tycho-power-session --menu`, `lock`=`tycho-lock`, `control`=`tycho-control`).
+       - Layers `<system_config_dir>/slots.toml`, `<system_config_dir>/user.d/*.toml`, `<user_config_dir>/slots.toml`, `<user_config_dir>/user.d/*.toml` (lexicographical order within `user.d/`, later overrides earlier, matching `tycho-control::load_effective_slots`). Missing or unreadable optional files are skipped gracefully.
+     - Public hardened `0o600` single-instance `ToggleGuard` + `acquire_or_toggle<F: Fn() + Send + 'static>(socket_path: &Path, on_toggle: F) -> Result<Option<ToggleGuard>, LauncherError>`:
+       - Inspects via `fs::symlink_metadata`, refuses regular files/directories/symlinks (`Err(LauncherError::NotASocket(_))`), signals `"toggle\n"` to an active listener (`Ok(None)`), unlinks only verified stale sockets on `ConnectionRefused`, and binds with `0o600` permissions.
+     - Public `LaunchPlan { pub program: String, pub args: Vec<String>, pub env: BTreeMap<String, String>, pub working_dir: Option<PathBuf> }`, `parse_exec_tokens(exec: &str) -> Vec<String>`, `build_desktop_launch_plan(entry: &desktop::DesktopEntry, slots: &LoadedSlots) -> Result<LaunchPlan, LauncherError>`, `CommandLauncher` trait + `SystemCommandLauncher`:
+       - Parses Desktop Entry `Exec` quotes/escapes without shell `eval`, strips field codes (`%f`, `%F`, `%u`, `%U`, `%d`, `%D`, `%n`, `%N`, `%i`, `%c`, `%k`, `%v`, `%m`; unescapes `%%` to `%`), and when `entry.terminal` is `true` wraps argv via the resolved `terminal` slot (`<terminal.command> [terminal.args...] -e <argv...>`, merging `terminal.env`).
+       - `SystemCommandLauncher` spawns detached processes with null stdio (or `/bin/sh -c <cmd>` strictly for explicit `SpotlightItem::ShellCmd`).
+  3. `components/launcher/src/desktop.rs`:
+     - Public `Category` enum (`All`, `Pinned`, `Development`, `Internet`, `Media`, `Games`, `Office`, `System`, `Other`) with `SIDEBAR_ORDER`, `label(self) -> &'static str`, `icon_name(self) -> &'static str`.
+     - Public `DesktopEntry { pub id: String, pub path: PathBuf, pub name: String, pub comment: String, pub icon: String, pub exec: String, pub working_dir: Option<PathBuf>, pub terminal: bool, pub categories: Vec<String>, pub keywords: Vec<String> }` (`Serialize`, `Deserialize`).
+     - Public `current_desktop_names(raw: Option<&str>) -> Vec<String>`: splits `XDG_CURRENT_DESKTOP` on `':'`, trimming non-empty names; defaults to `vec!["Tycho".to_owned()]` when unset or empty.
+     - Public `parse_desktop_str(content: &str, id: String, path: PathBuf, active_desktops: &[String]) -> Option<DesktopEntry>` and `parse_desktop_file(path: &Path, active_desktops: &[String]) -> Option<DesktopEntry>`:
+       - Parses `[Desktop Entry]` (`Type`, `Name`, `Comment`/`GenericName`, `Icon`, `Exec`, `Path`, `Terminal`, `NoDisplay`, `Hidden`, `OnlyShowIn`, `NotShowIn`, `Categories`, `Keywords`).
+       - Filters `OnlyShowIn` / `NotShowIn` case-insensitively against `active_desktops` (ZERO hardcoded `sway`/`wlroots` filter).
+     - Public `desktop_search_dirs() -> Vec<PathBuf>` (honoring `XDG_DATA_HOME` and `XDG_DATA_DIRS` with standard XDG/Flatpak fallbacks) and `load_desktop_entries_from_dirs(dirs: &[PathBuf], active_desktops: &[String]) -> Vec<DesktopEntry>`:
+       - Higher-priority directories shadow lower-priority entries with the same filename `id` — including when the higher-priority file marks `Hidden=true` or `NoDisplay=true`. Results are sorted case-insensitively by `name` then `id`.
+     - `DesktopEntry::matches_category(&self, cat: Category, pinned_ids: &[String]) -> bool` and `matches_query(&self, query: &str) -> bool`.
+  4. `components/launcher/src/spotlight.rs`:
+     - Public `SpotlightKind` (`App`, `Action`, `Run`, `badge(&self) -> &'static str`), `SpotlightAction { pub name: String, pub comment: String, pub icon: String, pub keywords: Vec<String>, pub program: String, pub args: Vec<String>, pub env: BTreeMap<String, String> }`, `SpotlightItem` (`App(DesktopEntry)`, `Action(SpotlightAction)`, `ShellCmd(String)`) with `title()`, `subtitle()`, `icon()`, `kind()`.
+     - Public `builtin_actions(slots: &LoadedSlots) -> Vec<SpotlightItem>`: builds Tycho-native actions strictly from `slots` (`System Settings` -> `tycho-control gui`, `Control Deck (TUI)` -> terminal + `tycho-control tui`, `Terminal` -> `terminal` slot, `Web Browser` -> `browser` slot, `File Manager` -> terminal + `file_manager` slot, `System Monitor` -> terminal + `system_monitor` slot, `Bluetooth` -> terminal + `bluetooth` slot, `Power Menu` -> `power_menu` slot, `Lock Screen` -> `lock` slot). Zero hardcoded personal paths or sway commands.
+     - Public `search_spotlight(apps: &[DesktopEntry], actions: &[SpotlightItem], pinned_ids: &[String], raw_query: &str, max_results: usize) -> Vec<SpotlightItem>`: supports `> <cmd>` Run prefix, empty-query defaults (up to 5 pinned apps + 3 builtin actions truncated to `max_results`), and deterministic 0..=4 match ranking (exact < prefix < word-prefix < substring < comment/keyword/id; alphabetical tie-break).
+
+Must still work:
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+  - No root `Cargo.toml` exists and `components/launcher` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features`.
+
+Drops: none
+
+Tests:
+  - `desktop_parser_honors_xdg_current_desktop_and_shadowing`: creates temporary high- and low-priority `.desktop` dirs verifying `OnlyShowIn=Tycho`, `NotShowIn=Tycho`, `OnlyShowIn=GNOME` exclusion, `NoDisplay=true` shadowing a lower-priority entry with the same `id`, XDG `Exec` field-code stripping (`%U`, `%%`), and `Terminal=true` wrapping with configured `terminal` slot -> assertions pass.
+  - `spotlight_ranking_run_prefix_and_tycho_builtin_actions`: verifies prefix > word > substring ranking, `> echo hello` returning `SpotlightKind::Run`, empty-query pinned+action defaults, and asserts no `builtin_actions` program/arg/comment contains `swaymsg`, `waybar`, `foot`, or `/home/` -> assertions pass.
+  - `launcher_toggle_socket_and_layered_slots_resolution`: verifies `0o600` socket permissions, running-instance toggle signal, refusal of regular files and symlinks (`NotASocket`), and `system -> user -> user.d/*.toml` slot precedence -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'fn desktop_parser_honors_xdg_current_desktop_and_shadowing' components/launcher/src/desktop.rs && grep -qE 'fn spotlight_ranking_run_prefix_and_tycho_builtin_actions' components/launcher/src/spotlight.rs && grep -qE 'fn launcher_toggle_socket_and_layered_slots_resolution' components/launcher/src/lib.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4W: Add `components/launcher` GTK 4 `gtk4-layer-shell` App Menu & `--spotlight` UI, `tycho-launcher` CLI & README
+
+* **Recommended Command:** `/boost`
+* **Advances:** `FEAT-0011`, `TASK-0004`
+
+```text
+[STEP_ID]
+STEP 4W: Implement the GTK 4 + `gtk4-layer-shell` App Menu and `--spotlight` launcher UI (ported from `sway-apps-menu` with zero animations and deferred post-dismissal launch), `tycho-launcher` CLI, and `components/launcher/README.md`.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/launcher/Cargo.toml
+  - components/launcher/Cargo.lock
+  - components/launcher/src/lib.rs
+  - components/launcher/src/ui.rs (NEW)
+  - components/launcher/src/main.rs (NEW)
+  - components/launcher/README.md (NEW)
+READ_ONLY_REFS:
+  - components/launcher/src/lib.rs:1-400 (LauncherConfig, LoadedSlots, ToggleGuard, acquire_or_toggle, LaunchPlan, build_desktop_launch_plan, CommandLauncher)
+  - components/launcher/src/desktop.rs:1-300 (Category, DesktopEntry, current_desktop_names, load_desktop_entries_from_dirs)
+  - components/launcher/src/spotlight.rs:1-300 (SpotlightItem, SpotlightKind, builtin_actions, search_spotlight)
+  - components/power-session/src/ui.rs:209-492 (GTK 4 + gtk4-layer-shell 0.9/0.5 single-instance toggle, focus-out grace, GMainContext drain + display.sync() deferred execution)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER spawn launched apps while holding `KeyboardMode::Exclusive` (always close window, drain main context + sync display, drop `ToggleGuard`, then spawn). NEVER hardcode `/home/`, `sway`, or `COSMIC` references. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/launcher/Cargo.toml && test -f components/launcher/src/desktop.rs && test -f components/launcher/src/spotlight.rs
+
+[MUTATION_SPEC]
+Goal: Complete `components/launcher` (`tycho-launcher`) as a runnable GTK 4 `gtk4-layer-shell` categorized App Menu and `--spotlight` App/Action/Run launcher with zero animations, single-instance toggle sockets, deferred post-dismissal launching, and headless CLI inspection modes.
+
+Contract & Behavior:
+  1. `components/launcher/Cargo.toml` & `components/launcher/src/lib.rs`:
+     - Add `[[bin]] name = "tycho-launcher" path = "src/main.rs"` to `components/launcher/Cargo.toml` and expose `pub mod ui;` in `components/launcher/src/lib.rs`.
+  2. `components/launcher/src/ui.rs`:
+     - Public constants: `APP_MENU_NAMESPACE: &str = "tycho-launcher"`, `SPOTLIGHT_NAMESPACE: &str = "tycho-spotlight"`, `MIN_MENU_WIDTH_PX: i32 = 600`, `MIN_MENU_HEIGHT_PX: i32 = 560`, `MIN_SPOTLIGHT_WIDTH_PX: i32 = 620`, `FOCUS_OUT_GRACE_MS: u64 = 200`, `LAUNCHER_CSS: &str` (explicit `transition: none;` and `animation: none;`, dark surface `#181a1f`, `.category-sidebar`, `.spotlight-frame`, `.spotlight-badge`, zero `sway`/`cosmic` references).
+     - Public toolkit-independent UI state & key/layout helpers (compiled under both default and `--no-default-features`):
+       - `LauncherMode` (`AppMenu`, `Spotlight`), `LauncherKey` (`Escape`, `Return`, `Up`, `Down`, `CtrlF`, `Slash`, `Other`), `LauncherDisposition` (`Close`, `ActivateSelected`, `MoveNext`, `MovePrev`, `FocusSearch`, `PassThrough`).
+       - `handle_launcher_key(key: LauncherKey, search_focused: bool) -> LauncherDisposition`: `Escape` -> `Close`, `Return` -> `ActivateSelected`, `Up` -> `MovePrev`, `Down` -> `MoveNext`, `CtrlF` -> `FocusSearch`, `Slash` -> `FocusSearch` when `!search_focused` else `PassThrough`, `Other` -> `PassThrough`.
+       - `should_close_on_focus_loss(elapsed: Duration) -> bool` (strictly `elapsed > Duration::from_millis(FOCUS_OUT_GRACE_MS)`).
+       - `AppMenuState` (`new(entries: Vec<DesktopEntry>)`, `set_category`, `set_query`, `move_selection(delta: isize, pinned_ids: &[String])`, `filtered_entries<'a>(&'a self, pinned_ids: &[String]) -> Vec<&'a DesktopEntry>`, `selected_entry<'a>(&'a self, pinned_ids: &[String]) -> Option<&'a DesktopEntry>`).
+       - `truncate_entry_text(text: &str, max_chars: usize) -> String` (Unicode-safe truncation with `"..."` when `max_chars >= 4`, strips ASCII control chars).
+       - `default_toggle_socket_path(mode: LauncherMode) -> PathBuf` (`$XDG_RUNTIME_DIR/tycho-launcher.sock` for `AppMenu`, `$XDG_RUNTIME_DIR/tycho-spotlight.sock` for `Spotlight`, safe temp fallback when unset).
+       - `format_launcher_dry_run_summary(mode: LauncherMode, config: &LauncherConfig, slots: &LoadedSlots, toggle_socket: &Path, entries_count: usize) -> String`.
+       - `run_deferred_selection<L: CommandLauncher>(selected: Option<LaunchPlan>, launcher: &L) -> Result<(), LauncherError>`.
+     - Public GTK 4 entry points (`run_app_menu`, `run_spotlight`):
+       - Under `#[cfg(feature = "gtk4-ui")]`:
+         - Acquire `ToggleGuard` first (`acquire_or_toggle`); if another instance is active, exit `Ok(())` cleanly.
+         - Initialize GTK 4, disable animations (`settings.set_gtk_enable_animations(false)`), load `LAUNCHER_CSS`.
+         - `run_app_menu`: `Layer::Top`, `namespace = APP_MENU_NAMESPACE`, `Edge::Top | Edge::Left`, margins `(4, 4)`, `KeyboardMode::Exclusive`, `default_size(config.menu_width_px.max(MIN_MENU_WIDTH_PX), config.menu_height_px.max(MIN_MENU_HEIGHT_PX))`. Top-down container tree: Root `Box(Vertical)` -> Header (`SearchEntry`) -> `Separator` -> Body `Box(Horizontal)` (Left category sidebar `width_request(198)` + Right `ScrolledWindow` -> `ListBox` with `EllipsizeMode::End` + bounded `max_width_chars`) -> Footer `Box(Horizontal)` (quick buttons wired to `tycho-control gui`, `terminal` slot, and `power_menu` slot).
+         - `run_spotlight`: `Layer::Top`, `namespace = SPOTLIGHT_NAMESPACE`, `Edge::Top` (horizontally centered), top margin `96`, `KeyboardMode::Exclusive`, width `config.spotlight_width_px.max(MIN_SPOTLIGHT_WIDTH_PX)`, `ScrolledWindow` max height `config.spotlight_max_height_px`, live ranked `search_spotlight` rows with `SpotlightKind::badge()` pill and ellipsized title/subtitle.
+         - Both modes close cleanly on `Escape`, focus loss after `FOCUS_OUT_GRACE_MS`, toggle socket signal, or row activation; drain `GMainContext`, call `display.sync()`, drop `window` and `ToggleGuard`, and ONLY THEN execute the deferred `LaunchPlan` (or print `[dry-run]` when `dry_run` is true).
+       - Under `#[cfg(not(feature = "gtk4-ui"))]`: return `Err(LauncherError::Validation("gtk4-ui feature is disabled".to_owned()))`.
+  3. `components/launcher/src/main.rs`:
+     - CLI options: `--spotlight`, `--config <PATH>`, `--slots-dir <PATH>`, `--toggle-socket <PATH>`, `--list-apps` (prints JSON array of discovered `DesktopEntry` records), `--search <QUERY>` (prints JSON array of ranked `SpotlightItem` results), `--dry-run` (prints `format_launcher_dry_run_summary`), `-h`/`--help`.
+     - Rejects unknown flags and missing flag arguments with non-zero exit code.
+  4. `components/launcher/README.md`:
+     - Concise documentation covering the GTK 4 `sway-apps-menu` port (`App Menu` + `--spotlight`), `$XDG_CURRENT_DESKTOP` filtering, `slots.toml`/`user.d/` slot integration, `0o600` toggle sockets, deferred post-dismissal launch, zero animations, CLI flags, and standalone isolation.
+
+Must still work:
+  - All `STEP 4V` tests in `src/lib.rs`, `src/desktop.rs`, and `src/spotlight.rs` continue to pass under both default (`gtk4-ui`) and `--no-default-features` builds.
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+
+Drops: none
+
+Tests:
+  - `launcher_ui_key_dispatch_long_text_and_dry_run_summary`: verifies `AppMenuState` category/query filtering & wrapped selection bounds, `handle_launcher_key` (including `Slash` unfocused vs focused), `should_close_on_focus_loss` boundary at `200ms`, `LAUNCHER_CSS` zero-animation check, long title/comment truncation at narrow `600px`/`620px` sizes, `run_deferred_selection` mock invocation, and `format_launcher_dry_run_summary` for both `AppMenu` and `Spotlight` -> assertions pass.
+  - `launcher_cli_parses_modes_and_rejects_unknown_flags`: tests `--spotlight`, `--list-apps`, `--search "> echo hi"`, `--dry-run`, `--help`, and rejects unknown flags and missing `--search` value -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null && cargo run --quiet -- --spotlight --dry-run >/dev/null && cargo run --quiet -- --search "> echo test" >/dev/null) && test -f components/launcher/README.md && grep -qE 'fn launcher_ui_key_dispatch_long_text_and_dry_run_summary' components/launcher/src/ui.rs && grep -qE 'fn launcher_cli_parses_modes_and_rejects_unknown_flags' components/launcher/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4X: Implement `components/notifications` Standalone D-Bus `org.freedesktop.Notifications` + GTK 4 Layer-Shell Daemon
+
+* **Recommended Command:** `/boost`
+* **Advances:** `FEAT-0013`
+
+```text
+[STEP_ID]
+STEP 4X: Implement standalone `components/notifications` (`tycho-notifications`) providing a full D-Bus `org.freedesktop.Notifications` server via `zbus`, urgency/replacement/expiration/DND state management, hardened `0o600` control socket, zero-animation GTK 4 `gtk4-layer-shell` stack UI, CLI, and updated README.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/notifications/Cargo.toml (NEW)
+  - components/notifications/Cargo.lock (NEW)
+  - components/notifications/src/lib.rs (NEW)
+  - components/notifications/src/ui.rs (NEW)
+  - components/notifications/src/main.rs (NEW)
+  - components/notifications/README.md
+READ_ONLY_REFS:
+  - components/notifications/README.md:1-28 (component responsibilities, D-Bus interface, out-of-scope OSD boundary)
+  - components/power-session/src/lib.rs:157-261 (0o600 Unix domain socket validation pattern)
+  - components/power-session/Cargo.toml:1-25 (gtk4 = "0.9", gtk4-layer-shell = "0.5" optional feature convention)
+  - components/notifications/nebulous.component.toml:1-19 (component metadata and boundary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` or add any cross-component `path = "../..."` dependency in `components/notifications/Cargo.toml`. NEVER handle hardware OSD (volume/brightness/Caps Lock) inside `notifications`. NEVER hardcode `/home/`, `sway`, or `COSMIC` references. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver a custom, process-isolated GTK 4 `org.freedesktop.Notifications` desktop notification daemon (`tycho-notifications`) with urgency levels, replacement IDs, expiration timeouts, action buttons, Do Not Disturb (DND), bounded history, zero animations, and headless CLI/unit-test verification.
+
+Contract & Behavior:
+  1. `components/notifications/Cargo.toml` (standalone crate, zero root workspace, zero path dependencies):
+     - Package `name = "tycho-notifications"`, `version = "0.1.0"`, `edition = "2021"`, `[lib] name = "tycho_notifications" path = "src/lib.rs"`, `[[bin]] name = "tycho-notifications" path = "src/main.rs"`.
+     - Features: `default = ["gtk4-ui"]`, `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]`.
+     - Dependencies: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`, `zbus = "5"`, `gtk4 = { version = "0.9", optional = true }`, `gtk4-layer-shell = { version = "0.5", optional = true }`.
+  2. `components/notifications/src/lib.rs`:
+     - Public constants: `NOTIFICATIONS_CONTRACT_VERSION: u32 = 1`, `DBUS_BUS_NAME: &str = "org.freedesktop.Notifications"`, `DBUS_OBJECT_PATH: &str = "/org/freedesktop/Notifications"`, `SERVER_NAME: &str = "tycho-notifications"`, `SERVER_VENDOR: &str = "Project-Tycho"`, `SERVER_SPEC_VERSION: &str = "1.2"`, `MIN_CARD_WIDTH_PX: i32 = 320`, `MAX_CONTROL_LINE_BYTES: usize = 16_384`.
+     - Public `NotificationError` (`thiserror::Error`): `Io`, `Json`, `Toml`, `Dbus(String)`, `NotASocket(PathBuf)`, `SocketInUse(PathBuf)`, `FrameTooLarge`, `Validation(String)`.
+     - Public types (`Serialize`, `Deserialize`): `Urgency` (`Low = 0`, `Normal = 1`, `Critical = 2`), `CloseReason` (`Expired = 1`, `DismissedByUser = 2`, `ClosedByCall = 3`, `Undefined = 4`), `NotificationAction { pub key: String, pub label: String }`, `NotifyRequest`, `NotificationRecord { pub id: u32, pub app_name: String, pub app_icon: String, pub summary: String, pub body: String, pub actions: Vec<NotificationAction>, pub urgency: Urgency, pub expire_timeout_ms: Option<u64>, pub created_at_ms: u64, pub expires_at_ms: Option<u64> }`.
+     - Public `NotificationsConfig` (`#[serde(default)]`, `from_toml_str`, `load_from_path`, `validate`): `default_timeout_ms: u64` (`5000`), `low_timeout_ms: u64` (`3000`), `critical_timeout_ms: Option<u64>` (`None`), `max_visible: usize` (`5`, validated `>= 1`), `max_history: usize` (`50`, validated `>= 1`), `card_width_px: i32` (`340`, validated `>= MIN_CARD_WIDTH_PX`), `margin_top_px: i32` (`8`), `margin_right_px: i32` (`8`), `dnd_suppress_non_critical: bool` (`true`).
+     - Public `NotificationStore` (pure deterministic state machine):
+       - `notify(&mut self, req: NotifyRequest, now_ms: u64) -> (u32, bool /* popup_visible */)`: allocates monotonic non-zero `u32` ID (wrapping past `0`); replaces active record in-place when `replaces_id > 0` matches; pairs even `[key, label]` action slices (ignoring trailing unpaired element); resolves timeout (`< 0` -> urgency default, `0` -> never expires, `> 0` -> explicit ms); appends to bounded history (`max_history`); under `dnd && dnd_suppress_non_critical && urgency != Urgency::Critical`, records in history without adding to visible popups (while `Critical` still pops up).
+       - `close(&mut self, id: u32, reason: CloseReason) -> Option<(u32, CloseReason)>`, `close_all(&mut self, reason: CloseReason) -> Vec<(u32, CloseReason)>`, `expire_due(&mut self, now_ms: u64) -> Vec<(u32, CloseReason)>`, `set_dnd(&mut self, enabled: bool)`, `is_dnd(&self) -> bool`, `visible_notifications(&self) -> Vec<&NotificationRecord>` (ordered `Critical` first, then newest `created_at_ms` first, capped at `max_visible`), `history(&self) -> &[NotificationRecord]`.
+     - Public `zbus` service `NotificationsDbusService` (`#[zbus::interface(name = "org.freedesktop.Notifications")]`):
+       - Methods: `get_capabilities` (`["body", "actions", "persistence", "icon-static"]`), `notify` (parses `hints` `"urgency"` byte/u8/i32 safely, calls `NotificationStore::notify`, triggers UI refresh callback), `close_notification` (removes active notification and emits `notification_closed(id, 3)`), `get_server_information` (`(SERVER_NAME, SERVER_VENDOR, env!("CARGO_PKG_VERSION"), SERVER_SPEC_VERSION)`).
+       - Signals: `notification_closed(emitter, id: u32, reason: u32)` and `action_invoked(emitter, id: u32, action_key: &str)`.
+       - Helper `spawn_notifications_dbus` registering `DBUS_BUS_NAME` at `DBUS_OBJECT_PATH` on a background thread and exposing a channel/handle for emitting `NotificationClosed` and `ActionInvoked` signals from UI dismissals/expirations.
+     - Public hardened `0o600` Unix control socket (`ControlRequest`: `Status`, `SetDnd { enabled: bool }`, `ToggleDnd`, `DismissAll`, `History`; `ControlResponse`; `ControlSocketServer` + `send_control_request`): verifies `symlink_metadata().file_type().is_socket()`, rejects non-sockets/symlinks (`NotASocket`), rejects active listener (`SocketInUse`), enforces `MAX_CONTROL_LINE_BYTES`, sets `0o600`.
+  3. `components/notifications/src/ui.rs`:
+     - Public constants: `NOTIFICATIONS_NAMESPACE: &str = "tycho-notifications"`, `NOTIFICATIONS_CSS: &str` (`transition: none;` and `animation: none;`, `.urgency-low`, `.urgency-normal`, `.urgency-critical`, zero `sway`/`cosmic`).
+     - Public toolkit-independent helpers:
+       - `FormattedCard { pub id: u32, pub app_label: String, pub summary: String, pub body: String, pub actions: Vec<(String, String)>, pub urgency_class: &'static str }`
+       - `format_notification_card(record: &NotificationRecord, width_px: i32) -> FormattedCard`: strips ASCII control characters (normalizing body newlines to spaces or bounded lines), truncates `app_label`, `summary`, `body`, and action labels cleanly to fit `width_px.max(MIN_CARD_WIDTH_PX)` (`320px`) without horizontal blowup.
+       - `default_control_socket_path() -> PathBuf` (`$XDG_RUNTIME_DIR/tycho-notifications.sock`), `format_daemon_dry_run_summary(config: &NotificationsConfig, control_socket: &Path) -> String`.
+     - Public `run_notifications_daemon(config: NotificationsConfig, control_socket: PathBuf) -> Result<(), NotificationError>`:
+       - Under `#[cfg(feature = "gtk4-ui")]`: initializes GTK 4, disables animations (`settings.set_gtk_enable_animations(false)`), loads `NOTIFICATIONS_CSS`, creates `gtk4::Window` on `Layer::Overlay`, `Edge::Top | Edge::Right`, `KeyboardMode::None`, `namespace = NOTIFICATIONS_NAMESPACE`, margins from config; hides window when visible stack is empty; renders visible cards with click-to-dismiss (`CloseReason::DismissedByUser` -> D-Bus `NotificationClosed`) and action buttons (`ActionInvoked` -> `CloseReason::DismissedByUser`); runs 250ms GLib timer driving `expire_due` and emitting `NotificationClosed(id, 1)`.
+       - Under `#[cfg(not(feature = "gtk4-ui"))]`: returns `Err(NotificationError::Validation("gtk4-ui feature is disabled".to_owned()))`.
+  4. `components/notifications/src/main.rs` & `components/notifications/README.md`:
+     - CLI: `tycho-notifications [--config <PATH>] [--control-socket <PATH>] [--dry-run] [--status] [--dnd on|off|toggle] [--dismiss-all] [--notify-test <SUMMARY> [BODY]] [-h|--help]`.
+     - Update `components/notifications/README.md` with implemented binary name (`tycho-notifications`), D-Bus interface, control socket commands, DND/urgency behavior, CLI usage, and standalone isolation while preserving existing out-of-scope boundaries.
+
+Must still work:
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+  - No root `Cargo.toml` exists and `components/notifications` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features`.
+
+Drops: none
+
+Tests:
+  - `notification_store_lifecycle_replaces_urgency_expiration_and_dnd`: tests non-zero ID allocation, in-place `replaces_id`, Critical-first visible ordering capped at `max_visible`, `expire_due` (`CloseReason::Expired`), `close` (`DismissedByUser`/`ClosedByCall`), `dnd` suppressing `Low`/`Normal` while keeping `Critical` visible and recording all in bounded history -> assertions pass.
+  - `notification_card_narrow_width_long_text_and_control_socket`: verifies `format_notification_card` at `MIN_CARD_WIDTH_PX` (`320px`) with 200-char summary, 500-char body, and 4 long action labels, asserts `NOTIFICATIONS_CSS` has `transition: none` + `animation: none` and zero `sway`/`cosmic`, and verifies real `0o600` `ControlSocketServer` `SetDnd`/`Status`/`DismissAll` round-trip plus `NotASocket` refusal of regular files and symlinks -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/notifications && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn notification_store_lifecycle_replaces_urgency_expiration_and_dnd' components/notifications/src/lib.rs && grep -qE 'fn notification_card_narrow_width_long_text_and_control_socket' components/notifications/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4Y: Implement `components/osd` Standalone Transient GTK 4 `gtk4-layer-shell` OSD Daemon
+
+* **Recommended Command:** `/boost`
+* **Advances:** `FEAT-0014`
+
+```text
+[STEP_ID]
+STEP 4Y: Implement standalone `components/osd` (`tycho-osd`) consuming versioned `OsdEnvelope` JSON (`power-session`) over a hardened `0o600` Unix socket and stdin plus `tycho-compositor` IPC `ModifiersChanged` (`caps_lock`) events, rendering instant non-interactive GTK 4 `gtk4-layer-shell` overlay pop-ups with zero animations, CLI, and updated README.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/Cargo.toml (NEW)
+  - components/osd/Cargo.lock (NEW)
+  - components/osd/src/lib.rs (NEW)
+  - components/osd/src/ui.rs (NEW)
+  - components/osd/src/main.rs (NEW)
+  - components/osd/README.md
+READ_ONLY_REFS:
+  - components/osd/README.md:1-30 (component responsibilities, out-of-scope notifications/bar boundary)
+  - components/power-session/src/lib.rs:24-65 (OSD_EVENT_VERSION = 1, OsdEvent, OsdEnvelope exact serde JSON schema)
+  - components/tycho-compositor/src/ipc.rs:16-220 (IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, IpcCommand::SubscribeEvents, IpcEvent::ModifiersChanged)
+  - components/power-session/Cargo.toml:1-25 (gtk4 = "0.9", gtk4-layer-shell = "0.5" optional feature convention)
+  - components/osd/nebulous.component.toml:1-17 (component metadata and boundary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. NEVER create a root `Cargo.toml` or add any cross-component `path = "../..."` dependency in `components/osd/Cargo.toml`. NEVER implement `org.freedesktop.Notifications` inside `osd`. NEVER hardcode `/home/`, `sway`, or `COSMIC` references. Do NOT modify `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Deliver a lightweight, process-isolated GTK 4 `gtk4-layer-shell` transient OSD daemon (`tycho-osd`) that instantly displays volume, mic mute, brightness, media, Caps Lock, and power-profile pop-ups from `power-session` `OsdEnvelope` JSON and `tycho-compositor` IPC with zero animations and deterministic auto-hide.
+
+Contract & Behavior:
+  1. `components/osd/Cargo.toml` (standalone crate, zero root workspace, zero path dependencies):
+     - Package `name = "tycho-osd"`, `version = "0.1.0"`, `edition = "2021"`, `[lib] name = "tycho_osd" path = "src/lib.rs"`, `[[bin]] name = "tycho-osd" path = "src/main.rs"`.
+     - Features: `default = ["gtk4-ui"]`, `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]`.
+     - Dependencies: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`, `gtk4 = { version = "0.9", optional = true }`, `gtk4-layer-shell = { version = "0.5", optional = true }`.
+  2. `components/osd/src/lib.rs`:
+     - Public constants: `OSD_EVENT_VERSION: u32 = 1`, `IPC_PROTOCOL_VERSION: u32 = 1`, `IPC_SOCKET_ENV: &str = "TYCHO_COMPOSITOR_SOCK"`, `MAX_OSD_LINE_BYTES: usize = 16_384`, `MIN_OSD_WIDTH_PX: i32 = 240`, `DEFAULT_HIDE_TIMEOUT_MS: u64 = 1500`.
+     - Public `OsdError` (`thiserror::Error`): `Io`, `Json`, `Toml`, `UnsupportedVersion(u32)`, `FrameTooLarge`, `NotASocket(PathBuf)`, `SocketInUse(PathBuf)`, `Validation(String)`.
+     - Wire-compatible `OsdEnvelope { pub version: u32, pub event: OsdEvent }` and `OsdEvent` (`#[serde(tag = "kind", rename_all = "snake_case")]`) matching `components/power-session/src/lib.rs:30-64`:
+       - `Volume { volume_pct: u16, muted: bool }`
+       - `MicMute { muted: bool }`
+       - `Brightness { brightness_pct: u16 }`
+       - `Media { action: String }`
+       - `CapsLock { active: bool }`
+       - `PowerProfile { profile: String }`
+     - Public `parse_osd_envelope_line(line: &str) -> Result<OsdEnvelope, OsdError>`: enforces `line.len() <= MAX_OSD_LINE_BYTES` (`FrameTooLarge`) and `version == OSD_EVENT_VERSION` (`UnsupportedVersion`).
+     - Public `CapsLockTracker`: `handle_compositor_event_line(&mut self, line: &str) -> Option<OsdEnvelope>` parses `tycho-compositor` `IpcEvent::ModifiersChanged { caps_lock, num_lock }` and emits `Some(OsdEnvelope::new(OsdEvent::CapsLock { active: caps_lock }))` ONLY when `caps_lock` actually changes (ignoring `num_lock`-only changes and unrelated events).
+     - Public `OsdConfig` (`#[serde(default)]`, `from_toml_str`, `load_from_path`, `validate`): `hide_timeout_ms: u64` (`1500`, validated `>= 250`), `width_px: i32` (`260`, validated `>= MIN_OSD_WIDTH_PX`), `margin_bottom_px: i32` (`64`), `subscribe_compositor_ipc: bool` (`true`), `socket_path: Option<PathBuf>`.
+     - Public `OsdDisplayState`: `apply_event(&mut self, event: OsdEvent, now_ms: u64, timeout_ms: u64) -> &OsdEvent` (instantly replaces active event and resets `hide_deadline_ms = now_ms.saturating_add(timeout_ms)`), `active_event(&self) -> Option<&OsdEvent>`, `tick_expire(&mut self, now_ms: u64) -> bool` (clears active event when `now_ms >= deadline` and returns `true`).
+     - Public hardened `0o600` Unix socket server & client (`OsdSocketServer::bind`, `OsdSocketServer::accept_one_line` / background reader loop, `send_osd_envelope(socket_path: &Path, envelope: &OsdEnvelope) -> Result<(), OsdError>`): verifies `symlink_metadata().file_type().is_socket()`, refuses regular files/directories/symlinks (`NotASocket`), rejects active listener (`SocketInUse`), unlinks only stale `ConnectionRefused` sockets, sets `0o600`, enforces `MAX_OSD_LINE_BYTES`.
+  3. `components/osd/src/ui.rs`:
+     - Public constants: `OSD_NAMESPACE: &str = "tycho-osd"`, `OSD_CSS: &str` (`transition: none;` and `animation: none;`, dark `#181a1f` pill, crisp `.osd-progress` bar, `.osd-muted` / `.osd-alert` classes, zero `sway`/`cosmic`).
+     - Public toolkit-independent presentation helpers:
+       - `OsdPresentation { pub icon_name: String, pub title: String, pub value_label: String, pub progress_fraction: Option<f64>, pub muted_or_alert: bool }`
+       - `present_osd_event(event: &OsdEvent, width_px: i32) -> OsdPresentation`:
+         - `Volume`: `title = "Volume"`, `value_label = "Muted"` when `muted` else `"{volume_pct}%"`, `progress_fraction = Some((f64::from(volume_pct.min(100)) / 100.0))` (or `0.0` when muted), `muted_or_alert = muted || volume_pct > 100`.
+         - `MicMute`: `title = "Microphone"`, `value_label = "Muted"` / `"Active"`, `progress_fraction = None`.
+         - `Brightness`: `title = "Brightness"`, `value_label = "{clamped}%"`, `progress_fraction = Some(clamped / 100.0)`.
+         - `Media`: `title = "Media"`, truncates long `action` strings safely to narrow `width_px.max(MIN_OSD_WIDTH_PX)` (`240px`) budget with `"..."` and strips control chars.
+         - `CapsLock`: `title = "Caps Lock"`, `value_label = "ON"` / `"OFF"`, `muted_or_alert = active`.
+         - `PowerProfile`: `title = "Power Profile"`, formats `"performance"` -> `"Performance"`, `"balanced"` -> `"Balanced"`, `"power-saver"` -> `"Power Saver"` (fallback truncated string).
+       - `default_osd_socket_path() -> PathBuf` (`$XDG_RUNTIME_DIR/tycho-osd.sock`), `format_osd_dry_run_summary(config: &OsdConfig, osd_socket: &Path, compositor_socket: Option<&Path>, sample: Option<&OsdPresentation>) -> String`.
+     - Public `run_osd_daemon(config: OsdConfig, osd_socket: PathBuf, compositor_socket: Option<PathBuf>, read_stdin: bool) -> Result<(), OsdError>`:
+       - Under `#[cfg(feature = "gtk4-ui")]`: initializes GTK 4, disables animations (`settings.set_gtk_enable_animations(false)`), loads `OSD_CSS`, configures `gtk4::Window` with `init_layer_shell()`, `Layer::Overlay`, `namespace = OSD_NAMESPACE`, `Edge::Bottom` (horizontally centered), `margin_bottom = config.margin_bottom_px`, `KeyboardMode::None`, `width_request = config.width_px.max(MIN_OSD_WIDTH_PX)`; binds `OsdSocketServer`; spawns optional `TYCHO_COMPOSITOR_SOCK` `SubscribeEvents` thread (filtering via `CapsLockTracker` with bounded reconnect backoff) and optional stdin line reader thread; instantly updates widgets & shows window on event and hides window cleanly on `tick_expire`.
+       - Under `#[cfg(not(feature = "gtk4-ui"))]`: returns `Err(OsdError::Validation("gtk4-ui feature is disabled".to_owned()))`.
+  4. `components/osd/src/main.rs` & `components/osd/README.md`:
+     - CLI: `tycho-osd [--config <PATH>] [--socket <PATH>] [--compositor-socket <PATH>] [--send <JSON>] [--once <JSON>] [--stdin] [--dry-run] [-h|--help]`.
+     - `--once <JSON>` with `--dry-run` validates `OsdEnvelope` JSON and prints `format_osd_dry_run_summary` including the rendered `OsdPresentation` and exits `0`.
+     - `--send <JSON>` validates `OsdEnvelope` JSON and transmits it via `send_osd_envelope` to the running `tycho-osd` socket.
+     - Update `components/osd/README.md` with implemented binary name (`tycho-osd`), `OsdEnvelope` v1 JSON contract, `tycho-osd.sock` & `TYCHO_COMPOSITOR_SOCK` `ModifiersChanged` integration, CLI usage, and zero-animation `Layer::Overlay` contract.
+
+Must still work:
+  - `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+  - No root `Cargo.toml` exists and `components/osd` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features`.
+
+Drops: none
+
+Tests:
+  - `osd_envelope_wire_compat_caps_lock_dedup_and_expiry`: decodes exact `power-session` JSON wire strings (including `{"version":1,"event":{"kind":"power_profile","profile":"power-saver"}}` and `volume_pct: 125`), rejects `version: 2` and oversized lines (`> MAX_OSD_LINE_BYTES`), verifies `CapsLockTracker` ignores `num_lock`-only changes while emitting on `caps_lock` transitions, and verifies `OsdDisplayState` instant replacement + deadline reset + auto-hide expiry -> assertions pass.
+  - `osd_presentation_narrow_width_long_text_and_socket_round_trip`: verifies `present_osd_event` for all 6 `OsdEvent` variants including 120-char `Media` action truncation at `MIN_OSD_WIDTH_PX` (`240px`), asserts `OSD_CSS` has `transition: none` + `animation: none` and zero `sway`/`cosmic`, and verifies real `0o600` `OsdSocketServer` + `send_osd_envelope` round-trip plus `NotASocket` refusal of regular files and symlinks -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run --once '{"version":1,"event":{"kind":"volume","volume_pct":75,"muted":false}}' >/dev/null) && grep -qE 'fn osd_envelope_wire_compat_caps_lock_dedup_and_expiry' components/osd/src/lib.rs && grep -qE 'fn osd_presentation_narrow_width_long_text_and_socket_round_trip' components/osd/src/ui.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

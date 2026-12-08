@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0137"
+type = "task"
+title = "Implement standalone components/notifications daemon (tycho-notifications: D-Bus org.freedesktop.Notifications via zbus, urgency/replacement/expiration/DND store, 0o600 control socket, zero-animation GTK 4 gtk4-layer-shell notification stack, CLI, and README) (FEAT-0013)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T20:39:41Z"
+updated_at = "2026-12-08T20:39:41Z"
+source_ref = "STEP 4X"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
