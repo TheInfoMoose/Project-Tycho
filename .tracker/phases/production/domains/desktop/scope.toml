@@ -393,7 +393,7 @@ created_at = "2026-12-08T12:54:32Z"
 [[items.tasks]]
 id = "TASK-0129"
 title = 'Reject ASCII control characters outside \t/\n/\r (closing VT 0x0b / FF 0x0c opaque-tag bypass) in components/network/src/vpn.rs (BUG-0101)'
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T14:19:34Z"
 
