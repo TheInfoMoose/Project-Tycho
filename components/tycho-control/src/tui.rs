@@ -52,6 +52,18 @@ impl SettingsTab {
         }
     }
 
+    fn compact_title(&self) -> &'static str {
+        match self {
+            Self::Display => "Dsp",
+            Self::Audio => "Aud",
+            Self::Power => "Pwr",
+            Self::Input => "Inp",
+            Self::Network => "Net",
+            Self::Sharing => "Shr",
+            Self::Slots => "Slt",
+        }
+    }
+
     pub fn index(&self) -> usize {
         match self {
             Self::Display => 0,
@@ -99,7 +111,10 @@ impl ControlDeckApp {
     fn switch_tab(&mut self, tab: SettingsTab) {
         self.active_tab = tab;
         self.selected_row = 0;
-        self.pending_firewall_confirm = false;
+        if self.pending_firewall_confirm {
+            self.pending_firewall_confirm = false;
+            self.status_message = "Firewall apply cancelled".to_string();
+        }
     }
 
     fn item_count(&self) -> usize {
@@ -113,8 +128,11 @@ impl ControlDeckApp {
             }
             SettingsTab::Audio => 2,
             SettingsTab::Power => {
-                let profiles = self.available_power_profiles();
-                profiles.len().max(1)
+                if self.snapshot.power_profile.is_none() {
+                    1
+                } else {
+                    self.available_power_profiles().len().max(1)
+                }
             }
             SettingsTab::Input => 2,
             SettingsTab::Network => 4,
@@ -212,22 +230,38 @@ impl ControlDeckApp {
                     }
                 }
             }
-            SettingsTab::Audio => match backend.toggle_audio_mute() {
-                Ok(view) => {
-                    let state = if view.muted { "muted" } else { "unmuted" };
-                    self.status_message = format!("Audio {} ({}%)", state, view.volume_pct);
-                    self.snapshot.audio = Some(view);
+            SettingsTab::Audio => {
+                if self.selected_row == 0 {
+                    match backend.toggle_audio_mute() {
+                        Ok(view) => {
+                            let state = if view.muted { "muted" } else { "unmuted" };
+                            self.status_message = format!("Audio {} ({}%)", state, view.volume_pct);
+                            self.snapshot.audio = Some(view);
+                        }
+                        Err(err) => {
+                            self.status_message = format!("Audio mute toggle failed: {err}");
+                        }
+                    }
+                } else {
+                    self.status_message =
+                        "Select row 0 (Volume) to toggle mute, or use +/- to adjust volume"
+                            .to_string();
                 }
-                Err(err) => {
-                    self.status_message = format!("Audio mute toggle failed: {err}");
-                }
-            },
+            }
             SettingsTab::Power => {
-                let target = self.next_power_profile();
+                let target = if self.snapshot.power_profile.is_some() {
+                    self.available_power_profiles()
+                        .get(self.selected_row)
+                        .cloned()
+                        .unwrap_or_else(|| self.next_power_profile())
+                } else {
+                    self.next_power_profile()
+                };
                 match backend.set_power_profile(&target) {
                     Ok(view) => {
                         self.status_message = format!("Power profile -> {}", view.active);
                         self.snapshot.power_profile = Some(view);
+                        self.clamp_selected_row();
                     }
                     Err(err) => {
                         self.status_message = format!("Power profile update failed: {err}");
@@ -235,37 +269,47 @@ impl ControlDeckApp {
                 }
             }
             SettingsTab::Input => {
-                let input_path = config_dir.join("input.conf");
-                match backend.apply_input_config(&input_path) {
-                    Ok(()) => {
-                        self.status_message =
-                            format!("Applied input config {}", input_path.display());
+                if self.selected_row == 0 {
+                    let input_path = config_dir.join("input.conf");
+                    match backend.apply_input_config(&input_path) {
+                        Ok(()) => {
+                            self.status_message =
+                                format!("Applied input config {}", input_path.display());
+                        }
+                        Err(err) => {
+                            self.status_message = format!("Input apply failed: {err}");
+                        }
                     }
-                    Err(err) => {
-                        self.status_message = format!("Input apply failed: {err}");
-                    }
+                } else {
+                    self.status_message =
+                        "Select row 0 to apply declarative input.conf".to_string();
                 }
             }
             SettingsTab::Network => {
-                let next_powered = self
-                    .snapshot
-                    .network
-                    .as_ref()
-                    .map(|n| !n.bluetooth_powered)
-                    .unwrap_or(true);
-                match backend.set_bluetooth_power(next_powered) {
-                    Ok(()) => {
-                        if let Some(net) = self.snapshot.network.as_mut() {
-                            net.bluetooth_powered = next_powered;
+                if self.selected_row == 0 {
+                    let next_powered = self
+                        .snapshot
+                        .network
+                        .as_ref()
+                        .map(|n| !n.bluetooth_powered)
+                        .unwrap_or(true);
+                    match backend.set_bluetooth_power(next_powered) {
+                        Ok(()) => {
+                            if let Some(net) = self.snapshot.network.as_mut() {
+                                net.bluetooth_powered = next_powered;
+                            }
+                            self.status_message = format!(
+                                "Bluetooth power -> {}",
+                                if next_powered { "on" } else { "off" }
+                            );
                         }
-                        self.status_message = format!(
-                            "Bluetooth power -> {}",
-                            if next_powered { "on" } else { "off" }
-                        );
+                        Err(err) => {
+                            self.status_message = format!("Bluetooth toggle failed: {err}");
+                        }
                     }
-                    Err(err) => {
-                        self.status_message = format!("Bluetooth toggle failed: {err}");
-                    }
+                } else {
+                    self.status_message =
+                        "Select row 0 (Bluetooth) to toggle Bluetooth power".to_string();
                 }
             }
             SettingsTab::Sharing => match self.selected_row {
@@ -487,7 +531,7 @@ fn active_page_rows(app: &ControlDeckApp, max_width: usize) -> Vec<String> {
                 for profile in profiles {
                     let marker = if profile == power.active { "*" } else { " " };
                     rows.push(format!(
-                        "[{marker}] {profile} (backend: {}) [Enter:cycle]",
+                        "[{marker}] {profile} (backend: {}) [Enter:select]",
                         power.backend
                     ));
                 }
@@ -601,11 +645,19 @@ fn active_page_rows(app: &ControlDeckApp, max_width: usize) -> Vec<String> {
 }
 
 fn render_tabs_bar(frame: &mut Frame, area: Rect, app: &ControlDeckApp) {
+    let use_compact = area.width < 49;
     let titles: Vec<Line> = SettingsTab::ALL
         .iter()
-        .map(|tab| Line::from(Span::raw(tab.title())))
+        .map(|tab| {
+            let label = if use_compact {
+                tab.compact_title()
+            } else {
+                tab.title()
+            };
+            Line::from(Span::raw(label))
+        })
         .collect();
-    let tabs = Tabs::new(titles)
+    let mut tabs = Tabs::new(titles)
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -619,6 +671,9 @@ fn render_tabs_bar(frame: &mut Frame, area: Rect, app: &ControlDeckApp) {
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         );
+    if area.width < 63 {
+        tabs = tabs.padding("", "");
+    }
     frame.render_widget(tabs, area);
 }
 
@@ -736,6 +791,7 @@ mod tests {
         volume_calls: RefCell<Vec<u16>>,
         mute_calls: RefCell<usize>,
         power_calls: RefCell<Vec<String>>,
+        input_calls: RefCell<usize>,
         bt_calls: RefCell<Vec<bool>>,
         mdns_calls: RefCell<Vec<bool>>,
         firewall_calls: RefCell<Vec<bool>>,
@@ -751,6 +807,7 @@ mod tests {
                 volume_calls: RefCell::new(Vec::new()),
                 mute_calls: RefCell::new(0),
                 power_calls: RefCell::new(Vec::new()),
+                input_calls: RefCell::new(0),
                 bt_calls: RefCell::new(Vec::new()),
                 mdns_calls: RefCell::new(Vec::new()),
                 firewall_calls: RefCell::new(Vec::new()),
@@ -830,6 +887,7 @@ mod tests {
         }
 
         fn apply_input_config(&self, _config_path: &Path) -> Result<(), ControlError> {
+            *self.input_calls.borrow_mut() += 1;
             Ok(())
         }
 
@@ -887,6 +945,15 @@ mod tests {
                 out.push_str(buf[(x, y)].symbol());
             }
             out.push('\n');
+        }
+        out
+    }
+
+    fn row_text(terminal: &Terminal<TestBackend>, y: u16) -> String {
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
         }
         out
     }
@@ -963,7 +1030,7 @@ mod tests {
         let mut app = ControlDeckApp::new(snapshot);
         app.status_message = format!("Status: {}", "M".repeat(120));
 
-        // Render every tab at both narrow (60x18) and standard (80x24) terminal sizes
+        // Render every tab at narrow (60x18) and standard (80x24) terminal sizes
         for (width, height) in [(60, 18), (80, 24)] {
             for tab in SettingsTab::ALL {
                 app.active_tab = tab;
@@ -979,12 +1046,32 @@ mod tests {
                     "missing header at {width}x{height} on {:?}",
                     tab
                 );
-                assert!(
-                    rendered.contains(tab.title()),
-                    "missing tab title {} at {width}x{height}",
-                    tab.title()
-                );
+                // Strictly inspect header row y = 1 inside chunks[0]
+                let header_row = row_text(&terminal, 1);
+                for expected_tab in SettingsTab::ALL {
+                    assert!(
+                        header_row.contains(expected_tab.title()),
+                        "header row y=1 missing tab '{}' at {width}x{height}: {header_row:?}",
+                        expected_tab.title()
+                    );
+                }
             }
+        }
+
+        // Render ultra-narrow (40x18): header row y = 1 must contain all 7 compact labels
+        app.active_tab = SettingsTab::Display;
+        app.selected_row = 0;
+        let mut ultra_narrow =
+            Terminal::new(TestBackend::new(40, 18)).expect("create ultra-narrow test terminal");
+        ultra_narrow
+            .draw(|frame| render_control_deck(frame, &app))
+            .expect("render ultra-narrow control deck");
+        let compact_header_row = row_text(&ultra_narrow, 1);
+        for compact_label in ["Dsp", "Aud", "Pwr", "Inp", "Net", "Shr", "Slt"] {
+            assert!(
+                compact_header_row.contains(compact_label),
+                "header row y=1 missing compact label '{compact_label}' at 40x18: {compact_header_row:?}"
+            );
         }
 
         let cfg_dir = Path::new("/tmp/tycho-tui-test");
@@ -1014,13 +1101,13 @@ mod tests {
         app.handle_key(key(KeyCode::Char('+')), &backend, cfg_dir);
         assert_eq!(backend.volume_calls.borrow().as_slice(), &[65]);
 
-        // Tab -> Power: Enter cycles balanced -> power-saver
+        // Tab -> Power: Enter selects highlighted row 0 ("performance")
         app.handle_key(key(KeyCode::Tab), &backend, cfg_dir);
         assert_eq!(app.active_tab, SettingsTab::Power);
         app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
         assert_eq!(
             backend.power_calls.borrow().as_slice(),
-            &["power-saver".to_string()]
+            &["performance".to_string()]
         );
 
         // Direct jump '6' -> Sharing: test firewall confirmation guard ('n' cancels, 'y' confirms)
@@ -1047,5 +1134,147 @@ mod tests {
         assert_eq!(*backend.snapshot_calls.borrow(), 1);
         app.handle_key(key(KeyCode::Char('q')), &backend, cfg_dir);
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn tui_row_scoped_dispatch_degraded_power_and_firewall_cancel_on_tab_switch() {
+        let snapshot = ControlSnapshot {
+            version: CONTROL_CONTRACT_VERSION,
+            outputs: Vec::new(),
+            audio: Some(AudioStatusView {
+                volume_pct: 55,
+                muted: false,
+                node_name: Some("alsa_output.main".to_string()),
+                node_description: Some("Main Speakers".to_string()),
+            }),
+            power_profile: Some(PowerProfileView {
+                active: "balanced".to_string(),
+                available: vec![
+                    "performance".to_string(),
+                    "balanced".to_string(),
+                    "power-saver".to_string(),
+                ],
+                backend: "sysfs".to_string(),
+            }),
+            network: Some(NetworkSummaryView {
+                active_ssid: Some("TestNet".to_string()),
+                link_count: 1,
+                bluetooth_powered: true,
+                bluetooth_tui: "bluetui".to_string(),
+            }),
+            vpn_profiles: Some(VpnProfilesView {
+                wireguard: vec!["wg0".to_string()],
+                openvpn: vec!["corp".to_string()],
+            }),
+            sharing: Some(SharingSummaryView {
+                mdns_active: true,
+                wsdd_active: false,
+                remote_desktop_slot: "wayvnc".to_string(),
+                remote_desktop_active: false,
+                ssh_active: true,
+                smb_active: false,
+            }),
+            slots: SlotRegistry::default(),
+            warnings: Vec::new(),
+        };
+
+        let cfg_dir = Path::new("/tmp/tycho-tui-row-test");
+        let backend = MockControlBackend::new(snapshot.clone());
+        let mut app = ControlDeckApp::new(snapshot);
+
+        // Network tab: rows 1..=3 must perform zero Bluetooth mutations; row 0 toggles Bluetooth
+        app.handle_key(key(KeyCode::Char('5')), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Network);
+        for expected_row in 1..=3 {
+            app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+            assert_eq!(app.selected_row, expected_row);
+            app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+            assert!(
+                backend.bt_calls.borrow().is_empty(),
+                "Network row {expected_row} must not toggle Bluetooth"
+            );
+        }
+        app.selected_row = 0;
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(backend.bt_calls.borrow().as_slice(), &[false]);
+
+        // Audio tab: row 1 must perform zero mute mutations; row 0 toggles mute
+        app.handle_key(key(KeyCode::Char('2')), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Audio);
+        app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 1);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(*backend.mute_calls.borrow(), 0);
+        app.handle_key(key(KeyCode::Up), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 0);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(*backend.mute_calls.borrow(), 1);
+
+        // Input tab: row 1 must perform zero input applies; row 0 applies input.conf
+        app.handle_key(key(KeyCode::Char('4')), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Input);
+        app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 1);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(*backend.input_calls.borrow(), 0);
+        app.handle_key(key(KeyCode::Up), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 0);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(*backend.input_calls.borrow(), 1);
+
+        // Populated Power tab: Down to power-saver selects "power-saver", Up to performance selects "performance"
+        app.handle_key(key(KeyCode::Char('3')), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Power);
+        app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 2);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        app.handle_key(key(KeyCode::Up), &backend, cfg_dir);
+        app.handle_key(key(KeyCode::Up), &backend, cfg_dir);
+        assert_eq!(app.selected_row, 0);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert_eq!(
+            backend.power_calls.borrow().as_slice(),
+            &["power-saver".to_string(), "performance".to_string()]
+        );
+
+        // Degraded Power tab (power_profile: None): item_count is 1 and selected_row clamps to 0
+        let mut degraded_snapshot = app.snapshot.clone();
+        degraded_snapshot.power_profile = None;
+        let mut degraded_app = ControlDeckApp::new(degraded_snapshot);
+        degraded_app.handle_key(key(KeyCode::Char('3')), &backend, cfg_dir);
+        assert_eq!(degraded_app.active_tab, SettingsTab::Power);
+        assert_eq!(degraded_app.item_count(), 1);
+        degraded_app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        assert_eq!(degraded_app.selected_row, 0);
+
+        // Sharing tab: arm firewall confirmation, then switch tabs -> clears confirm & updates footer
+        app.handle_key(key(KeyCode::Char('6')), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Sharing);
+        app.handle_key(key(KeyCode::Down), &backend, cfg_dir);
+        app.handle_key(key(KeyCode::Enter), &backend, cfg_dir);
+        assert!(app.pending_firewall_confirm);
+        assert!(app.status_message.contains("Confirm firewall apply"));
+
+        app.handle_key(key(KeyCode::Tab), &backend, cfg_dir);
+        assert_eq!(app.active_tab, SettingsTab::Slots);
+        assert!(!app.pending_firewall_confirm);
+        assert!(!app.status_message.contains("Confirm firewall apply"));
+        assert_eq!(app.status_message, "Firewall apply cancelled");
+
+        let mut terminal =
+            Terminal::new(TestBackend::new(80, 24)).expect("create footer check terminal");
+        terminal
+            .draw(|frame| render_control_deck(frame, &app))
+            .expect("render after tab switch");
+        let footer_row = row_text(&terminal, 22);
+        assert!(
+            footer_row.contains("Firewall apply cancelled"),
+            "expected cancelled message in footer, got: {footer_row:?}"
+        );
+        assert!(
+            !footer_row.contains("Confirm firewall apply"),
+            "stale firewall confirmation lingered in footer: {footer_row:?}"
+        );
     }
 }
