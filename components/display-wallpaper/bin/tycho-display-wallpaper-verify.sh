@@ -111,6 +111,8 @@ grep -qE 'physical_px[[:space:]]*=[[:space:]]*\[1920,[[:space:]]*1080\]' "$OUTPU
 grep -qE 'refresh_mhz[[:space:]]*=' "$OUTPUTS_FILE" || fail "outputs.toml missing refresh_mhz field"
 grep -qE 'scale[[:space:]]*=' "$OUTPUTS_FILE" || fail "outputs.toml missing scale field"
 grep -qE 'position[[:space:]]*=' "$OUTPUTS_FILE" || fail "outputs.toml missing position field"
+grep -qE '^vrr[[:space:]]*=[[:space:]]*"(off|on|fullscreen-only)"$' "$OUTPUTS_FILE" || fail "outputs.toml missing active vrr field (off|on|fullscreen-only)"
+grep -qE '^allow_tearing[[:space:]]*=[[:space:]]*(true|false)$' "$OUTPUTS_FILE" || fail "outputs.toml missing active allow_tearing field (true|false)"
 pass "outputs.toml multi-aspect profiles and OutputProfileConfig fields validated"
 
 # 5. Validate systemd unit

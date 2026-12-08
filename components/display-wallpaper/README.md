@@ -7,10 +7,11 @@ Multi-aspect HiDPI output profile templates (`32:9`, `21:9`, `16:9`/`16:10`) and
 - **Background Layer Protocol:** `zwlr_layer_shell_v1` (`background` layer behind all windows), advertised by `tycho-compositor`.
 - **Zero-Animation Policy:** Static solid-color or image rendering via `swaybg` (default slot) with instant snaps and zero transition animations.
 - **Session Binding:** `tycho-wallpaper.service` binds to `tycho-session.target` (`PartOf=tycho-session.target`, `After=tycho-session.target`, `WantedBy=tycho-session.target`).
-- **Output Profile Schema Alignment:** `config/outputs.toml` mirrors `tycho_compositor::output_config::OutputProfileConfig` directly (`connector`, `physical_px`, `refresh_mhz`, `scale`, and optional `position`) across Project-Tycho's three aspect tiers:
+- **Output Profile Schema Alignment:** `config/outputs.toml` mirrors `tycho_compositor::output_config::OutputProfileConfig` directly (`connector`, `physical_px`, `refresh_mhz`, `scale`, optional `position`, `vrr` [`"off"` | `"on"` | `"fullscreen-only"`, default `"off"`], and `allow_tearing` [`bool`, default `false`]) across Project-Tycho's three aspect tiers:
   - `32:9` primary super-ultrawide (`5120x1440`)
   - `21:9` ultrawide (`3440x1440`)
   - `16:9` / `16:10` standard & laptop displays (`2560x1440`, `1920x1080`, HiDPI `2560x1600`)
+  - **Live VRR & Tearing Toggling:** Per-output `vrr` and `allow_tearing` defaults loaded from `outputs.toml` can be toggled live at runtime via `tycho-compositor` Unix-socket IPC (`SetOutputVrr` and `SetOutputTearing`) and `tycho-control` (session-lock-gated).
 
 ## Install Paths
 
