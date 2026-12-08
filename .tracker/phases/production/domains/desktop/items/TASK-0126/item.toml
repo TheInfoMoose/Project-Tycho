@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0126"
 type = "task"
 title = "Add tycho-control process-isolated subsystem bridge (ControlBackend + SystemControlBackend over TYCHO_COMPOSITOR_SOCK, tycho-audio-ctl, tycho-power-session, tycho-input-apply, tycho-network-ctl, tycho-sharing-ctl with graceful degradation & firewall confirmation gate), tycho-control CLI, and README (FEAT-0025, FEAT-0026, TASK-0025)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:54:32Z"
-updated_at = "2026-12-08T12:54:32Z"
+updated_at = "2026-12-08T13:15:24Z"
 source_ref = "STEP 4M"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0126@2026-12-08T13:10:54Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "212ddb2"
+summary = "STEP 4M: Add `tycho-control` Live Subsystem Bridge (`ControlBackend`) & CLI (`tycho-control`) (phased check PASS)"
