@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0132"
 type = "task"
 title = "Fix tycho-slot-launch to parse configured args = [...] & [slots.<id>.env] (BUG-0103) and layer user.d/*.toml -> user slots.toml -> /etc/tycho/ -> fallback (BUG-0104), with --self-test & README updates (closes FEAT-0022, TASK-0008)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T14:19:34Z"
-updated_at = "2026-12-08T14:19:34Z"
+updated_at = "2026-12-08T14:35:15Z"
 source_ref = "STEP 4S"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0132@2026-12-08T14:31:38Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "72cf540"
+summary = "STEP 4S: Fix `tycho-slot-launch` Configured `args`/`env` Parsing & Layered `user.d/` Precedence (`BUG-0103`, `BUG-0104`) (phased check PASS)"

@@ -400,6 +400,6 @@ created_at = "2026-12-08T14:19:34Z"
 [[items.tasks]]
 id = "TASK-0132"
 title = "Fix tycho-slot-launch to parse configured args = [...] & [slots.<id>.env] (BUG-0103) and layer user.d/*.toml -> user slots.toml -> /etc/tycho/ -> fallback (BUG-0104), with --self-test & README updates (closes FEAT-0022, TASK-0008)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T14:19:34Z"
