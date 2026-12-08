@@ -8,11 +8,12 @@ Replaceable local and remote sharing backend for Project-Tycho (`D8`, `docs/DE_A
 ## Binaries
 
 - **`tycho-sharing-ctl`**: Unprivileged CLI and JSON contract backend consumed by `tycho-control` and operators.
-  - `status [--config <PATH>]`: Reports a versioned JSON `SharingSnapshot` (`mdns_active`, `wsdd`, `wayvnc`, `sshd`, FTP slot, `smbd`).
+  - `status [--config <PATH>]`: Reports a versioned JSON `SharingSnapshot` (`mdns_active`, `wsdd`, `wayvnc`, `sshd` querying Debian `ssh.service`, FTP slot, `smbd`).
   - `validate-config <PATH>`: Parses and validates `sharing.toml` (`deny_unknown_fields`, CIDR syntax, reserved/duplicate Samba share names, path traversal/sensitive directory rejection, non-empty `valid_users` when `guest_ok = false`).
   - `render-smb <PATH>`: Renders deterministic `/etc/samba/tycho-shares.conf` stanzas to stdout.
   - `apply-smb --config <PATH>`: Validates locally and delegates to `pkexec /usr/libexec/tycho-sharing-helper install-smb-conf` (honors `--dry-run`).
-  - `service <UNIT> <enable|disable>`: Validates against the unit whitelist and delegates to `pkexec /usr/libexec/tycho-sharing-helper service <UNIT> <enable|disable>` (honors `--dry-run`).
+  - `set-mdns <on|off>`: Delegates to `pkexec /usr/libexec/tycho-sharing-helper set-mdns <on|off>` to toggle `systemd-resolved` mDNS (honors `--dry-run`).
+  - `service <UNIT> <enable|disable>`: Validates and canonicalizes against the unit whitelist (`sshd.service` aliases to Debian `ssh.service`) and delegates to `pkexec /usr/libexec/tycho-sharing-helper service <UNIT> <enable|disable>` (honors `--dry-run`).
   - `vnc launch-cmd [--config <PATH>]`: Emits the resolved remote-desktop launch argv as JSON (`wayvnc` default or custom pluggable slot).
   - `firewall plan --config <PATH>`: Prints a read-only JSON `FirewallPlan` derived from enabled services without touching `ufw`.
   - `firewall apply --config <PATH> [--confirm]`: Refuses with exit code `2` unless `--confirm` is explicitly passed; honors `--dry-run`; otherwise delegates to `pkexec /usr/libexec/tycho-sharing-helper apply-firewall --confirm-firewall`.
@@ -20,7 +21,7 @@ Replaceable local and remote sharing backend for Project-Tycho (`D8`, `docs/DE_A
   - Hardcodes `/etc/samba` and `/etc/systemd/resolved.conf.d` (no directory overrides via CLI or env).
   - Refuses symlink targets and writes config files atomically (`0644` via temp file + rename).
   - Caps stdin TOML config payloads at `64 KiB` (`MAX_SHARING_CONFIG_BYTES`).
-  - Whitelists systemd units (`systemd-resolved.service`, `wsdd.service`, `sshd.service`, `smbd.service`, `vsftpd.service`, `proftpd.service`).
+  - Whitelists systemd units (`systemd-resolved.service`, `wsdd.service`, `ssh.service` with `sshd.service` accepted as a compatibility alias, `smbd.service`, `vsftpd.service`, `proftpd.service`).
   - Requires literal `--confirm-firewall` on `apply-firewall`.
 
 ## Declarative Configuration (`config/sharing.toml`)

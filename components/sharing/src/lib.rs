@@ -12,7 +12,7 @@ pub use config::{
     RemoteDesktopSlot, SharingConfig, SmbConfig, SmbShare, SshSftpConfig,
 };
 pub use firewall::{
-    apply_firewall_plan, build_firewall_plan, control_sharing_service,
+    apply_firewall_plan, build_firewall_plan, canonicalize_sharing_unit, control_sharing_service,
     install_resolved_mdns_conf_in_dir, install_samba_shares_conf_in_dir,
     read_sharing_config_reader_capped, validate_sharing_unit, FirewallAction, FirewallPlan,
     FirewallProto, UfwRuleSpec, ALLOWED_SHARING_UNITS, MAX_SHARING_CONFIG_BYTES,
@@ -167,7 +167,7 @@ impl<'a> SharingManager<'a> {
         let mdns_active = self.query_mdns_active()?;
         let wsdd = self.query_system_service("wsdd.service")?;
         let remote_desktop_active = self.query_user_service_active("wayvnc.service")?;
-        let sshd = self.query_system_service("sshd.service")?;
+        let sshd = self.query_system_service("ssh.service")?;
         let ftp = self.query_system_service(&cfg.ftp.service_unit)?;
         let smbd = self.query_system_service("smbd.service")?;
 
@@ -246,13 +246,8 @@ mod tests {
             0,
             "active\n",
         );
-        runner.insert("systemctl", &["is-active", "sshd.service"], 0, "active\n");
-        runner.insert(
-            "systemctl",
-            &["is-enabled", "sshd.service"],
-            1,
-            "disabled\n",
-        );
+        runner.insert("systemctl", &["is-active", "ssh.service"], 0, "active\n");
+        runner.insert("systemctl", &["is-enabled", "ssh.service"], 1, "disabled\n");
         runner.insert(
             "systemctl",
             &["is-active", "vsftpd.service"],
@@ -287,7 +282,7 @@ mod tests {
         assert_eq!(
             snap.sshd,
             ServiceStatus {
-                unit: "sshd.service".to_string(),
+                unit: "ssh.service".to_string(),
                 active: true,
                 enabled: false,
             }

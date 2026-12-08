@@ -18,6 +18,7 @@ pub const MAX_SHARING_CONFIG_BYTES: usize = 64 * 1024;
 pub const ALLOWED_SHARING_UNITS: &[&str] = &[
     "systemd-resolved.service",
     "wsdd.service",
+    "ssh.service",
     "sshd.service",
     "smbd.service",
     "vsftpd.service",
@@ -339,14 +340,24 @@ pub fn install_resolved_mdns_conf_in_dir(
     atomic_write_file_0644(dir, "60-tycho-mdns.conf", &rendered)
 }
 
-pub fn validate_sharing_unit(unit: &str) -> Result<(), SharingError> {
-    if !ALLOWED_SHARING_UNITS.contains(&unit) {
-        return Err(SharingError::Validation(format!(
-            "systemd unit {:?} is not in the sharing whitelist ({:?})",
-            unit, ALLOWED_SHARING_UNITS
-        )));
+pub fn canonicalize_sharing_unit(unit: &str) -> Result<&'static str, SharingError> {
+    match unit {
+        "sshd.service" => Ok("ssh.service"),
+        _ => ALLOWED_SHARING_UNITS
+            .iter()
+            .copied()
+            .find(|&allowed| allowed == unit)
+            .ok_or_else(|| {
+                SharingError::Validation(format!(
+                    "systemd unit {:?} is not in the sharing whitelist ({:?})",
+                    unit, ALLOWED_SHARING_UNITS
+                ))
+            }),
     }
-    Ok(())
+}
+
+pub fn validate_sharing_unit(unit: &str) -> Result<(), SharingError> {
+    canonicalize_sharing_unit(unit).map(|_| ())
 }
 
 pub fn control_sharing_service(
@@ -354,12 +365,12 @@ pub fn control_sharing_service(
     unit: &str,
     enable: bool,
 ) -> Result<(), SharingError> {
-    validate_sharing_unit(unit)?;
+    let canonical = canonicalize_sharing_unit(unit)?;
     let action = if enable { "enable" } else { "disable" };
-    let out = runner.run("systemctl", &[action, "--now", unit])?;
+    let out = runner.run("systemctl", &[action, "--now", canonical])?;
     if out.status_code != 0 {
         return Err(SharingError::CommandFailed {
-            command: format!("systemctl {action} --now {unit}"),
+            command: format!("systemctl {action} --now {canonical}"),
             code: Some(out.status_code),
             stderr: out.stderr.trim().to_string(),
         });
@@ -635,5 +646,34 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ssh_service_canonicalization_maps_sshd_alias_to_debian_ssh_unit() {
+        assert_eq!(
+            canonicalize_sharing_unit("ssh.service").expect("ssh.service should be accepted"),
+            "ssh.service"
+        );
+        assert_eq!(
+            canonicalize_sharing_unit("sshd.service")
+                .expect("sshd.service alias should map to ssh.service"),
+            "ssh.service"
+        );
+        assert!(canonicalize_sharing_unit("arbitrary.service").is_err());
+
+        let runner = RecordingRunner::new();
+        control_sharing_service(&runner, "sshd.service", true)
+            .expect("sshd.service enable should canonicalize to ssh.service");
+        assert_eq!(
+            runner.calls(),
+            vec![(
+                "systemctl".to_string(),
+                vec![
+                    "enable".to_string(),
+                    "--now".to_string(),
+                    "ssh.service".to_string(),
+                ],
+            )]
+        );
     }
 }

@@ -5,9 +5,9 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde::Serialize;
 use tycho_sharing::{
-    build_firewall_plan, build_remote_desktop_launch_argv, load_sharing_config_file,
-    render_samba_shares_conf, validate_sharing_unit, SharingConfig, SharingError, SharingManager,
-    SystemCommandRunner, MAX_SHARING_CONFIG_BYTES, SHARING_CONTRACT_VERSION,
+    build_firewall_plan, build_remote_desktop_launch_argv, canonicalize_sharing_unit,
+    load_sharing_config_file, render_samba_shares_conf, SharingConfig, SharingError,
+    SharingManager, SystemCommandRunner, MAX_SHARING_CONFIG_BYTES, SHARING_CONTRACT_VERSION,
 };
 
 const POLKIT_HELPER_PATH: &str = "/usr/libexec/tycho-sharing-helper";
@@ -18,6 +18,7 @@ enum CliAction {
     ValidateConfig { path: PathBuf },
     RenderSmb { path: PathBuf },
     ApplySmb { config: PathBuf },
+    SetMdns { enabled: bool },
     Service { unit: String, enable: bool },
     VncLaunchCmd { config: Option<PathBuf> },
     FirewallPlan { config: PathBuf },
@@ -63,13 +64,13 @@ struct ActionStatusPayload<'a> {
     rule_count: Option<usize>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct PlannedCommand {
     program: String,
     args: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 struct DryRunPayload<'a> {
     version: u32,
     dry_run: bool,
@@ -85,6 +86,7 @@ fn usage_text() -> &'static str {
        validate-config <PATH>                         Parse and validate sharing.toml\n\
        render-smb <PATH>                              Render deterministic /etc/samba/tycho-shares.conf\n\
        apply-smb --config <PATH>                      Install Samba shares via Polkit helper\n\
+       set-mdns <on|off>                              Toggle systemd-resolved mDNS via Polkit helper\n\
        service <UNIT> <enable|disable>                Enable or disable a whitelisted sharing unit via Polkit\n\
        vnc launch-cmd [--config <PATH>]               Emit resolved remote-desktop launch argv as JSON\n\
        firewall plan --config <PATH>                  Print JSON ufw FirewallPlan (read-only)\n\
@@ -150,6 +152,21 @@ fn parse_args(raw_args: &[String]) -> Result<CliOptions, String> {
         "apply-smb" => CliAction::ApplySmb {
             config: parse_required_config(&positional[1..], "apply-smb --config <PATH>")?,
         },
+        "set-mdns" => {
+            if positional.len() != 2 {
+                return Err("expected 'set-mdns <on|off>'".to_string());
+            }
+            let enabled = match positional[1].as_str() {
+                "on" => true,
+                "off" => false,
+                other => {
+                    return Err(format!(
+                        "invalid set-mdns state '{other}' (expected 'on' or 'off')"
+                    ))
+                }
+            };
+            CliAction::SetMdns { enabled }
+        }
         "service" => {
             if positional.len() != 3 {
                 return Err("expected 'service <UNIT> <enable|disable>'".to_string());
@@ -302,7 +319,155 @@ fn print_json<T: Serialize>(value: &T) -> Result<(), SharingError> {
     Ok(())
 }
 
+fn build_dry_run_payload(
+    action: &CliAction,
+) -> Result<Option<DryRunPayload<'static>>, SharingError> {
+    match action {
+        CliAction::Status { config } => {
+            let cfg = load_or_default(config.as_ref())?;
+            let commands = vec![
+                PlannedCommand {
+                    program: "resolvectl".to_string(),
+                    args: vec!["mdns".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-active".to_string(), "wsdd.service".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-enabled".to_string(), "wsdd.service".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec![
+                        "--user".to_string(),
+                        "is-active".to_string(),
+                        "wayvnc.service".to_string(),
+                    ],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-active".to_string(), "ssh.service".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-enabled".to_string(), "ssh.service".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-active".to_string(), cfg.ftp.service_unit.clone()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-enabled".to_string(), cfg.ftp.service_unit.clone()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-active".to_string(), "smbd.service".to_string()],
+                },
+                PlannedCommand {
+                    program: "systemctl".to_string(),
+                    args: vec!["is-enabled".to_string(), "smbd.service".to_string()],
+                },
+            ];
+            Ok(Some(DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "status",
+                commands,
+            }))
+        }
+        CliAction::ApplySmb { config } => {
+            let cfg = load_sharing_config_file(config)?;
+            let _ = render_samba_shares_conf(&cfg.smb)?;
+            let _ = serialize_validated_config(&cfg)?;
+            Ok(Some(DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "apply-smb",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "install-smb-conf".to_string(),
+                    ],
+                }],
+            }))
+        }
+        CliAction::SetMdns { enabled } => {
+            let state = if *enabled { "on" } else { "off" };
+            Ok(Some(DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "set-mdns",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "set-mdns".to_string(),
+                        state.to_string(),
+                    ],
+                }],
+            }))
+        }
+        CliAction::Service { unit, enable } => {
+            let canonical = canonicalize_sharing_unit(unit)?;
+            let verb = if *enable { "enable" } else { "disable" };
+            Ok(Some(DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "service",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "service".to_string(),
+                        canonical.to_string(),
+                        verb.to_string(),
+                    ],
+                }],
+            }))
+        }
+        CliAction::FirewallApply { config, confirm } => {
+            let cfg = load_sharing_config_file(config)?;
+            let _ = build_firewall_plan(&cfg)?;
+            if !confirm {
+                return Err(SharingError::ConfirmationRequired(
+                    "firewall apply requires explicit --confirm after reviewing `tycho-sharing-ctl firewall plan`"
+                        .to_string(),
+                ));
+            }
+            let _ = serialize_validated_config(&cfg)?;
+            Ok(Some(DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "firewall-apply",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "apply-firewall".to_string(),
+                        "--confirm-firewall".to_string(),
+                    ],
+                }],
+            }))
+        }
+        CliAction::Help
+        | CliAction::ValidateConfig { .. }
+        | CliAction::RenderSmb { .. }
+        | CliAction::VncLaunchCmd { .. }
+        | CliAction::FirewallPlan { .. } => Ok(None),
+    }
+}
+
 fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
+    if opts.dry_run {
+        if let Some(payload) = build_dry_run_payload(&opts.action)? {
+            return print_json(&payload);
+        }
+    }
+
     match opts.action {
         CliAction::Help => {
             println!("{}", usage_text());
@@ -310,60 +475,6 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
         }
         CliAction::Status { config } => {
             let cfg = load_or_default(config.as_ref())?;
-            if opts.dry_run {
-                let commands = vec![
-                    PlannedCommand {
-                        program: "resolvectl".to_string(),
-                        args: vec!["mdns".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-active".to_string(), "wsdd.service".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-enabled".to_string(), "wsdd.service".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec![
-                            "--user".to_string(),
-                            "is-active".to_string(),
-                            "wayvnc.service".to_string(),
-                        ],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-active".to_string(), "sshd.service".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-enabled".to_string(), "sshd.service".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-active".to_string(), cfg.ftp.service_unit.clone()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-enabled".to_string(), cfg.ftp.service_unit.clone()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-active".to_string(), "smbd.service".to_string()],
-                    },
-                    PlannedCommand {
-                        program: "systemctl".to_string(),
-                        args: vec!["is-enabled".to_string(), "smbd.service".to_string()],
-                    },
-                ];
-                return print_json(&DryRunPayload {
-                    version: SHARING_CONTRACT_VERSION,
-                    dry_run: true,
-                    action: "status",
-                    commands,
-                });
-            }
             let runner = SystemCommandRunner;
             let manager = SharingManager::new(&runner);
             let snapshot = manager.snapshot(&cfg)?;
@@ -388,20 +499,6 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
             let cfg = load_sharing_config_file(&config)?;
             let _ = render_samba_shares_conf(&cfg.smb)?;
             let payload = serialize_validated_config(&cfg)?;
-            if opts.dry_run {
-                return print_json(&DryRunPayload {
-                    version: SHARING_CONTRACT_VERSION,
-                    dry_run: true,
-                    action: "apply-smb",
-                    commands: vec![PlannedCommand {
-                        program: "pkexec".to_string(),
-                        args: vec![
-                            POLKIT_HELPER_PATH.to_string(),
-                            "install-smb-conf".to_string(),
-                        ],
-                    }],
-                });
-            }
             run_polkit_helper(&["install-smb-conf"], Some(&payload))?;
             print_json(&ActionStatusPayload {
                 version: SHARING_CONTRACT_VERSION,
@@ -411,31 +508,26 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
                 rule_count: None,
             })
         }
+        CliAction::SetMdns { enabled } => {
+            let state = if enabled { "on" } else { "off" };
+            run_polkit_helper(&["set-mdns", state], None)?;
+            print_json(&ActionStatusPayload {
+                version: SHARING_CONTRACT_VERSION,
+                action: "set-mdns",
+                status: state,
+                unit: Some("systemd-resolved.service"),
+                rule_count: None,
+            })
+        }
         CliAction::Service { unit, enable } => {
-            validate_sharing_unit(&unit)?;
+            let canonical = canonicalize_sharing_unit(&unit)?;
             let verb = if enable { "enable" } else { "disable" };
-            if opts.dry_run {
-                return print_json(&DryRunPayload {
-                    version: SHARING_CONTRACT_VERSION,
-                    dry_run: true,
-                    action: "service",
-                    commands: vec![PlannedCommand {
-                        program: "pkexec".to_string(),
-                        args: vec![
-                            POLKIT_HELPER_PATH.to_string(),
-                            "service".to_string(),
-                            unit,
-                            verb.to_string(),
-                        ],
-                    }],
-                });
-            }
-            run_polkit_helper(&["service", &unit, verb], None)?;
+            run_polkit_helper(&["service", canonical, verb], None)?;
             print_json(&ActionStatusPayload {
                 version: SHARING_CONTRACT_VERSION,
                 action: "service",
                 status: verb,
-                unit: Some(&unit),
+                unit: Some(canonical),
                 rule_count: None,
             })
         }
@@ -463,21 +555,6 @@ fn run_cli(opts: CliOptions) -> Result<(), SharingError> {
                 ));
             }
             let payload = serialize_validated_config(&cfg)?;
-            if opts.dry_run {
-                return print_json(&DryRunPayload {
-                    version: SHARING_CONTRACT_VERSION,
-                    dry_run: true,
-                    action: "firewall-apply",
-                    commands: vec![PlannedCommand {
-                        program: "pkexec".to_string(),
-                        args: vec![
-                            POLKIT_HELPER_PATH.to_string(),
-                            "apply-firewall".to_string(),
-                            "--confirm-firewall".to_string(),
-                        ],
-                    }],
-                });
-            }
             run_polkit_helper(&["apply-firewall", "--confirm-firewall"], Some(&payload))?;
             print_json(&ActionStatusPayload {
                 version: SHARING_CONTRACT_VERSION,
@@ -644,5 +721,79 @@ mod tests {
 
         let help = parse_args(&vec_s(&["--help"])).expect("help");
         assert_eq!(help.action, CliAction::Help);
+    }
+
+    #[test]
+    fn cli_parses_set_mdns_and_canonicalizes_sshd_service_dry_run() {
+        let mdns_on = parse_args(&vec_s(&["set-mdns", "on", "--dry-run"])).expect("set-mdns on");
+        assert!(mdns_on.dry_run);
+        assert_eq!(mdns_on.action, CliAction::SetMdns { enabled: true });
+
+        let mdns_off = parse_args(&vec_s(&["set-mdns", "off"])).expect("set-mdns off");
+        assert!(!mdns_off.dry_run);
+        assert_eq!(mdns_off.action, CliAction::SetMdns { enabled: false });
+
+        assert!(parse_args(&vec_s(&["set-mdns", "maybe"])).is_err());
+        assert!(parse_args(&vec_s(&["set-mdns"])).is_err());
+        assert!(parse_args(&vec_s(&["set-mdns", "on", "extra"])).is_err());
+
+        let mdns_dry = build_dry_run_payload(&mdns_on.action)
+            .expect("set-mdns dry-run should succeed")
+            .expect("set-mdns should return dry-run payload");
+        assert_eq!(
+            mdns_dry,
+            DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "set-mdns",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "set-mdns".to_string(),
+                        "on".to_string(),
+                    ],
+                }],
+            }
+        );
+
+        let sshd_service = parse_args(&vec_s(&["service", "sshd.service", "enable", "--dry-run"]))
+            .expect("service sshd.service enable");
+        assert!(sshd_service.dry_run);
+        let service_dry = build_dry_run_payload(&sshd_service.action)
+            .expect("service sshd.service dry-run should succeed")
+            .expect("service should return dry-run payload");
+        assert_eq!(
+            service_dry,
+            DryRunPayload {
+                version: SHARING_CONTRACT_VERSION,
+                dry_run: true,
+                action: "service",
+                commands: vec![PlannedCommand {
+                    program: "pkexec".to_string(),
+                    args: vec![
+                        POLKIT_HELPER_PATH.to_string(),
+                        "service".to_string(),
+                        "ssh.service".to_string(),
+                        "enable".to_string(),
+                    ],
+                }],
+            }
+        );
+
+        let status_dry = build_dry_run_payload(&CliAction::Status { config: None })
+            .expect("status dry-run should succeed")
+            .expect("status should return dry-run payload");
+        assert!(status_dry
+            .commands
+            .iter()
+            .any(|cmd| cmd.program == "systemctl" && cmd.args == vec!["is-active", "ssh.service"]));
+        assert!(
+            status_dry
+                .commands
+                .iter()
+                .any(|cmd| cmd.program == "systemctl"
+                    && cmd.args == vec!["is-enabled", "ssh.service"])
+        );
     }
 }
