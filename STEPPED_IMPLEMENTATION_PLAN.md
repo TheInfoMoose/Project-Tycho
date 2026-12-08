@@ -28,18 +28,18 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 3D):** Close all 4 medium Phase 3C review follow-ups (`BUG-0065` `session-entry` Linux zombie detection in `is_process_alive`; `BUG-0066` `keyring-secrets` fallback `ssh-agent` `126`/`127` socket preservation; `BUG-0067` + `BUG-0068` `power-session` GTK 4 `connect_destroy` and post-dismissal action dispatch), extend `power-session` with Performance / Balanced / Power-Saver profile switching (`D9`), complete the final two Phase 3 plumbing components (`screenshot-capture` `FEAT-0019`/`TASK-0016` and `removable-media` `FEAT-0018`/`TASK-0021`), tune `audio-media` for gaming dynamic PipeWire clock rates (`44.1`–`96 kHz`, `min-quantum = 64`) + `libspa-0.2-bluetooth` codecs (`D9`), and scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests while adopting the `parent_id = "desktop"` + `kind = "contains"` hierarchy across `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`).
+**Phase goal (Phase 3E):** Close all 5 pending Phase 3D review follow-ups (`BUG-0072` `power-session` `--key power-profile-cycle --dry-run` sysfs non-mutation; `BUG-0075` `power-session` GTK 4 `GMainContext` drain + `gdk::Display::sync()` before deferred menu actions; `BUG-0076` `session-entry` Linux `/proc` `hidepid=2` `EPERM` handling; `BUG-0073` `screenshot-capture` `record stop` timeout PID preservation & exit `1`; `BUG-0074` `removable-media` colon support in `/dev/disk/by-id/` and `/dev/disk/by-path/`) and deliver high-priority gaming display support (`D9`): `wp-tearing-control-v1` protocol + fullscreen/lock-gated tearing eligibility engine, per-output VRR (`VrrMode`, `VrrSupportState`) and `allow_tearing` config/TOML loader (`--outputs-config`), live session-lock-gated Unix-socket IPC toggles (`SetOutputVrr`, `SetOutputTearing`) + `OutputInfo` telemetry, DRM/KMS Adaptive Sync (`vrr_supported`/`use_vrr`) & async-flip driver capability detection, and `display-wallpaper` `outputs.toml` + verifier + README alignment.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 3U** | `/goal` | Reject Linux zombie/dead processes via `/proc/{pid}/stat` in `session-entry` `is_process_alive` (`BUG-0065`) and restrict `keyring-secrets` fallback `ssh-agent` unlink/respawn to `ssh-add` exit `2` (`BUG-0066`) | `components/session-entry/src/ipc.rs`, `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}` | — |
-| 2 | **STEP 3V** | `/boost` | Fix `power-session` GTK 4 `connect_destroy` (`BUG-0067`) + post-dismissal action execution (`BUG-0068`) and add Performance / Balanced / Power-Saver profile switching (`powerprofilesctl` + ACPI `platform_profile` sysfs fallback, `OsdEvent::PowerProfile`, `--profile`) (`D9`) | `components/power-session/{README.md,src/{lib,actions,ui,main}.rs}` | — |
-| 3 | **STEP 3W** | `/goal` | Integrate `screenshot-capture` (`screenshot-capture.conf`, `tycho-capture` full/region/output/window screenshots over `grim`/`slurp` + `wl-copy` clipboard handoff & `wf-recorder` PipeWire recording lifecycle, README, and `--self-test` verifier) (`FEAT-0019`, `TASK-0016`) | `components/screenshot-capture/{README.md,config/screenshot-capture.conf,bin/tycho-capture,bin/tycho-capture-verify.sh}` | — |
-| 4 | **STEP 3X** | `/goal` | Integrate `removable-media` (`removable-media.conf`, headless `udiskie` daemon + systemd user unit, `tycho-removable-media-ctl` safe `udisksctl` mount/unmount/eject CLI, README, and `--self-test` verifier) (`FEAT-0018`, `TASK-0021`) | `components/removable-media/{README.md,config/removable-media.conf,systemd/tycho-removable-media.service,bin/tycho-removable-media-daemon,bin/tycho-removable-media-ctl,bin/tycho-removable-media-verify.sh}` | — |
-| 5 | **STEP 3Y** | `/goal` | Refine `audio-media` with gaming dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`), `libspa-0.2-bluetooth` WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and `--self-test` verifier (`D9`) | `components/audio-media/{README.md,config/{pipewire-tycho.conf,wireplumber-bluetooth-tycho.conf,wireplumber-tycho.conf},bin/tycho-audio-verify.sh}` | — |
-| 6 | **STEP 3Z** | `/goal` | Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across all 24 child components in `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`) | `.rocket/project.toml`, `.rocket/components/*.toml` (24 children), `components/{network,sharing,tycho-files}/{nebulous.component.toml,README.md}` | — |
+| 1 | **STEP 3AA** | `/goal` | Route `power-session` sysfs profile reads/writes through `ActionRunner` so `--key power-profile-cycle --dry-run` never mutates files (`BUG-0072`), and drain `GMainContext` + call `gdk::Display::sync()` before deferred GTK 4 menu actions (`BUG-0075`) | `components/power-session/src/{actions,main,ui}.rs` | — |
+| 2 | **STEP 3AB** | `/goal` | Fix `session-entry` `is_process_alive` `EPERM` handling under Linux `/proc` `hidepid=2` (`BUG-0076`), preserve PID file & exit `1` in `screenshot-capture` `record stop` when recorder survives `SIGINT` timeout (`BUG-0073`), and allow `:`/`+` in `removable-media` `validate_block_dev` for `/dev/disk/by-id/` & `/dev/disk/by-path/` (`BUG-0074`) | `components/session-entry/src/ipc.rs`, `components/screenshot-capture/bin/{tycho-capture,tycho-capture-verify.sh}`, `components/removable-media/bin/{tycho-removable-media-ctl,tycho-removable-media-verify.sh}` | — |
+| 3 | **STEP 3AC** | `/boost` | Implement `wp-tearing-control-v1` Wayland protocol (`TearingControlManagerState`, `TearingHint`, double-buffered commit/destroy, `TearingControlExists` protocol error) and fullscreen/session-lock-gated tearing eligibility (`evaluate_tearing_active`, `should_tear_next_frame`) in `tycho-compositor` (`D9`) | `components/tycho-compositor/src/{tearing,lib,state,shell}.rs` | — |
+| 4 | **STEP 3AD** | `/goal` | Add `VrrMode`, `VrrSupportState`, `allow_tearing`, and `outputs.toml` parser (`load_output_profiles_from_str`, `load_output_profiles_file`) in `output_config.rs`, extend `OutputInfo` (`#[serde(default)]`) + session-lock-gated `IpcCommand::{SetOutputVrr, SetOutputTearing}` in `ipc.rs`, and update `drm_backend.rs` profile test literal (`D9`) | `components/tycho-compositor/{Cargo.toml,Cargo.lock,src/{lib,output_config,ipc,drm_backend}.rs}` | `STEP 3AC` |
+| 5 | **STEP 3AE** | `/boost` | Wire DRM/KMS per-output Adaptive Sync detection (`vrr_supported`/`use_vrr`), `resolve_target_vrr_enabled`, async-flip driver capability probing (`AtomicASyncPageFlip`/`ASyncPageFlip`), `--outputs-config <PATH>` CLI loading across backends, and live IPC VRR/tearing state sync in `tycho-compositor` (`D9`, `Carbon` escalation candidate) | `components/tycho-compositor/src/{state,drm_backend,main}.rs` | `STEP 3AD` |
+| 6 | **STEP 3AF** | `/goal` | Align `display-wallpaper` `config/outputs.toml`, `tycho-display-wallpaper-verify.sh`, `display-wallpaper/README.md`, and `tycho-compositor/README.md` with VRR (`vrr`) and `allow_tearing` output schema, `--outputs-config`, and `wp-tearing-control-v1` / IPC docs (`D9`) | `components/display-wallpaper/{config/outputs.toml,bin/tycho-display-wallpaper-verify.sh,README.md}`, `components/tycho-compositor/README.md` | `STEP 3AE` |
 
 ### Completed
 
@@ -105,15 +105,14 @@
 | 58 | **STEP 3R** | `COMPLETED (2026-12-07)` | Integrate `display-wallpaper` (`display-wallpaper.conf`, multi-aspect `outputs.toml` aligned with `tycho-compositor`, `tycho-wallpaper-daemon` over `wlr-layer-shell` background layer, user service, and `--self-test` verifier) (`FEAT-0007`, `TASK-0011`) | `components/display-wallpaper/{README.md,config/display-wallpaper.conf,config/outputs.toml,systemd/tycho-wallpaper.service,bin/tycho-wallpaper-daemon,bin/tycho-display-wallpaper-verify.sh}` |
 | 59 | **STEP 3S** | `COMPLETED (2026-12-07)` | Integrate `input-config` (`input.conf` declarative XKB/repeat/`libinput`/optional `fcitx5` IME config, `tycho-input-apply` validator + env propagator + non-blocking IME launcher, user service, and `--self-test` verifier) (`FEAT-0009`, `TASK-0019`) | `components/input-config/{README.md,config/input.conf,systemd/tycho-input.service,bin/tycho-input-apply,bin/tycho-input-verify.sh}` |
 | 60 | **STEP 3T** | `COMPLETED (2026-12-07)` | Integrate `desktop-compat` (`desktop-compat.conf` XWayland/DPI/cursor/dark-mode/zero-animation env, `tycho-mimeapps.list`, `60-tycho-fonts.conf`, `tycho-desktop-compat-init`, user service, and `--self-test` verifier) (`FEAT-0004`, `FEAT-0005`, `TASK-0018`) | `components/desktop-compat/{README.md,config/desktop-compat.conf,config/tycho-mimeapps.list,config/60-tycho-fonts.conf,systemd/tycho-desktop-compat.service,bin/tycho-desktop-compat-init,bin/tycho-desktop-compat-verify.sh}` |
+| 61 | **STEP 3U** | `COMPLETED (2026-12-07)` | Reject Linux zombie/dead processes via `/proc/{pid}/stat` in `session-entry` `is_process_alive` (`BUG-0065`) and restrict `keyring-secrets` fallback `ssh-agent` unlink/respawn to `ssh-add` exit `2` (`BUG-0066`) | `components/session-entry/src/ipc.rs`, `components/keyring-secrets/bin/{tycho-keyring-init,tycho-keyring-verify.sh}` |
+| 62 | **STEP 3V** | `COMPLETED (2026-12-07)` | Fix `power-session` GTK 4 `connect_destroy` (`BUG-0067`) + post-dismissal action execution (`BUG-0068`) and add Performance / Balanced / Power-Saver profile switching (`powerprofilesctl` + ACPI `platform_profile` sysfs fallback, `OsdEvent::PowerProfile`, `--profile`) (`D9`) | `components/power-session/{README.md,src/{lib,actions,ui,main}.rs}` |
+| 63 | **STEP 3W** | `COMPLETED (2026-12-07)` | Integrate `screenshot-capture` (`screenshot-capture.conf`, `tycho-capture` full/region/output/window screenshots over `grim`/`slurp` + `wl-copy` clipboard handoff & `wf-recorder` PipeWire recording lifecycle, README, and `--self-test` verifier) (`FEAT-0019`, `TASK-0016`) | `components/screenshot-capture/{README.md,config/screenshot-capture.conf,bin/tycho-capture,bin/tycho-capture-verify.sh}` |
+| 64 | **STEP 3X** | `COMPLETED (2026-12-07)` | Integrate `removable-media` (`removable-media.conf`, headless `udiskie` daemon + systemd user unit, `tycho-removable-media-ctl` safe `udisksctl` mount/unmount/eject CLI, README, and `--self-test` verifier) (`FEAT-0018`, `TASK-0021`) | `components/removable-media/{README.md,config/removable-media.conf,systemd/tycho-removable-media.service,bin/tycho-removable-media-daemon,bin/tycho-removable-media-ctl,bin/tycho-removable-media-verify.sh}` |
+| 65 | **STEP 3Y** | `COMPLETED (2026-12-07)` | Refine `audio-media` with gaming dynamic PipeWire clock rates (`44.1`/`48`/`88.2`/`96 kHz`, `min-quantum = 64`), `libspa-0.2-bluetooth` WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and `--self-test` verifier (`D9`) | `components/audio-media/{README.md,config/{pipewire-tycho.conf,wireplumber-bluetooth-tycho.conf,wireplumber-tycho.conf},bin/tycho-audio-verify.sh}` |
+| 66 | **STEP 3Z** | `COMPLETED (2026-12-07)` | Scaffold `.rocket/` + `components/{network,sharing,tycho-files}` manifests/READMEs and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across all 24 child components in `.rocket/project.toml` (`D7`, `D8`, `D10`, `D11`) | `.rocket/project.toml`, `.rocket/components/*.toml` (24 children), `components/{network,sharing,tycho-files}/{nebulous.component.toml,README.md}` |
 
 ### Future phases
-
-- **Phase 3E — High-Priority Gaming Display: `tycho-compositor` VRR & Tearing Control (`Carbon` escalation candidate; Nebulous stage: `production`):**
-  - **Goal:** Add per-output DRM/KMS Adaptive Sync (VRR) and `wp-tearing-control-v1` low-latency tearing support into `tycho-compositor` (plus `display-wallpaper` `outputs.toml` and IPC toggles) ahead of Phase 4 shell chrome.
-  - **Done looks like:** `tycho-compositor` advertises and honors `wp-tearing-control-v1`, detects and toggles DRM VRR per output via config and Unix-socket IPC without regressing frame pacing or `ext-session-lock-v1`, and passes full `--all-features` tests.
-  - **Step titles:**
-    1. Implement `wp-tearing-control-v1` protocol handling and tearing hint propagation in `tycho-compositor` (`state`/`shell`/`drm_backend`) (`D9`)
-    2. Add DRM/KMS per-output Adaptive Sync (VRR) detection, `outputs.toml` config, and live `IpcCommand` toggles in `tycho-compositor` & `display-wallpaper` (`D9`)
 
 - **Phase 4A — Replaceable System Services: `network` & `sharing` (`Neon Medium` / `Neon High`; Nebulous stage: `production`):**
   - **Goal:** Build the isolated, replaceable `components/network` (Debian `systemd-networkd` + `iwd` + WireGuard/OpenVPN + `bluetui`) and `components/sharing` (`systemd-resolved` mDNS + `wsdd`, `wayvnc`, SSH/SFTP + optional FTP, declarative SMB shares/permissions, user-confirmed `ufw`) backends and Polkit helpers.
@@ -4435,6 +4434,426 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && ! rktb --path . audit --strict 2>&1 | grep -q 'HierarchyDrift' && test "$(grep -c 'kind = "contains"' .rocket/project.toml)" -eq 24 && test "$(grep -l '^parent_id = "desktop"$' .rocket/components/*.toml | wc -l)" -eq 24 && ! grep -q '^parent_id' .rocket/components/desktop.toml && test -f components/network/nebulous.component.toml && test -f components/sharing/nebulous.component.toml && test -f components/tycho-files/nebulous.component.toml
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 3AA: Fix `power-session` Sysfs Dry-Run Non-Mutation & GTK 4 Display Sync Before Deferred Actions
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0072`, `BUG-0075`
+
+```text
+[STEP_ID]
+STEP 3AA: Route `power-session` sysfs profile reads/writes through `ActionRunner` so `--key power-profile-cycle --dry-run` never mutates `platform_profile` (`BUG-0072`), and drain `GMainContext` + call `gdk::Display::sync()` before running deferred GTK 4 menu actions (`BUG-0075`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/power-session/src/actions.rs
+  - components/power-session/src/main.rs
+  - components/power-session/src/ui.rs
+READ_ONLY_REFS:
+  - components/power-session/src/lib.rs:1-140 (PowerSessionConfig, PowerProfileBackendKind, OsdEvent, PowerError)
+  - components/power-session/src/actions.rs:345-380,560-725 (ActionRunner trait, get/set/cycle_power_profile, sysfs helpers)
+  - components/power-session/src/main.rs:185-260,320-380 (DryRunActionRunner, run_with_dispatcher, main dry-run dispatch)
+  - components/power-session/src/ui.rs:415-465 (run_power_menu, MenuDryRunRunner, run_deferred_menu_action)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `Cargo.toml`, `Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Guarantee that `tycho-power-session --key power-profile-cycle --dry-run` (and any `--dry-run` path under `power_profile_backend = "sysfs"`) performs zero filesystem reads/writes against `platform_profile_sysfs_path`, and guarantee that GTK 4 menu dismissal flushes pending Wayland surface destruction (`zwlr_layer_surface_v1.destroy` / `wl_surface.destroy`) via `GMainContext` + `gdk::Display::sync()` before executing the deferred power action.
+
+Contract & Behavior:
+  1. `components/power-session/src/actions.rs`:
+     - Extend `pub trait ActionRunner` with two defaulted methods so existing implementors remain source-compatible:
+       - `fn read_file(&mut self, path: &Path) -> Result<String, PowerError>` (default: `Ok(fs::read_to_string(path)?)`).
+       - `fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError>` (default: `fs::write(path, content)?; Ok(())`).
+     - Update `get_power_profile_sysfs`, `set_power_profile_sysfs`, and `read_sysfs_profile_choices` on `PowerDispatcher<R>` to take `&mut self` and perform all reads/writes strictly through `self.runner.read_file(...)` and `self.runner.write_file(...)` instead of calling `std::fs` directly.
+  2. `components/power-session/src/main.rs`:
+     - Implement `read_file` and `write_file` on `DryRunActionRunner`:
+       - `read_file`: log `[dry-run] read: <path>` to stderr and return synthetic `"performance balanced low-power\n"` when `path` matches `platform_profile_choices_sysfs_path` (or ends with `platform_profile_choices`), and `"balanced\n"` otherwise, without touching the filesystem.
+       - `write_file`: log `[dry-run] write: <path> <- <trimmed_content>` to stderr and return `Ok(())` without touching the filesystem.
+     - Store `platform_profile_choices_sysfs_path: PathBuf` (or pass config paths) on `DryRunActionRunner` so matching choices vs. active profile path is deterministic even for custom config paths.
+  3. `components/power-session/src/ui.rs`:
+     - Implement `read_file` and `write_file` on `MenuDryRunRunner` with the same non-mutating dry-run logging behavior as `DryRunActionRunner`.
+     - Inside `run_power_menu` (under `#[cfg(feature = "gtk4-ui")]`), immediately after `drop(window);` and before `run_deferred_menu_action(...)`, drain pending non-blocking GLib default main-context iterations (`while glib::MainContext::default().iteration(false) {}`) and, if `gtk4::gdk::Display::default()` is `Some(display)`, invoke `display.sync()` so queued layer-surface/surface destruction reaches the Wayland compositor before blocking actions (`systemctl suspend`) or `ext-session-lock-v1` lockers (`swaylock`) execute.
+
+Must still work:
+  - Live `SystemActionRunner` sysfs `get`/`set`/`cycle` reads and writes real `platform_profile` / `platform_profile_choices` files identically to Phase 3D.
+  - `--profile get|set|cycle --dry-run` continues printing valid `PowerProfileStatus` JSON and exiting `0`.
+  - Both default (`gtk4-ui`) and `--no-default-features` builds of `components/power-session` compile cleanly under `-D warnings` and pass all existing tests.
+
+Drops: none
+
+Tests:
+  - `dry_run_power_profile_cycle_key_does_not_mutate_sysfs_file`: configure `PowerSessionConfig` with `power_profile_backend = PowerProfileBackendKind::Sysfs` pointing `platform_profile_sysfs_path` at a temp file containing `"balanced\n"` and `platform_profile_choices_sysfs_path` at a temp file containing `"low-power balanced performance\n"`, run `run_with_dispatcher` with `DryRunActionRunner` and `CliMode::Key(HardwareKey::PowerProfileCycle)` -> returns `Ok(())`, temp file still contains `"balanced\n"` verbatim, and repeating with a nonexistent sysfs path still returns `Ok(())`.
+  - `action_runner_routes_sysfs_reads_and_writes`: verify via a recording `ActionRunner` stub in `actions.rs` that `PowerDispatcher::cycle_power_profile()` under `PowerProfileBackendKind::Sysfs` invokes `read_file` and `write_file` on the runner without touching disk.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/power-session && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo test --workspace --no-default-features) && grep -qE 'fn read_file\(' components/power-session/src/actions.rs && grep -qE 'fn write_file\(' components/power-session/src/actions.rs && grep -qE 'display\.sync\(\)' components/power-session/src/ui.rs && grep -qE 'fn dry_run_power_profile_cycle_key_does_not_mutate_sysfs_file\(' components/power-session/src/main.rs && grep -qE 'fn action_runner_routes_sysfs_reads_and_writes\(' components/power-session/src/actions.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3AB: Fix `session-entry` `hidepid=2` `EPERM`, `screenshot-capture` Stop Timeout, and `removable-media` Colon Paths
+
+* **Recommended Command:** `/goal`
+* **Advances:** `BUG-0076`, `BUG-0073`, `BUG-0074`
+
+```text
+[STEP_ID]
+STEP 3AB: Return `Ok(())` immediately on `libc::EPERM` in `session-entry` `is_process_alive` (`BUG-0076`), preserve `$PID_FILE` and exit `1` in `screenshot-capture` `record stop` when the recorder survives the `SIGINT` wait (`BUG-0073`), and allow `:`/`+` in `removable-media` `validate_block_dev` for `/dev/disk/by-id/` and `/dev/disk/by-path/` (`BUG-0074`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/session-entry/src/ipc.rs
+  - components/screenshot-capture/bin/tycho-capture
+  - components/screenshot-capture/bin/tycho-capture-verify.sh
+  - components/removable-media/bin/tycho-removable-media-ctl
+  - components/removable-media/bin/tycho-removable-media-verify.sh
+READ_ONLY_REFS:
+  - components/session-entry/src/ipc.rs:146-195 (is_process_alive and parse_proc_stat_state)
+  - components/screenshot-capture/bin/tycho-capture:715-755 (cmd_record_stop)
+  - components/screenshot-capture/bin/tycho-capture-verify.sh:289-396 (mock wf-recorder lifecycle tests)
+  - components/removable-media/bin/tycho-removable-media-ctl:104-119 (validate_block_dev)
+  - components/removable-media/bin/tycho-removable-media-verify.sh:169-260 (ctl --dry-run and invalid path checks)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `Cargo.toml`, `Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Close all three remaining Phase 3D review defects across `session-entry`, `screenshot-capture`, and `removable-media` with deterministic regression tests.
+
+Contract & Behavior:
+  1. `components/session-entry/src/ipc.rs` (`BUG-0076`):
+     - In `is_process_alive(pid: u32)`, when `kill(raw_pid, 0)` returns `-1` with `Some(libc::EPERM)`, return `Ok(())` immediately without falling through to `/proc/{pid}/stat` (preventing false-negative `Err` when `/proc` is mounted with `hidepid=2`/`hidepid=invisible` and hides cross-UID entries while `/proc/self` exists).
+     - Extract a testable helper (e.g., `evaluate_proc_stat_result(pid: u32, kill_eperm: bool, proc_stat: io::Result<String>, proc_self_exists: bool) -> Result<(), String>` or equivalent) used by `is_process_alive` so Linux `EPERM` + `ENOENT` under `hidepid=2` is unit-tested directly while keeping `rc == 0` zombie (`'Z'`/`'X'`) and vanished-process (`ENOENT` when `/proc/self` exists) rejection intact.
+  2. `components/screenshot-capture/bin/tycho-capture` & `tycho-capture-verify.sh` (`BUG-0073`):
+     - In `cmd_record_stop`, after the 30-iteration (`3.0s`) `SIGINT` poll loop, re-check whether `$STATE_PID` is still alive (`pid_is_alive "$STATE_PID"` or `kill -0 "$STATE_PID" 2>/dev/null`).
+     - If `$STATE_PID` is **still alive**: do **not** unlink `$PID_FILE`, do **not** print `stopped=1`, write a clear diagnostic to stderr (`tycho-capture: recorder PID $STATE_PID did not exit after SIGINT`), and exit `1`.
+     - Only if `$STATE_PID` has exited: remove `$PID_FILE`, print `stopped=1 output=$STATE_OUTPUT`, and exit `0`.
+     - In `tycho-capture-verify.sh`, add a regression test launching a mock recorder that ignores `SIGINT` (`trap '' INT`), invoking `tycho-capture record stop`, asserting exit code `1`, verifying `$PID_FILE` still exists, verifying `tycho-capture record status` still reports `recording=1`, and terminating/cleaning up the mock recorder before continuing.
+  3. `components/removable-media/bin/tycho-removable-media-ctl` & `tycho-removable-media-verify.sh` (`BUG-0074`):
+     - In `validate_block_dev`, update the allowed device path regex from `^/dev/[A-Za-z0-9._/-]+$` to `^/dev/[A-Za-z0-9._:/+-]+$` so standard udev/UDisks2 stable paths such as `/dev/disk/by-id/usb-SanDisk_Ultra-0:0-part1` and `/dev/disk/by-path/pci-0000:00:14.0-usb-0:1:1.0-scsi-0:0:0:0-part1` are accepted while `..`, spaces, non-`/dev/` paths, and shell metacharacters remain rejected with exit `2`.
+     - In `tycho-removable-media-verify.sh`, add `--dry-run` test cases for `/dev/disk/by-id/usb-SanDisk_Ultra-0:0-part1` (`mount`) and `/dev/disk/by-path/pci-0000:00:14.0-usb-0:1:1.0-part1` (`unmount` / `eject`).
+
+Must still work:
+  - `session-entry` still rejects unreaped Linux zombie (`'Z'`) and dead (`'X'`) child processes via `/proc/{pid}/stat` and passes all existing `cargo test` cases.
+  - `screenshot-capture` happy-path `record start -> status -> double-start -> stop -> status` continues exiting `0` and removing `$PID_FILE` once the recorder exits on `SIGINT`.
+  - `removable-media` continues rejecting traversal (`..`), non-`/dev/` paths, and shell metacharacters (`;`, `$()`, whitespace) with exit `2`.
+  - Zero `eval` and zero `python`/`python3` invocations across all shell scripts.
+
+Drops: none
+
+Tests:
+  - `is_process_alive_eperm_succeeds_under_hidepid2`: verify `EPERM` returns `Ok(())` even when `/proc/{pid}/stat` returns `ErrorKind::NotFound` and `proc_self_exists == true`, while `kill_eperm == false` with `'Z'`/`'X'` or `NotFound` (`proc_self_exists == true`) returns `Err`.
+  - `tycho-capture-verify.sh --self-test`: includes stubborn-`SIGINT`-ignoring mock recorder test asserting `record stop` exits `1`, preserves `$PID_FILE`, and keeps `record status` at `recording=1`.
+  - `tycho-removable-media-verify.sh --self-test`: includes `/dev/disk/by-id/usb-SanDisk_Ultra-0:0-part1` and `/dev/disk/by-path/pci-0000:00:14.0-usb-0:1:1.0-part1` `--dry-run` checks exiting `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/session-entry && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && components/screenshot-capture/bin/tycho-capture-verify.sh --self-test && components/removable-media/bin/tycho-removable-media-verify.sh --self-test && grep -qE 'fn is_process_alive_eperm_succeeds_under_hidepid2\(' components/session-entry/src/ipc.rs && grep -qE 'did not exit after SIGINT' components/screenshot-capture/bin/tycho-capture && grep -qF 'by-id/usb-SanDisk_Ultra-0:0-part1' components/removable-media/bin/tycho-removable-media-verify.sh
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3AC: Implement `wp-tearing-control-v1` Protocol & Tearing Eligibility Engine in `tycho-compositor`
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 3AC: Advertise and handle `wp_tearing_control_manager_v1` / `wp_tearing_control_v1` with double-buffered commit semantics and fullscreen/session-lock-gated tearing eligibility in `tycho-compositor` (`D9`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/tearing.rs (NEW)
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/Cargo.toml:1-33 (wayland-protocols 0.32 staging server + dev client features already enabled)
+  - components/tycho-compositor/src/virtual_input.rs:1-65 (GlobalId + GlobalDispatch/Dispatch module pattern)
+  - components/tycho-compositor/src/state.rs:228-385 (TychoCompositorState fields and constructor)
+  - components/tycho-compositor/src/shell.rs:47-125 (CompositorHandler::commit)
+  - docs/DE_ARCHITECTURE.md:31,108 (D9 wp-tearing-control-v1 requirement)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `Cargo.toml`, `Cargo.lock`, `ipc.rs`, `output_config.rs`, `drm_backend.rs`, `main.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Advertise the `wp_tearing_control_manager_v1` (v1) Wayland staging protocol on `TychoCompositorState`, track double-buffered per-surface `Vsync`/`Async` presentation hints per the Wayland `tearing-control-v1` specification, and evaluate whether the next compositor frame is eligible to tear without violating `ext-session-lock-v1` blackout or non-fullscreen safety.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/tearing.rs` (NEW):
+     - Define `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)] #[serde(rename_all = "kebab-case")] pub enum TearingHint { #[default] Vsync, Async }`.
+     - Define `pub struct TearingControlManagerState` holding the advertised `wp_tearing_control_manager_v1` v1 `GlobalId`, constructed via `pub fn new(display_handle: &DisplayHandle) -> Self`.
+     - Implement `GlobalDispatch<WpTearingControlManagerV1, ()>`, `Dispatch<WpTearingControlManagerV1, ()>`, and `Dispatch<WpTearingControlV1, TearingControlSurfaceData>` for `TychoCompositorState` using `wayland_protocols::wp::tearing_control::v1::server::{wp_tearing_control_manager_v1, wp_tearing_control_v1}`:
+       - Store per-surface double-buffered tearing state inside `WlSurface`'s `smithay::wayland::compositor::with_states` `data_map` (`active_control: Option<ObjectId>`, `pending_hint: TearingHint`, `committed_hint: TearingHint`).
+       - On `wp_tearing_control_manager_v1::Request::GetTearingControl { id, surface }`: if `active_control` is already `Some(_)`, post protocol error `wp_tearing_control_manager_v1::Error::TearingControlExists` on `resource` and return without overwriting the existing binding. Otherwise initialize `WpTearingControlV1` with `surface.downgrade()`, record `active_control = Some(control.id())`, and leave `pending_hint` / `committed_hint` unchanged (`Vsync` by default).
+       - On `wp_tearing_control_v1::Request::SetPresentationHint { hint }`: if the associated `WlSurface` is still alive (`Weak::upgrade()` is `Ok`), update `pending_hint` (`PresentationHint::Async => TearingHint::Async`, `PresentationHint::Vsync => TearingHint::Vsync`; unknown `WEnum::Unknown(_)` ignored safely). Do **not** modify `committed_hint` before `wl_surface.commit`. If the `WlSurface` was already destroyed, treat as an inert no-op (no protocol error, no panic).
+       - On `wp_tearing_control_v1::Request::Destroy` AND `Dispatch::destroyed`: if the surface is still alive and `active_control == Some(resource.id())`, clear `active_control = None` (so a subsequent `get_tearing_control` succeeds) and reset `pending_hint = TearingHint::Vsync` (applied on the next `wl_surface.commit`, preserving `committed_hint` until commit).
+       - Export `pub fn commit_tearing_hint(surface: &WlSurface) -> TearingHint`: copies `pending_hint` to `committed_hint` and returns `committed_hint` (or `TearingHint::Vsync` if surface has no tearing state).
+       - Export `pub fn surface_tearing_hint(surface: &WlSurface) -> TearingHint`: returns the active `committed_hint` (default `TearingHint::Vsync`).
+       - Export `pub const fn evaluate_tearing_active(output_allow_tearing: bool, session_locked: bool, async_flip_supported: bool, active_surface_hint: TearingHint, surface_fullscreen: bool) -> bool`: returns `true` iff `output_allow_tearing && !session_locked && async_flip_supported && surface_fullscreen && matches!(active_surface_hint, TearingHint::Async)`.
+  2. `components/tycho-compositor/src/lib.rs`:
+     - Declare `pub mod tearing;` and re-export `evaluate_tearing_active`, `surface_tearing_hint`, `TearingControlManagerState`, and `TearingHint`.
+  3. `components/tycho-compositor/src/state.rs`:
+     - Add `pub tearing_control_state: TearingControlManagerState` to `TychoCompositorState` and initialize it in `TychoCompositorState::new(...)`.
+     - Add `pub fn active_tearing_surface_hint(&self) -> (TearingHint, bool)`: when `self.is_session_locked()` is `true`, return `(TearingHint::Vsync, false)`; otherwise look up the active workspace's focused window — if it is in `WindowMode::Fullscreen` and has a live root `WlSurface` (Wayland `xdg_toplevel` or X11 surface when `xwayland` is enabled), return `(crate::tearing::surface_tearing_hint(wl_surface), true)`; otherwise return `(TearingHint::Vsync, false)`.
+     - Add `pub fn should_tear_next_frame(&self, output_allow_tearing: bool, async_flip_supported: bool) -> bool`: delegates to `evaluate_tearing_active(...)` using `self.is_session_locked()` and `self.active_tearing_surface_hint()`.
+  4. `components/tycho-compositor/src/shell.rs`:
+     - In `CompositorHandler::commit`, invoke `crate::tearing::commit_tearing_hint(surface)` so pending presentation hints and post-destroy `Vsync` reversions commit atomically on `wl_surface.commit`.
+
+Must still work:
+  - Existing Wayland globals (`wl_compositor`, `xdg_wm_base`, `zwlr_layer_shell_v1`, `ext-session-lock-v1`, `zwlr_screencopy_manager_v1`, `virtual_input`, `xwayland`) and all existing `tycho-compositor` tests pass under default, `--no-default-features`, and `--all-features`.
+  - Destroying a `wl_surface` before its `wp_tearing_control_v1` object never panics or raises a spurious protocol error on subsequent requests.
+
+Drops: none
+
+Tests:
+  - `tearing_control_double_buffered_commit_and_destroy_reverts_on_commit`: real `wayland-client` binds `wp_tearing_control_manager_v1`, creates `wp_tearing_control_v1` on a `wl_surface`, sends `set_presentation_hint(Async)` (verifying `surface_tearing_hint` stays `Vsync` before `wl_surface.commit` and becomes `Async` after `commit`), destroys the tearing control object (verifying `surface_tearing_hint` stays `Async` before commit and reverts to `Vsync` after next `wl_surface.commit`), and verifies a subsequent `get_tearing_control` on the same surface succeeds.
+  - `tearing_control_duplicate_raises_protocol_error`: real `wayland-client` calls `get_tearing_control` twice on the same `wl_surface` without destroying the first -> client receives `wp_tearing_control_manager_v1::Error::TearingControlExists` protocol error.
+  - `tearing_control_inert_after_surface_destroy_is_safe`: real `wayland-client` destroys the `wl_surface` first, then calls `set_presentation_hint(Async)` and `destroy()` on the remaining `wp_tearing_control_v1` -> compositor processes both cleanly with zero errors/panics.
+  - `tearing_eligibility_respects_fullscreen_lock_and_capability`: verifies `evaluate_tearing_active` and `TychoCompositorState::should_tear_next_frame` return `true` only when fullscreen + committed `Async` + `output_allow_tearing` + `async_flip_supported` + unlocked, and `false` for tiled/floating windows, locked sessions, or unsupported hardware.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub struct TearingControlManagerState' components/tycho-compositor/src/tearing.rs && grep -qE 'pub const fn evaluate_tearing_active' components/tycho-compositor/src/tearing.rs && grep -qE 'commit_tearing_hint\(' components/tycho-compositor/src/shell.rs && grep -qE 'fn tearing_control_double_buffered_commit_and_destroy_reverts_on_commit\(' components/tycho-compositor/src/tearing.rs && grep -qE 'fn tearing_control_duplicate_raises_protocol_error\(' components/tycho-compositor/src/tearing.rs && grep -qE 'fn tearing_eligibility_respects_fullscreen_lock_and_capability\(' components/tycho-compositor/src/tearing.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3AD: Add VRR/Tearing Output Config Schema, `outputs.toml` Loader, and Live IPC Toggles in `tycho-compositor`
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3AD: Extend `OutputProfileConfig` and `ResolvedOutput` with `VrrMode` / `allow_tearing` + `outputs.toml` loader (`toml = "0.8"`), and add `OutputInfo` VRR/tearing telemetry + session-lock-gated `IpcCommand::{SetOutputVrr, SetOutputTearing}` in `tycho-compositor` (`D9`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/Cargo.toml
+  - components/tycho-compositor/Cargo.lock
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/output_config.rs
+  - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/session-entry/Cargo.toml:15-20 (toml = "0.8" offline cached dependency version)
+  - components/tycho-compositor/src/output_config.rs:1-190 (OutputProfileConfig, ResolvedOutput, OutputConfigError, arrange_outputs)
+  - components/tycho-compositor/src/ipc.rs:50-165,250-290,450-555 (IpcCommand, OutputInfo, IpcEvent, IpcServer lock gating & GetOutputs)
+  - components/tycho-compositor/src/drm_backend.rs:1934-1951 (OutputProfileConfig test literal behind cfg(feature = "drm-kms"))
+  - components/display-wallpaper/config/outputs.toml:1-53 (TOML [[outputs]] table layout)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `state.rs`, `shell.rs`, `tearing.rs`, `main.rs`, `components/display-wallpaper/*`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`. Only update the existing test literal in `drm_backend.rs` to supply default `vrr`/`allow_tearing` fields (do not alter DRM runtime logic in this step).
+
+[PRE_GATE]
+grep -q 'pub mod tearing;' components/tycho-compositor/src/lib.rs
+
+[MUTATION_SPEC]
+Goal: Provide declarative `outputs.toml` parsing with per-output VRR (`off` | `on` | `fullscreen-only`) and `allow_tearing` fields, and expose live session-lock-gated `SetOutputVrr` / `SetOutputTearing` IPC commands and `OutputInfo` VRR/tearing telemetry for `tycho-control` and `bar`.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/Cargo.toml` & `Cargo.lock`:
+     - Add `toml = "0.8"` under `[dependencies]` (already present in offline Cargo cache).
+  2. `components/tycho-compositor/src/output_config.rs`:
+     - Define `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)] #[serde(rename_all = "kebab-case")] pub enum VrrMode { #[default] Off, On, FullscreenOnly }`.
+     - Define `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)] #[serde(rename_all = "kebab-case")] pub enum VrrSupportState { #[default] NotSupported, RequiresModeset, Supported }`.
+     - Add `#[serde(default)] pub vrr: VrrMode` and `#[serde(default)] pub allow_tearing: bool` to `OutputProfileConfig` and `ResolvedOutput`, propagating both fields in `arrange_outputs`.
+     - Add TOML file wrapper & loader functions:
+       - `OutputConfigError::Io(String)` and `OutputConfigError::TomlParse(String)` variants.
+       - `pub fn load_output_profiles_from_str(contents: &str) -> Result<Vec<OutputProfileConfig>, OutputConfigError>`: parses `[[outputs]]` TOML table (`#[derive(Deserialize)] struct OutputProfilesFile { #[serde(default)] outputs: Vec<OutputProfileConfig> }`), validates via `arrange_outputs(&file.outputs)?`, and returns `file.outputs`.
+       - `pub fn load_output_profiles_file(path: &Path) -> Result<Vec<OutputProfileConfig>, OutputConfigError>`: reads `path` and delegates to `load_output_profiles_from_str`.
+  3. `components/tycho-compositor/src/ipc.rs`:
+     - Add `#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct OutputDisplayState` (default `name: "primary"`, `vrr_mode: VrrMode::Off`, `vrr_support: VrrSupportState::NotSupported`, `vrr_enabled: bool`, `allow_tearing: bool`, `tearing_supported: bool`, `tearing_active: bool`).
+     - Extend `OutputInfo` with `#[serde(default)]` fields: `vrr_mode: VrrMode`, `vrr_support: VrrSupportState`, `vrr_enabled: bool`, `allow_tearing: bool`, `tearing_supported: bool`, `tearing_active: bool` (preserving backwards-compatible deserialization of older `OutputInfo` JSON).
+     - Add two `IpcCommand` variants:
+       - `SetOutputVrr { output: Option<String>, mode: VrrMode }`
+       - `SetOutputTearing { output: Option<String>, allow_tearing: bool }`
+     - Enforce session-lock gating: both `SetOutputVrr` and `SetOutputTearing` MUST return `IpcResponse::Error { code: "session_locked", .. }` while `self.locked == true`.
+     - Target matching on `SetOutputVrr` / `SetOutputTearing`: when `output` is `None`, matches the active primary output; when `output` is `Some(ref wanted)`, matches iff `wanted == self.output_display.name || wanted == "primary"`; otherwise returns `IpcResponse::Error { version: IPC_PROTOCOL_VERSION, code: "output_not_found", message: ... }`.
+     - When accepted, update `self.output_display.vrr_mode` or `self.output_display.allow_tearing`, return `IpcResponse::Ok { version: IPC_PROTOCOL_VERSION, payload: IpcPayload::Ack }`, and emit `IpcEvent::OutputsChanged` when the value actually changed.
+     - Update `IpcCommand::GetOutputs` to populate `OutputInfo` from `self.output_display` and `workspaces` (`name`, `width`, `height`, `usable_area`, plus all 6 VRR/tearing fields).
+     - Expose accessors on `IpcServer` for compositor runtime synchronization:
+       - `pub fn sync_output_hardware_state(&mut self, name: impl Into<String>, vrr_support: VrrSupportState, vrr_enabled: bool, tearing_supported: bool, tearing_active: bool)` (preserves `vrr_mode` and `allow_tearing` policy while updating connector name and live hardware/active flags).
+       - `pub fn set_output_display_policy(&mut self, vrr_mode: VrrMode, allow_tearing: bool)` (used on initial config load).
+       - `pub fn output_display_state(&self) -> &OutputDisplayState`.
+  4. `components/tycho-compositor/src/lib.rs` & `drm_backend.rs`:
+     - Re-export `load_output_profiles_file`, `load_output_profiles_from_str`, `VrrMode`, `VrrSupportState`, and `OutputDisplayState` from `lib.rs`.
+     - Update the existing `OutputProfileConfig` literal in `drm_backend.rs` (`drm_backend_rejects_invalid_output_profile_before_session_init`) with `vrr: VrrMode::Off, allow_tearing: false`.
+
+Must still work:
+  - Existing `outputs.toml` files without `vrr` or `allow_tearing` keys parse cleanly with defaults `vrr = VrrMode::Off` and `allow_tearing = false`.
+  - Existing `GetOutputs`, `GetState`, `SubscribeEvents`, and `session_locked` IPC tests continue passing with zero breaking JSON wire changes.
+
+Drops: none
+
+Tests:
+  - `load_output_profiles_parses_defaults_and_vrr_tearing_fields`: parse TOML with two `[[outputs]]` entries — one omitting `vrr`/`allow_tearing` (asserting `VrrMode::Off` and `false`) and one setting `vrr = "fullscreen-only"` and `allow_tearing = true` (asserting exact parsed values and propagated `ResolvedOutput` fields), plus verify invalid `vrr = "bogus"` or overlapping explicit positions return `Err`.
+  - `ipc_set_output_vrr_and_tearing_updates_get_outputs_and_broadcasts_event`: connect subscriber + client to `IpcServer`, send `SetOutputVrr { output: None, mode: VrrMode::FullscreenOnly }` and `SetOutputTearing { output: Some("DP-1".into()), allow_tearing: true }` (after `sync_output_hardware_state("DP-1", ...)`), verify `Ack`, verify subscriber receives `IpcEvent::OutputsChanged`, verify `GetOutputs` reflects updated `vrr_mode`/`allow_tearing`/`vrr_support`, verify unknown connector returns `code == "output_not_found"`, and verify both commands return `code == "session_locked"` when `locked == true`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub enum VrrMode' components/tycho-compositor/src/output_config.rs && grep -qE 'pub fn load_output_profiles_file' components/tycho-compositor/src/output_config.rs && grep -qE 'SetOutputVrr' components/tycho-compositor/src/ipc.rs && grep -qE 'SetOutputTearing' components/tycho-compositor/src/ipc.rs && grep -qE 'fn load_output_profiles_parses_defaults_and_vrr_tearing_fields\(' components/tycho-compositor/src/output_config.rs && grep -qE 'fn ipc_set_output_vrr_and_tearing_updates_get_outputs_and_broadcasts_event\(' components/tycho-compositor/src/ipc.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3AE: Wire DRM/KMS VRR Detection & Application, Async-Flip Probing, `--outputs-config`, and Live IPC Sync in `tycho-compositor`
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 3AE: Wire DRM/KMS per-output Adaptive Sync detection (`vrr_supported`/`use_vrr`), `resolve_target_vrr_enabled`, async-flip driver capability probing, `--outputs-config <PATH>` CLI support, and live IPC VRR/tearing runtime sync in `tycho-compositor` (`D9`, `Carbon` escalation candidate).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/src/main.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/tearing.rs:1-160 (TearingHint, evaluate_tearing_active)
+  - components/tycho-compositor/src/output_config.rs:1-120 (VrrMode, VrrSupportState, OutputProfileConfig, load_output_profiles_file)
+  - components/tycho-compositor/src/ipc.rs:60-165,250-300 (OutputDisplayState, sync_output_hardware_state, set_output_display_policy)
+  - components/tycho-compositor/src/state.rs:1854-1955 (poll_ipc, active_tearing_surface_hint, should_tear_next_frame)
+  - components/tycho-compositor/src/drm_backend.rs:650-1460 (run_drm_compositor, build_gbm_scanout_surface, reconfigure_scanout, render_and_queue_flip, main DRM loop)
+  - components/tycho-compositor/src/main.rs:19-165,470-547 (CliArgs, parse_args_from, run_headless, run_winit, main)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify `Cargo.toml`, `Cargo.lock`, `tearing.rs`, `ipc.rs`, `output_config.rs`, `shell.rs`, `lib.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'SetOutputVrr' components/tycho-compositor/src/ipc.rs && grep -qE 'pub fn load_output_profiles_file' components/tycho-compositor/src/output_config.rs
+
+[MUTATION_SPEC]
+Goal: Connect `wp-tearing-control-v1`, `outputs.toml`, and `SetOutputVrr`/`SetOutputTearing` IPC into `TychoCompositorState`, the `drm-kms` scanout loop, and `tycho-compositor` CLI (`--outputs-config <PATH>`) while keeping `FramePacer`, `ScanoutBufferState`, VT switches, hotplug recovery, and `ext-session-lock-v1` blackout invariant-safe.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/state.rs`:
+     - Track `output_display: OutputDisplayState` on `TychoCompositorState` (initialized with defaults and kept synchronized with `IpcServer`):
+       - `pub fn set_output_display_policy(&mut self, name: Option<String>, vrr_mode: VrrMode, allow_tearing: bool)`: updates connector name (if `Some`), `vrr_mode`, and `allow_tearing`, mirrors into `self.ipc_server`, recalculates `tearing_active`, and broadcasts `IpcEvent::OutputsChanged` if changed.
+       - `pub fn update_output_hardware_caps(&mut self, name: impl Into<String>, vrr_support: VrrSupportState, vrr_enabled: bool, tearing_supported: bool)`: updates connector name and live DRM capabilities/active VRR flag, recalculates `tearing_active = self.should_tear_next_frame(self.output_display.allow_tearing, tearing_supported)`, syncs into `self.ipc_server`, and broadcasts `IpcEvent::OutputsChanged` when observable `OutputDisplayState` changes.
+       - `pub fn output_display_state(&self) -> &OutputDisplayState`.
+       - `pub fn has_fullscreen_window(&self) -> bool`: returns `true` iff `!self.is_session_locked()` and the active workspace's focused window is mapped in `WindowMode::Fullscreen`.
+     - In `poll_ipc()`: before calling `ipc.poll_once(...)`, push current `output_display` hardware/active flags (`name`, `vrr_support`, `vrr_enabled`, `tearing_supported`, and freshly evaluated `tearing_active`) via `ipc.sync_output_hardware_state(...)`; after `ipc.poll_once(...)`, read back `ipc.output_display_state()` (`vrr_mode` and `allow_tearing`), and if either policy field changed, update `self.output_display` and call `self.request_redraw()` so the DRM backend applies the new VRR/tearing policy on the next cycle.
+     - Recalculate `tearing_active` whenever `poll_ipc()` or `update_output_hardware_caps()` runs (and ensure `tearing_active` is always `false` while `self.is_session_locked()`).
+  2. `components/tycho-compositor/src/drm_backend.rs`:
+     - Add pure, feature-independent policy helper:
+       `pub const fn resolve_target_vrr_enabled(mode: VrrMode, support: VrrSupportState, session_locked: bool, has_fullscreen_window: bool) -> bool`
+       - Returns `false` when `matches!(support, VrrSupportState::NotSupported)` or `session_locked`.
+       - Otherwise: `VrrMode::Off => false`, `VrrMode::On => true`, `VrrMode::FullscreenOnly => has_fullscreen_window`.
+     - Under `#[cfg(feature = "drm-kms")]`:
+       - Map `smithay::backend::drm::VrrSupport` -> `VrrSupportState` (`Supported`, `RequiresModeset`, `NotSupported`; `Err(_)` -> `NotSupported`).
+       - Query DRM driver async page-flip capability via `smithay::reexports::drm::Device::get_driver_capability`: check `DriverCapability::ASyncPageFlip` when `gbm_surface.surface().is_legacy()` and `DriverCapability::AtomicASyncPageFlip` for atomic surfaces (`Ok(v) if v != 0`).
+       - Store resolved connector name (e.g. `"DP-1"`), `vrr_support: VrrSupportState`, and `async_flip_supported: bool` on `ActiveScanout`.
+       - Seed `bootstrap.state.set_output_display_policy(...)` from the matching `OutputProfileConfig` in `config.output_profiles` (matching resolved connector name, falling back to `config.output_profiles.first()`), and push initial hardware capabilities via `bootstrap.state.update_output_hardware_caps(...)`.
+       - Implement `sync_vrr_and_tearing(&mut self)` on `DrmRuntime`:
+         - If `self.scanout` is `Some(scanout)`: compute `desired_vrr = resolve_target_vrr_enabled(policy.vrr_mode, scanout.vrr_support, locked, has_fullscreen)`. If `desired_vrr != scanout.gbm_surface.vrr_enabled()`, call `scanout.gbm_surface.use_vrr(desired_vrr)` (logging a warning on `Err` without crashing or wedging `ScanoutBufferState`). Read actual `scanout.gbm_surface.vrr_enabled()` and call `self.bootstrap.state.update_output_hardware_caps(&scanout.connector_name, scanout.vrr_support, actual_vrr, scanout.async_flip_supported)`.
+         - When `desired_vrr` changed successfully, call `self.bootstrap.state.request_redraw()` so the pending VRR change commits cleanly on the next scanout cycle (noting that Smithay 0.7's `GbmBufferedSurface::queue_buffer` handles atomic `commit_pending()` modesets automatically when `VrrSupport::RequiresModeset`, and continues submitting frames through `GbmBufferedSurface::queue_buffer` without violating `pending_fb` / `FramePacer` invariants).
+       - Call `runtime.sync_vrr_and_tearing()` after initial scanout creation, after `reconfigure_scanout` / VT-switch reset (`ResetAfterVtSwitch`), and in the main DRM loop right after `poll_ipc()` and `cleanup_dead_lock_surfaces()` before checking `can_commit(...)`.
+  3. `components/tycho-compositor/src/main.rs`:
+     - Add `--outputs-config <PATH>` CLI flag to `CliArgs` and `parse_args_from` (with `--help` usage text updated; missing value returns `Err`).
+     - When `--outputs-config <PATH>` is supplied, load and validate profiles via `load_output_profiles_file(&path)` upfront (including during `--check-init`, failing fast with non-zero exit code on missing/invalid TOML or overlapping/invalid outputs).
+     - Pass loaded `output_profiles` into `DrmBackendConfig { output_profiles, ... }` for `Backend::Drm`, and apply the first loaded profile's `(Some(connector), vrr, allow_tearing)` policy onto `TychoCompositorState` for `Backend::Headless` and `Backend::Winit`.
+
+Must still work:
+  - `FramePacer`, `ScanoutBufferState`, VT-switch `ResetAfterVtSwitch`, hotplug `PreserveInFlightFlip`, and `ext-session-lock-v1` render/screencopy blackout remain completely intact with zero spin-loops or double-`pending_fb` regressions.
+  - Default `--backend headless|winit|drm` without `--outputs-config` works identically to Phase 3D.
+  - All existing `tycho-compositor` tests pass under default, `--no-default-features`, and `--all-features`.
+
+Drops: none
+
+Tests:
+  - `resolve_target_vrr_enabled_respects_mode_support_fullscreen_and_lock`: verify every combination of `VrrMode::{Off, On, FullscreenOnly}` × `VrrSupportState::{NotSupported, RequiresModeset, Supported}` × `session_locked` × `has_fullscreen_window` -> returns `false` whenever `NotSupported` or `session_locked == true`, `true` for `On` when supported & unlocked, and matches `has_fullscreen_window` for `FullscreenOnly`.
+  - `compositor_ipc_vrr_and_tearing_toggle_syncs_state_and_requests_redraw`: start headless `TychoCompositorState` with `IpcServer`, send `SetOutputVrr { output: None, mode: VrrMode::On }` and `SetOutputTearing { output: None, allow_tearing: true }`, call `poll_ipc()`, and verify `state.output_display_state()` updates, `state.needs_redraw()` becomes `true`, and `GetOutputs` reflects the updated state.
+  - `parse_args_accepts_outputs_config_and_rejects_missing_value`: verify `--outputs-config /etc/tycho/outputs.toml` parses into `Some(PathBuf::from("/etc/tycho/outputs.toml"))`, omitting it yields `None`, and bare `--outputs-config` returns `Err`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo clippy --workspace --all-targets --no-default-features -- -D warnings && cargo test --workspace && cargo test --workspace --all-features) && grep -qE 'pub const fn resolve_target_vrr_enabled' components/tycho-compositor/src/drm_backend.rs && grep -qF -- '--outputs-config' components/tycho-compositor/src/main.rs && grep -qE 'fn resolve_target_vrr_enabled_respects_mode_support_fullscreen_and_lock\(' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn compositor_ipc_vrr_and_tearing_toggle_syncs_state_and_requests_redraw\(' components/tycho-compositor/src/state.rs && grep -qE 'fn parse_args_accepts_outputs_config_and_rejects_missing_value\(' components/tycho-compositor/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 3AF: Align `display-wallpaper` `outputs.toml`, Verifier, and Compositor/Display READMEs with VRR & Tearing Schema
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 3AF: Update `components/display-wallpaper/config/outputs.toml`, `tycho-display-wallpaper-verify.sh`, `components/display-wallpaper/README.md`, and `components/tycho-compositor/README.md` to declare and validate `vrr` and `allow_tearing` fields and document Phase 3E VRR/`wp-tearing-control-v1` contracts (`D9`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/display-wallpaper/config/outputs.toml
+  - components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh
+  - components/display-wallpaper/README.md
+  - components/tycho-compositor/README.md
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_config.rs:1-80 (OutputProfileConfig, VrrMode kebab-case values, allow_tearing)
+  - components/tycho-compositor/src/ipc.rs:58-120 (SetOutputVrr, SetOutputTearing, OutputInfo fields)
+  - components/display-wallpaper/config/outputs.toml:1-53 (existing 32:9, 21:9, 16:9 profiles)
+  - components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh:104-120 (outputs.toml checks)
+  - components/display-wallpaper/README.md:1-60 (schema documentation)
+  - components/tycho-compositor/README.md:1-31 (protocol & IPC documentation)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do NOT modify Rust source files, `Cargo.toml`, `Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qF -- '--outputs-config' components/tycho-compositor/src/main.rs
+
+[MUTATION_SPEC]
+Goal: Keep `display-wallpaper/config/outputs.toml` 100% schema-aligned with `tycho-compositor`'s `OutputProfileConfig` (including `vrr` and `allow_tearing`), verify it automatically in both `tycho-display-wallpaper-verify.sh --self-test` and `tycho-compositor --outputs-config ... --check-init`, and update both component READMEs to document Phase 3E gaming display features.
+
+Contract & Behavior:
+  1. `components/display-wallpaper/config/outputs.toml`:
+     - Document `vrr` (`"off" | "on" | "fullscreen-only"`, default `"off"`) and `allow_tearing` (`bool`, default `false`) in the header schema comment.
+     - Add `vrr = "fullscreen-only"` and `allow_tearing = false` to the active `32:9` `DP-1` `[[outputs]]` profile, and add commented `vrr` / `allow_tearing` fields to the `21:9`, `16:9` QHD, and `16:9` FHD example profiles so every profile reflects the full `OutputProfileConfig` contract.
+  2. `components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh`:
+     - Extend section 4 (`outputs.toml` validation) to assert `vrr = "(off|on|fullscreen-only)"` and `allow_tearing = (true|false)` appear on active (non-commented) lines in `config/outputs.toml`.
+     - Preserve zero `eval`, zero `python`/`python3`, zero hardcoded `/home/`, and all existing self-test checks.
+  3. `components/display-wallpaper/README.md`:
+     - Document the `vrr` (`off` | `on` | `fullscreen-only`) and `allow_tearing` fields in `outputs.toml` and note live toggling via `tycho-compositor` IPC (`SetOutputVrr` / `SetOutputTearing`) and `tycho-control`.
+  4. `components/tycho-compositor/README.md`:
+     - Update Target Phase to `Phase 1–2, 3E`, list `wp_tearing_control_v1` + DRM/KMS Adaptive Sync (VRR) under Responsibilities, and document `--outputs-config <PATH>` plus `SetOutputVrr` / `SetOutputTearing` IPC commands and Smithay 0.7's `GbmBufferedSurface` synchronous flip boundary.
+
+Must still work:
+  - `components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh --self-test` passes completely offline.
+  - `tycho-compositor --backend headless --outputs-config ../display-wallpaper/config/outputs.toml --check-init` parses and validates `outputs.toml` cleanly and exits `0`.
+  - Zero `eval`, `python`, hardcoded `/home/`, `swaymsg`, or `COSMIC` references introduced.
+
+Drops: none
+
+Tests:
+  - `tycho-display-wallpaper-verify.sh --self-test`: validates active `vrr` and `allow_tearing` fields in `outputs.toml` alongside all existing wallpaper daemon checks.
+  - `tycho-compositor --outputs-config ../display-wallpaper/config/outputs.toml --check-init`: end-to-end proof that `display-wallpaper/config/outputs.toml` parses cleanly through `tycho_compositor::output_config::load_output_profiles_file`.
+
+[POST_GATE]
+rktb --path . audit --strict && components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh --self-test && (cd components/tycho-compositor && tmp_rt="$(mktemp -d)" && XDG_RUNTIME_DIR="$tmp_rt" cargo run --quiet -- --backend headless --outputs-config ../display-wallpaper/config/outputs.toml --socket "$tmp_rt/tycho.sock" --check-init; rc=$?; rm -rf "$tmp_rt"; exit "$rc") && grep -qE '^vrr[[:space:]]*=[[:space:]]*"(off|on|fullscreen-only)"$' components/display-wallpaper/config/outputs.toml && grep -qE '^allow_tearing[[:space:]]*=[[:space:]]*(true|false)$' components/display-wallpaper/config/outputs.toml && grep -qF 'wp_tearing_control_v1' components/tycho-compositor/README.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

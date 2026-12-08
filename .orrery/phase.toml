@@ -1,27 +1,27 @@
 # Written by phased-step.sh new-phase from the plan's Up Next table.
 # Regenerated every phase; edits here are lost.
-phase = "3D"
+phase = "3E"
 
 [[queue]]
-step = "3U"
-item = "TASK-0100"
+step = "3AA"
+item = "TASK-0107"
 
 [[queue]]
-step = "3V"
-item = "TASK-0101"
+step = "3AB"
+item = "TASK-0108"
 
 [[queue]]
-step = "3W"
-item = "TASK-0102"
+step = "3AC"
+item = "TASK-0109"
 
 [[queue]]
-step = "3X"
-item = "TASK-0103"
+step = "3AD"
+item = "TASK-0110"
 
 [[queue]]
-step = "3Y"
-item = "TASK-0104"
+step = "3AE"
+item = "TASK-0111"
 
 [[queue]]
-step = "3Z"
-item = "TASK-0105"
+step = "3AF"
+item = "TASK-0112"

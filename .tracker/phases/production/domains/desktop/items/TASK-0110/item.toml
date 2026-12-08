@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0110"
+type = "task"
+title = "Add VrrMode, VrrSupportState, allow_tearing, and outputs.toml parser (load_output_profiles_from_str, load_output_profiles_file) in output_config.rs, extend OutputInfo (#[serde(default)]) + session-lock-gated IpcCommand::{SetOutputVrr, SetOutputTearing} in ipc.rs, and update drm_backend.rs profile test literal (D9)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-08T03:20:48Z"
+updated_at = "2026-12-08T03:20:48Z"
+source_ref = "STEP 3AD"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
