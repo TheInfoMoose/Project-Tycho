@@ -357,6 +357,64 @@ else
     fail "record status idle mismatch: '$status_idle'"
 fi
 
+# 8b. Mock stubborn wf-recorder ignoring SIGINT: record stop must exit 1 and preserve PID file
+cat >"$MOCK_BIN_DIR/mock-wf-recorder-stubborn" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+trap '' INT
+while true; do
+    sleep 0.1
+done
+EOF
+chmod 0755 "$MOCK_BIN_DIR/mock-wf-recorder-stubborn"
+
+STUBBORN_OUT="$TMP_DIR/recordings/stubborn.mp4"
+stubborn_start_out="$(
+    XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    TYCHO_SCREENSHOT_CONFIG="$CONF_FILE" \
+    TYCHO_RECORDER_BIN="$MOCK_BIN_DIR/mock-wf-recorder-stubborn" \
+    "$CAPTURE_BIN" record start --output "$STUBBORN_OUT"
+)"
+stubborn_pid=""
+if [[ "$stubborn_start_out" =~ ^recording=1[[:space:]]pid=([1-9][0-9]*)[[:space:]]output= ]]; then
+    stubborn_pid="${BASH_REMATCH[1]}"
+fi
+
+stubborn_stop_rc=0
+stubborn_stop_stdout="$TMP_DIR/stubborn-stop.stdout"
+stubborn_stop_stderr="$TMP_DIR/stubborn-stop.stderr"
+XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    TYCHO_SCREENSHOT_CONFIG="$CONF_FILE" \
+    "$CAPTURE_BIN" record stop >"$stubborn_stop_stdout" 2>"$stubborn_stop_stderr" || stubborn_stop_rc=$?
+
+stubborn_status_after="$(
+    XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    TYCHO_SCREENSHOT_CONFIG="$CONF_FILE" \
+    "$CAPTURE_BIN" record status
+)"
+
+if [[ "$stubborn_stop_rc" -eq 1 ]] \
+    && [[ ! -s "$stubborn_stop_stdout" ]] \
+    && grep -qF "did not exit after SIGINT" "$stubborn_stop_stderr" \
+    && [[ -f "$RUNTIME_DIR/tycho-capture-record.pid" ]] \
+    && [[ "$stubborn_status_after" == "$stubborn_start_out" ]]; then
+    pass "record stop exits 1, preserves PID file, and keeps recording=1 when recorder ignores SIGINT"
+else
+    fail "stubborn recorder stop check failed (rc=$stubborn_stop_rc, pid_file=$([[ -f "$RUNTIME_DIR/tycho-capture-record.pid" ]] && echo 1 || echo 0), status='$stubborn_status_after', stderr='$(cat "$stubborn_stop_stderr")')"
+fi
+
+if [[ -n "$stubborn_pid" ]]; then
+    kill -TERM "$stubborn_pid" 2>/dev/null || true
+    kill -KILL "$stubborn_pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if ! kill -0 "$stubborn_pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.05
+    done
+fi
+rm -f "$RUNTIME_DIR/tycho-capture-record.pid"
+
 # 9. Stale PID recovery
 printf 'PID=999999\nOUTPUT=%s\n' "$REC_OUT" >"$RUNTIME_DIR/tycho-capture-record.pid"
 stale_status="$(

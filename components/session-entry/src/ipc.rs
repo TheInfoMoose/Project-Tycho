@@ -143,6 +143,34 @@ pub(crate) fn parse_proc_stat_state(stat_contents: &str) -> Option<char> {
         .next()
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn evaluate_proc_stat_result(
+    pid: u32,
+    kill_eperm: bool,
+    proc_stat: io::Result<String>,
+    proc_self_exists: bool,
+) -> Result<(), String> {
+    if kill_eperm {
+        return Ok(());
+    }
+    match proc_stat {
+        Ok(contents) => {
+            if let Some(state @ ('Z' | 'X')) = parse_proc_stat_state(&contents) {
+                return Err(format!(
+                    "process {pid} is no longer running (state {state})"
+                ));
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            if proc_self_exists {
+                return Err(format!("process {pid} is no longer running"));
+            }
+        }
+        Err(_) => {}
+    }
+    Ok(())
+}
+
 /// Checks whether a process with the given `pid` is currently alive using `kill(pid, 0)`
 /// and, on Linux, `/proc/{pid}/stat` to reject unreaped zombie (`'Z'`) or dead (`'X'`) processes.
 ///
@@ -161,7 +189,7 @@ pub fn is_process_alive(pid: u32) -> Result<(), String> {
     if rc != 0 {
         let err = io::Error::last_os_error();
         match err.raw_os_error() {
-            Some(libc::EPERM) => {}
+            Some(libc::EPERM) => return Ok(()),
             Some(libc::ESRCH) => return Err(format!("process {pid} is no longer running")),
             _ => return Err(format!("failed to inspect process {pid}: {err}")),
         }
@@ -169,21 +197,12 @@ pub fn is_process_alive(pid: u32) -> Result<(), String> {
 
     #[cfg(target_os = "linux")]
     {
-        match fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(contents) => {
-                if let Some(state @ ('Z' | 'X')) = parse_proc_stat_state(&contents) {
-                    return Err(format!(
-                        "process {pid} is no longer running (state {state})"
-                    ));
-                }
-            }
-            Err(err) if err.kind() == ErrorKind::NotFound => {
-                if Path::new("/proc/self").exists() {
-                    return Err(format!("process {pid} is no longer running"));
-                }
-            }
-            Err(_) => {}
-        }
+        evaluate_proc_stat_result(
+            pid,
+            false,
+            fs::read_to_string(format!("/proc/{pid}/stat")),
+            Path::new("/proc/self").exists(),
+        )?;
     }
 
     Ok(())
@@ -762,6 +781,45 @@ mod tests {
         assert_eq!(parse_proc_stat_state("42 (tycho) S 1"), Some('S'));
         assert_eq!(parse_proc_stat_state("99 (dead) X 1"), Some('X'));
         assert_eq!(parse_proc_stat_state("malformed"), None);
+    }
+
+    #[test]
+    fn is_process_alive_eperm_succeeds_under_hidepid2() {
+        assert!(
+            evaluate_proc_stat_result(4242, true, Err(io::Error::from(ErrorKind::NotFound)), true)
+                .is_ok(),
+            "EPERM must succeed even when /proc/<pid>/stat returns ENOENT under hidepid=2"
+        );
+        assert!(
+            evaluate_proc_stat_result(4242, false, Ok("4242 (tycho) Z 1 4242".to_string()), true,)
+                .is_err(),
+            "zombie state 'Z' must still be rejected when kill_eperm is false"
+        );
+        assert!(
+            evaluate_proc_stat_result(4242, false, Ok("4242 (tycho) X 1 4242".to_string()), true,)
+                .is_err(),
+            "dead state 'X' must still be rejected when kill_eperm is false"
+        );
+        assert!(
+            evaluate_proc_stat_result(4242, false, Err(io::Error::from(ErrorKind::NotFound)), true)
+                .is_err(),
+            "missing /proc/<pid>/stat must still be rejected when /proc/self exists and kill_eperm is false"
+        );
+        assert!(
+            evaluate_proc_stat_result(
+                4242,
+                false,
+                Err(io::Error::from(ErrorKind::NotFound)),
+                false,
+            )
+            .is_ok(),
+            "missing /proc/<pid>/stat should succeed when /proc/self does not exist"
+        );
+        assert!(
+            evaluate_proc_stat_result(4242, false, Ok("4242 (tycho) S 1 4242".to_string()), true,)
+                .is_ok(),
+            "running process state 'S' should succeed"
+        );
     }
 
     #[cfg(target_os = "linux")]

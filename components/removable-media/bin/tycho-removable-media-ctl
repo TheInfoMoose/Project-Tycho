@@ -107,7 +107,7 @@ validate_block_dev() {
         echo "tycho-removable-media-ctl: missing required <BLOCK_DEV> argument for '$SUBCOMMAND'" >&2
         exit 2
     fi
-    if [[ "$dev" == *..* || ! "$dev" =~ ^/dev/[A-Za-z0-9._/-]+$ ]]; then
+    if [[ "$dev" == *..* || ! "$dev" =~ ^/dev/[A-Za-z0-9._:/+-]+$ ]]; then
         echo "tycho-removable-media-ctl: invalid block device path: $dev" >&2
         exit 2
     fi

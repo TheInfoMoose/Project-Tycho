@@ -218,6 +218,39 @@ else
     fail "ctl eject --dry-run unexpected output: $CTL_EJECT_DRY"
 fi
 
+BY_ID_DEV="/dev/disk/by-id/usb-SanDisk_Ultra-0:0-part1"
+CTL_BY_ID_MOUNT_DRY="$(
+    env -u TYCHO_UDISKSCTL_BIN TYCHO_REMOVABLE_MEDIA_CONFIG="$CONF_FILE" \
+        "$CTL_BIN" mount "$BY_ID_DEV" --dry-run
+)"
+if [[ "$CTL_BY_ID_MOUNT_DRY" == "ctl_cmd=udisksctl mount -b $BY_ID_DEV" ]]; then
+    pass "ctl mount by-id colon path --dry-run"
+else
+    fail "ctl mount by-id colon path --dry-run unexpected output: $CTL_BY_ID_MOUNT_DRY"
+fi
+
+BY_PATH_DEV="/dev/disk/by-path/pci-0000:00:14.0-usb-0:1:1.0-scsi-0:0:0:0-part1"
+CTL_BY_PATH_UNMOUNT_DRY="$(
+    env -u TYCHO_UDISKSCTL_BIN TYCHO_REMOVABLE_MEDIA_CONFIG="$CONF_FILE" \
+        "$CTL_BIN" unmount "$BY_PATH_DEV" --dry-run
+)"
+if [[ "$CTL_BY_PATH_UNMOUNT_DRY" == "ctl_cmd=udisksctl unmount -b $BY_PATH_DEV" ]]; then
+    pass "ctl unmount by-path colon path --dry-run"
+else
+    fail "ctl unmount by-path colon path --dry-run unexpected output: $CTL_BY_PATH_UNMOUNT_DRY"
+fi
+
+CTL_BY_PATH_EJECT_DRY="$(
+    env -u TYCHO_UDISKSCTL_BIN TYCHO_REMOVABLE_MEDIA_CONFIG="$CONF_FILE" \
+        "$CTL_BIN" eject "$BY_PATH_DEV" --dry-run
+)"
+if printf '%s\n' "$CTL_BY_PATH_EJECT_DRY" | grep -qxF "unmount_cmd=udisksctl unmount -b $BY_PATH_DEV" &&
+   printf '%s\n' "$CTL_BY_PATH_EJECT_DRY" | grep -qxF "power_off_cmd=udisksctl power-off -b $BY_PATH_DEV"; then
+    pass "ctl eject by-path colon path --dry-run"
+else
+    fail "ctl eject by-path colon path --dry-run unexpected output: $CTL_BY_PATH_EJECT_DRY"
+fi
+
 # 7. Exit 2 validation checks (invalid flags, booleans, device paths).
 assert_exit_code "daemon unknown flag exits 2" 2 "$DAEMON_BIN" --bogus-flag
 assert_exit_code "daemon invalid TYCHO_AUTOMOUNT_ENABLE exits 2" 2 \
