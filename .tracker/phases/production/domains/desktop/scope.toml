@@ -246,6 +246,6 @@ created_at = "2026-12-08T02:32:37Z"
 [[items.tasks]]
 id = "TASK-0105"
 title = 'Scaffold .rocket/ + components/{network,sharing,tycho-files} manifests/READMEs and adopt parent_id = "desktop" + matching kind = "contains" hierarchy across all 24 child components in .rocket/project.toml (D7, D8, D10, D11)'
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T02:32:37Z"
