@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0123"
 type = "task"
 title = "Add set-mdns <on|off> CLI subcommand to tycho-sharing-ctl and canonicalize Debian ssh.service (accepting sshd.service as compatibility alias) across ALLOWED_SHARING_UNITS, SharingManager::snapshot(), control_sharing_service(), CLI, and README (BUG-0087, BUG-0088)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:08:46Z"
-updated_at = "2026-12-08T12:08:46Z"
+updated_at = "2026-12-08T12:21:56Z"
 source_ref = "STEP 4J"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0123@2026-12-08T12:19:21Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "39710cd"
+summary = "STEP 4J: Wire `set-mdns` in `tycho-sharing-ctl` & Canonicalize Debian `ssh.service` (`BUG-0087`, `BUG-0088`) (phased check PASS)"
