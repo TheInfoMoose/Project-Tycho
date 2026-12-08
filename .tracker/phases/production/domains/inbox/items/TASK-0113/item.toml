@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0113"
 type = "task"
 title = "Latch DRM VRR use_vrr() attempts on ActiveScanout to eliminate failing ioctl/warn spam (BUG-0079) and broadcast IpcEvent::OutputsChanged in poll_ipc() whenever tearing_active transitions (BUG-0080)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-08T04:11:05Z"
-updated_at = "2026-12-08T04:11:05Z"
+updated_at = "2026-12-08T04:17:09Z"
 source_ref = "STEP 4A"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0113@2026-12-08T04:12:38Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "4049eee"
+summary = "STEP 4A: Fix `tycho-compositor` DRM VRR Retry Latch & `poll_ipc` `tearing_active` Broadcast (`BUG-0079`, `BUG-0080`) (phased check PASS)"

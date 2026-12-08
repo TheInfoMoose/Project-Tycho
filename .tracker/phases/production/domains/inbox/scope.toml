@@ -60,6 +60,6 @@ created_at = "2026-12-08T02:32:37Z"
 [[items.tasks]]
 id = "TASK-0113"
 title = "Latch DRM VRR use_vrr() attempts on ActiveScanout to eliminate failing ioctl/warn spam (BUG-0079) and broadcast IpcEvent::OutputsChanged in poll_ipc() whenever tearing_active transitions (BUG-0080)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T04:11:05Z"
