@@ -8,6 +8,10 @@ description = "Standalone status bar library, compositor IPC telemetry bridge, a
 name = "tycho_bar"
 path = "src/lib.rs"
 
+[[bin]]
+name = "tycho-bar"
+path = "src/main.rs"
+
 [features]
 default = ["gtk4-ui"]
 gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]

@@ -1,4 +1,5 @@
 pub mod sni;
+pub mod ui;
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
