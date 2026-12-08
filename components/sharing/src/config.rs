@@ -11,7 +11,8 @@ use crate::SharingError;
 const ALLOWED_FTP_UNITS: &[&str] = &["vsftpd.service", "proftpd.service"];
 const RESERVED_SAMBA_SECTIONS: &[&str] = &["global", "homes", "printers", "print$"];
 const SENSITIVE_SYSTEM_DIRS: &[&str] = &[
-    "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/usr", "/var/lib",
+    "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/usr", "/var/lib", "/bin", "/sbin", "/lib",
+    "/lib64", "/run",
 ];
 
 fn default_true() -> bool {
@@ -253,6 +254,9 @@ fn is_valid_share_name(name: &str) -> bool {
     if !bytes[0].is_ascii_alphanumeric() {
         return false;
     }
+    if name.ends_with(' ') {
+        return false;
+    }
     bytes[1..]
         .iter()
         .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'.' | b'-'))
@@ -289,11 +293,11 @@ fn normalize_absolute_path(path: &str) -> String {
 fn validate_smb_share(share: &SmbShare) -> Result<(), SharingError> {
     if !is_valid_share_name(&share.name) {
         return Err(SharingError::Validation(format!(
-            "invalid SMB share name {:?}: must match ^[A-Za-z0-9][A-Za-z0-9 _.-]{{0,31}}$",
+            "invalid SMB share name {:?}: must match ^[A-Za-z0-9][A-Za-z0-9 _.-]{{0,31}}$ without trailing spaces",
             share.name
         )));
     }
-    let lowered = share.name.to_ascii_lowercase();
+    let lowered = share.name.trim().to_ascii_lowercase();
     if RESERVED_SAMBA_SECTIONS.contains(&lowered.as_str()) {
         return Err(SharingError::Validation(format!(
             "SMB share name {:?} is a reserved Samba section",
@@ -311,6 +315,12 @@ fn validate_smb_share(share: &SmbShare) -> Result<(), SharingError> {
         return Err(SharingError::Validation(format!(
             "SMB share {:?} path must not contain control characters",
             share.name
+        )));
+    }
+    if share.path.contains('\\') {
+        return Err(SharingError::Validation(format!(
+            "SMB share {:?} path must not contain backslashes: {:?}",
+            share.name, share.path
         )));
     }
     if Path::new(&share.path)
@@ -365,6 +375,12 @@ fn validate_smb_share(share: &SmbShare) -> Result<(), SharingError> {
                 share.name
             )));
         }
+        if comment.trim_end().ends_with('\\') {
+            return Err(SharingError::Validation(format!(
+                "SMB share {:?} comment must not end with a trailing backslash",
+                share.name
+            )));
+        }
     }
 
     Ok(())
@@ -374,7 +390,7 @@ pub(crate) fn validate_smb_config(smb: &SmbConfig) -> Result<(), SharingError> {
     let mut seen_names = HashSet::new();
     for share in &smb.shares {
         validate_smb_share(share)?;
-        let key = share.name.to_ascii_lowercase();
+        let key = share.name.trim().to_ascii_lowercase();
         if !seen_names.insert(key) {
             return Err(SharingError::Validation(format!(
                 "duplicate SMB share name (case-insensitive): {:?}",
@@ -648,5 +664,112 @@ comment = "Shared files"
             render_resolved_mdns_conf(false),
             "[Resolve]\nMulticastDNS=no\n"
         );
+    }
+
+    #[test]
+    fn smb_validation_rejects_merged_usr_run_backslash_and_trailing_space() {
+        let base_share = SmbShare {
+            name: "Public".to_string(),
+            path: "/srv/public".to_string(),
+            read_only: true,
+            browseable: true,
+            guest_ok: false,
+            valid_users: vec!["testuser".to_string()],
+            comment: Some("Shared files".to_string()),
+        };
+
+        let make_cfg = |shares: Vec<SmbShare>| SharingConfig {
+            smb: SmbConfig {
+                enabled: true,
+                shares,
+            },
+            ..SharingConfig::default()
+        };
+
+        // (a) Merged-usr system directories and /run
+        for unsafe_path in [
+            "/bin",
+            "/bin/sh",
+            "/sbin",
+            "/lib",
+            "/lib/systemd",
+            "/lib64",
+            "/run",
+            "/run/dbus",
+        ] {
+            let mut share = base_share.clone();
+            share.path = unsafe_path.to_string();
+            let err = make_cfg(vec![share])
+                .validate()
+                .expect_err("merged-usr or /run path must be rejected");
+            assert!(
+                matches!(err, SharingError::Validation(_)),
+                "expected Validation error for {unsafe_path}, got {err:?}"
+            );
+        }
+
+        // (b) Backslash line-continuation in path and comment
+        for bad_path in ["/srv/public\\", "/srv/public\\ "] {
+            let mut share = base_share.clone();
+            share.path = bad_path.to_string();
+            let err = make_cfg(vec![share])
+                .validate()
+                .expect_err("path with backslash must be rejected");
+            assert!(
+                matches!(err, SharingError::Validation(_)),
+                "expected Validation error for {bad_path:?}, got {err:?}"
+            );
+        }
+
+        for bad_comment in ["Shared \\", "Shared \\   "] {
+            let mut share = base_share.clone();
+            share.comment = Some(bad_comment.to_string());
+            let err = make_cfg(vec![share])
+                .validate()
+                .expect_err("comment ending with backslash must be rejected");
+            assert!(
+                matches!(err, SharingError::Validation(_)),
+                "expected Validation error for {bad_comment:?}, got {err:?}"
+            );
+        }
+
+        // (c) Trailing whitespace in share names and duplicate with trailing space
+        for bad_name in ["Public ", "global "] {
+            let mut share = base_share.clone();
+            share.name = bad_name.to_string();
+            let err = make_cfg(vec![share])
+                .validate()
+                .expect_err("share name with trailing space must be rejected");
+            assert!(
+                matches!(err, SharingError::Validation(_)),
+                "expected Validation error for {bad_name:?}, got {err:?}"
+            );
+        }
+
+        {
+            let mut dup = base_share.clone();
+            dup.name = "Public ".to_string();
+            let err = make_cfg(vec![base_share.clone(), dup])
+                .validate()
+                .expect_err("duplicate share name with trailing space must be rejected");
+            assert!(
+                matches!(err, SharingError::Validation(_)),
+                "expected Validation error for duplicate with trailing space, got {err:?}"
+            );
+        }
+
+        // Valid share with internal space, normal path, and normal prose comment
+        let valid_share = SmbShare {
+            name: "Team Share".to_string(),
+            path: "/srv/team".to_string(),
+            read_only: true,
+            browseable: true,
+            guest_ok: false,
+            valid_users: vec!["testuser".to_string()],
+            comment: Some("Team files".to_string()),
+        };
+        make_cfg(vec![valid_share])
+            .validate()
+            .expect("valid share with internal space should be accepted");
     }
 }
