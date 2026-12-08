@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho Headless Removable Media Automount Daemon
+PartOf=tycho-session.target
+After=tycho-session.target tycho-polkit-agent.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-removable-media-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=tycho-session.target
