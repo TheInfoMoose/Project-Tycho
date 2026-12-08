@@ -239,7 +239,7 @@ created_at = "2026-12-08T02:32:37Z"
 [[items.tasks]]
 id = "TASK-0104"
 title = "Refine audio-media with gaming dynamic PipeWire clock rates (44.1/48/88.2/96 kHz, min-quantum = 64), libspa-0.2-bluetooth WirePlumber 0.5 headset codec drop-in, low-latency ALSA quantum alignment, README, and --self-test verifier (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T02:32:37Z"
 
