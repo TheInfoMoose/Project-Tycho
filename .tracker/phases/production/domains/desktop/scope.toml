@@ -354,3 +354,38 @@ title = "Add set-mdns <on|off> CLI subcommand to tycho-sharing-ctl and canonical
 status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:08:46Z"
+
+[[items.tasks]]
+id = "TASK-0124"
+title = "Fix OpenVPN inline-tag parser differential (ASCII-only whitespace trimming/tokenization, exact lowercase <tag>/</tag> matching, reject nested <...> inside opaque blocks) and block genkey, memstats, ifconfig-pool-persist in components/network/src/vpn.rs (BUG-0097)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T12:54:32Z"
+
+[[items.tasks]]
+id = "TASK-0125"
+title = "Implement standalone components/tycho-control core (SlotRegistry with all canonical shell/session/app/TUI slots, user.d/-preserving atomic compile_configs for slots.toml/outputs.toml/input.conf, and load_effective_slots overlay) (FEAT-0025, FEAT-0026, TASK-0025)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T12:54:32Z"
+
+[[items.tasks]]
+id = "TASK-0126"
+title = "Add tycho-control process-isolated subsystem bridge (ControlBackend + SystemControlBackend over TYCHO_COMPOSITOR_SOCK, tycho-audio-ctl, tycho-power-session, tycho-input-apply, tycho-network-ctl, tycho-sharing-ctl with graceful degradation & firewall confirmation gate), tycho-control CLI, and README (FEAT-0025, FEAT-0026, TASK-0025)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T12:54:32Z"
+
+[[items.tasks]]
+id = "TASK-0127"
+title = "Implement tycho-control dual settings UI: ratatui Control Deck (tui.rs, 7 tabs, key/narrow/long-text tests) and feature-gated GTK 4 settings app (gui.rs, sway-settings port with StackTransitionType::None zero animations across all 7 pages) wired to tycho-control tui|gui (FEAT-0026, TASK-0025)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T12:54:32Z"
+
+[[items.tasks]]
+id = "TASK-0128"
+title = "Implement components/tui-suite pinned Phase 4 app & TUI companion slots (rio, Debian chromium Wayland flags + hardening policy, btop, bluetui, temporary file_manager slot, tycho-slot-launch, --self-test) and align desktop-compat tycho-mimeapps.list to chromium.desktop primary (FEAT-0022, TASK-0008)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-08T12:54:32Z"
