@@ -10,7 +10,8 @@ use tycho_network::{
     validate_interface_name, validate_openvpn_conf, validate_passphrase, validate_ssid,
     validate_vpn_profile_name, validate_wireguard_conf, BluetoothStatus, CommandRunner,
     NetworkBackend, NetworkError, OpenVpnManualConfig, SystemCommandRunner, SystemdIwdBackend,
-    VpnKind, VpnServiceAction, WifiNetwork, WireGuardManualConfig, NETWORK_CONTRACT_VERSION,
+    VpnKind, VpnProfileList, VpnServiceAction, WifiNetwork, WireGuardManualConfig,
+    NETWORK_CONTRACT_VERSION,
 };
 
 const BT_TUI_ENV_VAR: &str = "TYCHO_BLUETOOTH_TUI";
@@ -432,11 +433,11 @@ fn prepare_vpn_manual_config<R: Read>(kind: VpnKind, reader: R) -> Result<String
     }
 }
 
-fn run_polkit_helper(
+fn run_polkit_helper_stdout(
     runner: &dyn CommandRunner,
     helper_args: &[&str],
     stdin: Option<&[u8]>,
-) -> Result<(), NetworkError> {
+) -> Result<String, NetworkError> {
     let mut args = Vec::with_capacity(helper_args.len() + 1);
     args.push(POLKIT_HELPER_PATH);
     args.extend_from_slice(helper_args);
@@ -449,7 +450,65 @@ fn run_polkit_helper(
             stderr: output.stderr.trim().to_owned(),
         });
     }
+    Ok(output.stdout)
+}
+
+fn run_polkit_helper(
+    runner: &dyn CommandRunner,
+    helper_args: &[&str],
+    stdin: Option<&[u8]>,
+) -> Result<(), NetworkError> {
+    let _ = run_polkit_helper_stdout(runner, helper_args, stdin)?;
     Ok(())
+}
+
+fn is_permission_denied(err: &NetworkError) -> bool {
+    matches!(err, NetworkError::Io(io_err) if io_err.kind() == io::ErrorKind::PermissionDenied)
+}
+
+fn parse_and_validate_helper_vpn_list(raw_json: &str) -> Result<VpnProfileList, NetworkError> {
+    let mut list: VpnProfileList = serde_json::from_str(raw_json).map_err(|err| {
+        NetworkError::ParseError(format!("invalid VPN list JSON from helper: {err}"))
+    })?;
+    for name in &list.wireguard {
+        validate_vpn_profile_name(name)?;
+    }
+    for name in &list.openvpn {
+        validate_vpn_profile_name(name)?;
+    }
+    list.wireguard.sort();
+    list.openvpn.sort();
+    Ok(list)
+}
+
+fn resolve_vpn_list_with<F>(
+    runner: &dyn CommandRunner,
+    wg_dir: &Path,
+    ovpn_dir: &Path,
+    mut list_dir: F,
+) -> Result<VpnProfileList, NetworkError>
+where
+    F: FnMut(&Path, VpnKind) -> Result<Vec<String>, NetworkError>,
+{
+    let wg_res = list_dir(wg_dir, VpnKind::WireGuard);
+    let ovpn_res = list_dir(ovpn_dir, VpnKind::OpenVpn);
+
+    match (wg_res, ovpn_res) {
+        (Ok(wireguard), Ok(openvpn)) => Ok(VpnProfileList { wireguard, openvpn }),
+        (Err(err), _) | (_, Err(err)) if is_permission_denied(&err) => {
+            let stdout = run_polkit_helper_stdout(runner, &["list"], None)?;
+            parse_and_validate_helper_vpn_list(&stdout)
+        }
+        (Err(err), _) | (_, Err(err)) => Err(err),
+    }
+}
+
+fn resolve_vpn_list(
+    runner: &dyn CommandRunner,
+    wg_dir: &Path,
+    ovpn_dir: &Path,
+) -> Result<VpnProfileList, NetworkError> {
+    resolve_vpn_list_with(runner, wg_dir, ovpn_dir, list_vpn_profiles_in_dir)
 }
 
 fn build_dry_run_payload(
@@ -602,7 +661,11 @@ fn build_dry_run_payload(
             version: NETWORK_CONTRACT_VERSION,
             dry_run: true,
             action: "vpn_list".to_owned(),
-            commands: Vec::new(),
+            commands: vec![PlannedCommand {
+                program: "pkexec".to_owned(),
+                args: vec![POLKIT_HELPER_PATH.to_owned(), "list".to_owned()],
+                stdin_redacted: None,
+            }],
             tui_command: None,
         }),
         CliAction::VpnImportFile { kind, profile, .. } => {
@@ -848,21 +911,18 @@ fn main() -> ExitCode {
             Err(err) => emit_error(&err.to_string()),
         },
         CliAction::VpnList => {
-            let wireguard =
-                match list_vpn_profiles_in_dir(Path::new(WIREGUARD_DIR), VpnKind::WireGuard) {
-                    Ok(list) => list,
-                    Err(err) => return emit_error(&err.to_string()),
-                };
-            let openvpn =
-                match list_vpn_profiles_in_dir(Path::new(OPENVPN_CLIENT_DIR), VpnKind::OpenVpn) {
-                    Ok(list) => list,
-                    Err(err) => return emit_error(&err.to_string()),
-                };
-            emit_json(&VpnListPayload {
-                version: NETWORK_CONTRACT_VERSION,
-                wireguard,
-                openvpn,
-            })
+            match resolve_vpn_list(
+                &runner,
+                Path::new(WIREGUARD_DIR),
+                Path::new(OPENVPN_CLIENT_DIR),
+            ) {
+                Ok(list) => emit_json(&VpnListPayload {
+                    version: NETWORK_CONTRACT_VERSION,
+                    wireguard: list.wireguard,
+                    openvpn: list.openvpn,
+                }),
+                Err(err) => emit_error(&err.to_string()),
+            }
         }
         CliAction::VpnImportFile { kind, profile, .. } => {
             let Some(raw) = validated_vpn_config else {
@@ -1132,5 +1192,200 @@ mod tests {
             false,
         );
         assert!(bad_profile.is_err());
+    }
+
+    #[test]
+    fn vpn_list_falls_back_to_polkit_helper_on_permission_denied() {
+        use std::cell::RefCell;
+        use tycho_network::CommandOutput;
+
+        #[derive(Default)]
+        struct RecordingRunner {
+            calls: RefCell<Vec<(String, Vec<String>)>>,
+            stdout: String,
+            status_code: i32,
+        }
+
+        impl CommandRunner for RecordingRunner {
+            fn run(
+                &self,
+                program: &str,
+                args: &[&str],
+                _stdin: Option<&[u8]>,
+            ) -> Result<CommandOutput, NetworkError> {
+                self.calls.borrow_mut().push((
+                    program.to_owned(),
+                    args.iter().map(|arg| (*arg).to_owned()).collect(),
+                ));
+                Ok(CommandOutput {
+                    status_code: self.status_code,
+                    stdout: self.stdout.clone(),
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let base = env::temp_dir().join(format!(
+            "tycho-vpn-list-fallback-test-{}",
+            std::process::id()
+        ));
+        let wg_dir = base.join("wireguard");
+        let ovpn_dir = base.join("openvpn");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&wg_dir).unwrap();
+        std::fs::create_dir_all(&ovpn_dir).unwrap();
+        std::fs::write(wg_dir.join("office.conf"), "[Interface]\n").unwrap();
+        std::fs::write(ovpn_dir.join("corp.conf"), "remote example.com 1194\n").unwrap();
+
+        // (a) Readable directories succeed directly with zero CommandRunner calls.
+        let direct_runner = RecordingRunner::default();
+        let direct_list = resolve_vpn_list(&direct_runner, &wg_dir, &ovpn_dir).unwrap();
+        assert_eq!(
+            direct_list,
+            VpnProfileList {
+                wireguard: vec!["office".to_owned()],
+                openvpn: vec!["corp".to_owned()],
+            }
+        );
+        assert!(direct_runner.calls.borrow().is_empty());
+
+        // Nonexistent directories also return empty lists with zero CommandRunner calls.
+        let missing_list = resolve_vpn_list(
+            &direct_runner,
+            &base.join("missing-wg"),
+            &base.join("missing-ovpn"),
+        )
+        .unwrap();
+        assert_eq!(
+            missing_list,
+            VpnProfileList {
+                wireguard: Vec::new(),
+                openvpn: Vec::new(),
+            }
+        );
+        assert!(direct_runner.calls.borrow().is_empty());
+
+        // (b1) Real 0o000 directory test when running non-root (restore 0o700 before cleanup).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked_dir = base.join("locked-wg");
+            std::fs::create_dir_all(&locked_dir).unwrap();
+            std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+            let is_unprivileged = matches!(
+                std::fs::read_dir(&locked_dir),
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied
+            );
+            if is_unprivileged {
+                let runner = RecordingRunner {
+                    calls: RefCell::new(Vec::new()),
+                    stdout: r#"{"wireguard":["zeta","alpha"],"openvpn":["corp"]}"#.to_owned(),
+                    status_code: 0,
+                };
+                let listed = resolve_vpn_list(&runner, &locked_dir, &ovpn_dir).unwrap();
+                assert_eq!(
+                    listed,
+                    VpnProfileList {
+                        wireguard: vec!["alpha".to_owned(), "zeta".to_owned()],
+                        openvpn: vec!["corp".to_owned()],
+                    }
+                );
+                let calls = runner.calls.borrow();
+                assert_eq!(calls.len(), 1);
+                assert_eq!(calls[0].0, "pkexec");
+                assert_eq!(
+                    calls[0].1,
+                    vec![POLKIT_HELPER_PATH.to_owned(), "list".to_owned()]
+                );
+            }
+
+            std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        // (b2) Deterministic injected PermissionDenied test (works under root containers too).
+        let injected_runner = RecordingRunner {
+            calls: RefCell::new(Vec::new()),
+            stdout: r#"{"wireguard":["beta","alpha"],"openvpn":["branch","corp"]}"#.to_owned(),
+            status_code: 0,
+        };
+        let injected_list = resolve_vpn_list_with(
+            &injected_runner,
+            &wg_dir,
+            &ovpn_dir,
+            |_dir, kind| match kind {
+                VpnKind::WireGuard => Err(NetworkError::Io(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "permission denied",
+                ))),
+                VpnKind::OpenVpn => Ok(vec!["corp".to_owned()]),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            injected_list,
+            VpnProfileList {
+                wireguard: vec!["alpha".to_owned(), "beta".to_owned()],
+                openvpn: vec!["branch".to_owned(), "corp".to_owned()],
+            }
+        );
+        {
+            let calls = injected_runner.calls.borrow();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, "pkexec");
+            assert_eq!(
+                calls[0].1,
+                vec![POLKIT_HELPER_PATH.to_owned(), "list".to_owned()]
+            );
+        }
+
+        // Non-PermissionDenied errors propagate directly without invoking pkexec.
+        let non_perm_runner = RecordingRunner::default();
+        let non_perm_err = resolve_vpn_list_with(&non_perm_runner, &wg_dir, &ovpn_dir, |_, _| {
+            Err(NetworkError::Io(io::Error::other("i/o fault")))
+        });
+        assert!(matches!(non_perm_err, Err(NetworkError::Io(_))));
+        assert!(non_perm_runner.calls.borrow().is_empty());
+
+        // (c) Malformed helper JSON returns ParseError.
+        let bad_json_runner = RecordingRunner {
+            calls: RefCell::new(Vec::new()),
+            stdout: "{not-json".to_owned(),
+            status_code: 0,
+        };
+        let bad_json_err = resolve_vpn_list_with(&bad_json_runner, &wg_dir, &ovpn_dir, |_, _| {
+            Err(NetworkError::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "permission denied",
+            )))
+        });
+        assert!(matches!(bad_json_err, Err(NetworkError::ParseError(_))));
+
+        // (c) Invalid profile stem from helper stdout returns Validation error.
+        let bad_stem_runner = RecordingRunner {
+            calls: RefCell::new(Vec::new()),
+            stdout: r#"{"wireguard":["../evil"],"openvpn":[]}"#.to_owned(),
+            status_code: 0,
+        };
+        let bad_stem_err = resolve_vpn_list_with(&bad_stem_runner, &wg_dir, &ovpn_dir, |_, _| {
+            Err(NetworkError::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "permission denied",
+            )))
+        });
+        assert!(matches!(bad_stem_err, Err(NetworkError::Validation(_))));
+
+        // (d) `vpn list --dry-run` includes the planned pkexec helper command.
+        let dry_run = build_dry_run_payload(&CliAction::VpnList, None, false).unwrap();
+        assert_eq!(dry_run.action, "vpn_list");
+        assert_eq!(dry_run.commands.len(), 1);
+        assert_eq!(dry_run.commands[0].program, "pkexec");
+        assert_eq!(
+            dry_run.commands[0].args,
+            vec![POLKIT_HELPER_PATH.to_owned(), "list".to_owned()]
+        );
+        assert_eq!(dry_run.commands[0].stdin_redacted, None);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

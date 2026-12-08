@@ -815,6 +815,13 @@ pub fn remove_vpn_profile_in_dir(dir: &Path, profile: &str) -> Result<bool, Netw
     }
 }
 
+/// Sorted, validated VPN profile stems grouped by backend kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpnProfileList {
+    pub wireguard: Vec<String>,
+    pub openvpn: Vec<String>,
+}
+
 /// Lists sorted valid `<profile>` stems for regular `.conf` files in `dir`.
 pub fn list_vpn_profiles_in_dir(dir: &Path, _kind: VpnKind) -> Result<Vec<String>, NetworkError> {
     let entries = match fs::read_dir(dir) {
@@ -844,6 +851,16 @@ pub fn list_vpn_profiles_in_dir(dir: &Path, _kind: VpnKind) -> Result<Vec<String
 
     profiles.sort();
     Ok(profiles)
+}
+
+/// Lists sorted, validated WireGuard and OpenVPN profile stems from the given directories.
+pub fn list_vpn_profiles_from_dirs(
+    wg_dir: &Path,
+    ovpn_dir: &Path,
+) -> Result<VpnProfileList, NetworkError> {
+    let wireguard = list_vpn_profiles_in_dir(wg_dir, VpnKind::WireGuard)?;
+    let openvpn = list_vpn_profiles_in_dir(ovpn_dir, VpnKind::OpenVpn)?;
+    Ok(VpnProfileList { wireguard, openvpn })
 }
 
 /// Invokes `systemctl <start|stop|enable|disable|is-active> <unit>` for a VPN profile.

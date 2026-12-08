@@ -4,9 +4,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use tycho_network::{
-    control_vpn_service, install_vpn_profile_in_dir, read_vpn_reader_capped,
-    remove_vpn_profile_in_dir, validate_vpn_profile_name, CommandRunner, NetworkError,
-    SystemCommandRunner, VpnKind, VpnServiceAction,
+    control_vpn_service, install_vpn_profile_in_dir, list_vpn_profiles_from_dirs,
+    read_vpn_reader_capped, remove_vpn_profile_in_dir, validate_vpn_profile_name, CommandRunner,
+    NetworkError, SystemCommandRunner, VpnKind, VpnServiceAction,
 };
 
 const WIREGUARD_DIR: &str = "/etc/wireguard";
@@ -28,6 +28,7 @@ enum HelperCommand {
         action: VpnServiceAction,
     },
     ReloadNetworkd,
+    List,
 }
 
 fn target_dir_for_kind(kind: VpnKind) -> &'static Path {
@@ -44,7 +45,7 @@ where
     let raw: Vec<String> = args.into_iter().collect();
     if raw.is_empty() {
         return Err(NetworkError::Validation(
-            "missing helper subcommand (install|remove|service|reload-networkd)".to_owned(),
+            "missing helper subcommand (install|remove|service|reload-networkd|list)".to_owned(),
         ));
     }
 
@@ -99,10 +100,25 @@ where
             }
             Ok(HelperCommand::ReloadNetworkd)
         }
+        "list" => {
+            if raw.len() != 1 {
+                return Err(NetworkError::Validation(
+                    "usage: tycho-network-helper list".to_owned(),
+                ));
+            }
+            Ok(HelperCommand::List)
+        }
         other => Err(NetworkError::Validation(format!(
             "unknown helper subcommand `{other}`"
         ))),
     }
+}
+
+fn format_vpn_list_json(wg_dir: &Path, ovpn_dir: &Path) -> Result<String, NetworkError> {
+    let profiles = list_vpn_profiles_from_dirs(wg_dir, ovpn_dir)?;
+    serde_json::to_string(&profiles).map_err(|err| {
+        NetworkError::ParseError(format!("failed to serialize VPN profile list: {err}"))
+    })
 }
 
 fn execute_command(cmd: HelperCommand, runner: &dyn CommandRunner) -> Result<(), NetworkError> {
@@ -134,6 +150,12 @@ fn execute_command(cmd: HelperCommand, runner: &dyn CommandRunner) -> Result<(),
                     stderr: output.stderr.trim().to_owned(),
                 });
             }
+            Ok(())
+        }
+        HelperCommand::List => {
+            let json =
+                format_vpn_list_json(Path::new(WIREGUARD_DIR), Path::new(OPENVPN_CLIENT_DIR))?;
+            println!("{json}");
             Ok(())
         }
     }
@@ -203,5 +225,56 @@ mod tests {
         assert!(parse_helper_args(s(&["service", "openvpn", "corp", "status"])).is_err());
         assert!(parse_helper_args(s(&["reload-networkd", "extra"])).is_err());
         assert!(parse_helper_args(s(&["unknown"])).is_err());
+    }
+
+    #[test]
+    fn helper_list_subcommand_parses_and_emits_stems_only_without_file_contents() {
+        assert_eq!(
+            parse_helper_args(s(&["list"])).unwrap(),
+            HelperCommand::List
+        );
+        assert!(parse_helper_args(s(&["list", "/tmp"])).is_err());
+        assert!(parse_helper_args(s(&["list", "--dir", "/tmp"])).is_err());
+
+        let base = env::temp_dir().join(format!("tycho-helper-list-test-{}", std::process::id()));
+        let wg_dir = base.join("wireguard");
+        let ovpn_dir = base.join("openvpn");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&wg_dir).unwrap();
+        std::fs::create_dir_all(&ovpn_dir).unwrap();
+
+        let wg_secret = "SENTINEL_WG_PRIVATE_KEY_DO_NOT_LEAK";
+        let ovpn_secret = "SENTINEL_OVPN_CERT_SECRET_DO_NOT_LEAK";
+        std::fs::write(
+            wg_dir.join("zeta.conf"),
+            format!("PrivateKey = {wg_secret}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            wg_dir.join("alpha.conf"),
+            format!("PrivateKey = {wg_secret}\n"),
+        )
+        .unwrap();
+        std::fs::write(wg_dir.join(".hidden.conf"), wg_secret).unwrap();
+        std::fs::write(wg_dir.join("readme.txt"), wg_secret).unwrap();
+        std::fs::write(
+            ovpn_dir.join("corp.conf"),
+            format!("secret {ovpn_secret}\n"),
+        )
+        .unwrap();
+
+        let json = format_vpn_list_json(&wg_dir, &ovpn_dir).unwrap();
+        assert!(!json.contains('\n'));
+        assert!(!json.contains(wg_secret));
+        assert!(!json.contains(ovpn_secret));
+
+        let parsed: tycho_network::VpnProfileList = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed.wireguard,
+            vec!["alpha".to_owned(), "zeta".to_owned()]
+        );
+        assert_eq!(parsed.openvpn, vec!["corp".to_owned()]);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

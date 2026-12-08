@@ -12,13 +12,14 @@ Replaceable networking, VPN, and Bluetooth backend for Project-Tycho (`D7`, `doc
   - `status` — emits `NetworkSnapshot` (`version`, `backend`, `links`, `wifi_interface`, `active_ssid`, `bluetooth`).
   - `wifi scan <IFACE>`, `wifi connect <IFACE> <SSID> [--passphrase-stdin]`, `wifi disconnect <IFACE>`.
   - `bt status`, `bt power <on|off>`, `bt launch-cmd` (defaults to `bluetui`, overridable via `TYCHO_BLUETOOTH_TUI`).
-  - `vpn list`, `vpn import-file <wireguard|openvpn> <PROFILE> <PATH>`, `vpn import-manual <wireguard|openvpn> <PROFILE> --json-stdin`, `vpn remove <wireguard|openvpn> <PROFILE>`, `vpn <up|down|enable|disable> <wireguard|openvpn> <PROFILE>`.
+  - `vpn list` (reads `/etc/wireguard` and `/etc/openvpn/client` directly when permitted and falls back to `pkexec /usr/libexec/tycho-network-helper list` on `0o700` directories, returning profile names only and never file contents), `vpn import-file <wireguard|openvpn> <PROFILE> <PATH>`, `vpn import-manual <wireguard|openvpn> <PROFILE> --json-stdin`, `vpn remove <wireguard|openvpn> <PROFILE>`, `vpn <up|down|enable|disable> <wireguard|openvpn> <PROFILE>`.
   - Supports `--dry-run` to validate inputs locally and emit planned commands as JSON without invoking `pkexec` or exposing private keys/passphrases.
 - **`tycho-network-helper` (`src/bin/tycho-network-helper.rs`):** Minimal, least-privilege Rust Polkit helper invoked via `pkexec /usr/libexec/tycho-network-helper`:
   - `install <wireguard|openvpn> <PROFILE>` (reads config strictly from stdin; never accepts secrets in argv).
   - `remove <wireguard|openvpn> <PROFILE>` (best-effort stops/disables unit, then removes `<PROFILE>.conf`).
   - `service <wireguard|openvpn> <PROFILE> <up|down|enable|disable>` (controls `wg-quick@<PROFILE>.service` or `openvpn-client@<PROFILE>.service`).
   - `reload-networkd` (reloads `systemd-networkd.service`).
+  - `list` (read-only; emits validated WireGuard and OpenVPN profile stems from hardcoded `/etc/wireguard` and `/etc/openvpn/client` as JSON without reading config file contents).
 
 ## WireGuard & OpenVPN Security Policy
 
