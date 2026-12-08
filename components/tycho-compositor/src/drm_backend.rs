@@ -25,6 +25,16 @@ pub const fn resolve_target_vrr_enabled(
     }
 }
 
+/// Returns `true` if a DRM `use_vrr(desired_vrr)` call should be attempted given the
+/// desired VRR state, current actual state, and the last failed target state (if any).
+pub fn should_attempt_vrr_update(
+    desired_vrr: bool,
+    actual_vrr: bool,
+    last_attempted: Option<bool>,
+) -> bool {
+    desired_vrr != actual_vrr && last_attempted != Some(desired_vrr)
+}
+
 /// Candidate hardware display mode reported by a DRM connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DrmModeCandidate {
@@ -889,6 +899,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         drm_mode: DrmControlMode,
         vrr_support: VrrSupportState,
         async_flip_supported: bool,
+        last_attempted_vrr: Option<bool>,
     }
 
     impl VtSwitchSurfaceReset for ActiveScanout {
@@ -913,6 +924,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         fn reset_swapchain_buffers(&mut self) {
             self.gbm_surface.reset_buffers();
             self.buffer_state.reset();
+            self.last_attempted_vrr = None;
         }
     }
 
@@ -965,6 +977,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             drm_mode: selected.drm_mode,
             vrr_support,
             async_flip_supported,
+            last_attempted_vrr: None,
         })
     }
 
@@ -1080,11 +1093,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
             let desired_vrr =
                 resolve_target_vrr_enabled(vrr_mode, scanout.vrr_support, locked, has_fullscreen);
+            let actual_vrr = scanout.gbm_surface.vrr_enabled();
             let mut vrr_changed = false;
-            if desired_vrr != scanout.gbm_surface.vrr_enabled() {
+            if desired_vrr == actual_vrr {
+                scanout.last_attempted_vrr = None;
+            } else if should_attempt_vrr_update(desired_vrr, actual_vrr, scanout.last_attempted_vrr)
+            {
+                scanout.last_attempted_vrr = Some(desired_vrr);
                 match scanout.gbm_surface.use_vrr(desired_vrr) {
                     Ok(()) => {
                         vrr_changed = true;
+                        scanout.last_attempted_vrr = None;
                     }
                     Err(err) => {
                         tracing::warn!(
@@ -1133,10 +1152,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                 return;
                             }
                             UnchangedScanoutAction::RefreshSurfaceState => {
-                                let refreshed = match self.scanout.as_ref() {
+                                let refreshed = match self.scanout.as_mut() {
                                     Some(active) => {
                                         match active.gbm_surface.surface().reset_state() {
-                                            Ok(()) => true,
+                                            Ok(()) => {
+                                                active.last_attempted_vrr = None;
+                                                true
+                                            }
                                             Err(err) => {
                                                 tracing::warn!(
                                                     error = %err,
@@ -2108,5 +2130,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn should_attempt_vrr_update_latches_failed_attempts_and_resets() {
+        assert!(should_attempt_vrr_update(true, false, None));
+        assert!(should_attempt_vrr_update(false, true, Some(true)));
+        assert!(!should_attempt_vrr_update(true, false, Some(true)));
+        assert!(!should_attempt_vrr_update(false, true, Some(false)));
+        assert!(!should_attempt_vrr_update(true, true, None));
+        assert!(!should_attempt_vrr_update(false, false, Some(true)));
     }
 }

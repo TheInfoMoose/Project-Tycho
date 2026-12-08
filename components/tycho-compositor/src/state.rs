@@ -2017,10 +2017,13 @@ impl TychoCompositorState {
             })
             .collect();
 
-        self.output_display.tearing_active = self.should_tear_next_frame(
+        let prev_tearing_active = self.output_display.tearing_active;
+        let pre_poll_tearing_active = self.should_tear_next_frame(
             self.output_display.allow_tearing,
             self.output_display.tearing_supported,
         );
+        self.output_display.tearing_active = pre_poll_tearing_active;
+        let tearing_changed_pre_poll = pre_poll_tearing_active != prev_tearing_active;
         let mods = self.input_router.modifiers();
         ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked());
         ipc.sync_output_hardware_state(
@@ -2045,7 +2048,9 @@ impl TychoCompositorState {
             self.output_display.allow_tearing,
             self.output_display.tearing_supported,
         );
-        if updated_tearing_active != self.output_display.tearing_active {
+        let tearing_changed_post_poll =
+            updated_tearing_active != self.output_display.tearing_active;
+        if tearing_changed_post_poll {
             self.output_display.tearing_active = updated_tearing_active;
             ipc.sync_output_hardware_state(
                 self.output_display.name.clone(),
@@ -2055,10 +2060,14 @@ impl TychoCompositorState {
                 self.output_display.tearing_active,
             );
         }
+        let tearing_active_changed = tearing_changed_pre_poll || tearing_changed_post_poll;
+        if tearing_active_changed && !display_policy_changed {
+            ipc.broadcast_event(&IpcEvent::OutputsChanged);
+        }
         let focus_requested = ipc.take_focus_window_requested();
         let touch_actions = ipc.take_pending_touch_actions();
         self.ipc_server = Some(ipc);
-        if display_policy_changed {
+        if display_policy_changed || tearing_active_changed {
             self.request_redraw();
         }
 
@@ -6414,6 +6423,428 @@ mod tests {
         }
 
         drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn poll_ipc_broadcasts_outputs_changed_when_tearing_active_transitions() {
+        use std::io::{BufRead, BufReader, ErrorKind, Write};
+        use std::os::unix::net::UnixStream;
+        use std::thread;
+
+        use wayland_client::protocol::{wl_compositor, wl_registry, wl_surface};
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
+        use wayland_protocols::wp::tearing_control::v1::client::{
+            wp_tearing_control_manager_v1, wp_tearing_control_v1,
+        };
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcEvent, IpcPayload, IpcRequest, IpcResponse, IpcServer,
+            IPC_PROTOCOL_VERSION,
+        };
+
+        #[derive(Default)]
+        struct TearingIpcClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            tearing_manager: Option<wp_tearing_control_manager_v1::WpTearingControlManagerV1>,
+            last_configure_serial: Option<u32>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for TearingIpcClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor =
+                                Some(registry.bind::<wl_compositor::WlCompositor, _, _>(
+                                    name,
+                                    version.min(6),
+                                    qh,
+                                    (),
+                                ));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind::<xdg_wm_base::XdgWmBase, _, _>(
+                                name,
+                                version.min(5),
+                                qh,
+                                (),
+                            ));
+                        }
+                        "wp_tearing_control_manager_v1" => {
+                            state.tearing_manager = Some(
+                                registry.bind::<wp_tearing_control_manager_v1::WpTearingControlManagerV1, _, _>(
+                                    name,
+                                    version.min(1),
+                                    qh,
+                                    (),
+                                ),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for TearingIpcClient {
+            fn event(
+                state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    state.last_configure_serial = Some(serial);
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wp_tearing_control_manager_v1::WpTearingControlManagerV1, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wp_tearing_control_manager_v1::WpTearingControlManagerV1,
+                _event: wp_tearing_control_manager_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wp_tearing_control_v1::WpTearingControlV1, ()> for TearingIpcClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wp_tearing_control_v1::WpTearingControlV1,
+                _event: wp_tearing_control_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            event_queue: &mut EventQueue<TearingIpcClient>,
+            client: &mut TearingIpcClient,
+        ) {
+            conn.flush().expect("client flush failed");
+            for _ in 0..8 {
+                display
+                    .dispatch_clients(state)
+                    .expect("server dispatch failed");
+                display.flush_clients().expect("server flush failed");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("client dispatch_pending failed");
+                conn.flush().expect("client flush failed");
+            }
+        }
+
+        fn query_outputs_tearing_active(
+            state: &mut TychoCompositorState,
+            ipc_path: &std::path::Path,
+        ) -> bool {
+            let req_path = ipc_path.to_path_buf();
+            let handle = thread::spawn(move || {
+                send_ipc_request(
+                    &req_path,
+                    &IpcRequest {
+                        version: IPC_PROTOCOL_VERSION,
+                        command: IpcCommand::GetOutputs,
+                    },
+                )
+            });
+            while !handle.is_finished() {
+                state.poll_ipc();
+                thread::sleep(Duration::from_millis(2));
+            }
+            match handle
+                .join()
+                .expect("GetOutputs thread panicked")
+                .expect("GetOutputs IPC failed")
+            {
+                IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Outputs(outputs),
+                } => {
+                    assert_eq!(outputs.len(), 1);
+                    outputs[0].tearing_active
+                }
+                other => panic!("expected Ok(Outputs), got {other:?}"),
+            }
+        }
+
+        let dir = unique_temp_dir("poll-ipc-tearing-active");
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let ipc_server = IpcServer::bind(&ipc_path).expect("failed to bind IpcServer");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland Display");
+        let mut dh = display.handle();
+        let mut state = TychoCompositorState::new(
+            dh.clone(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            Some(ipc_server),
+        );
+        state.set_output_display_policy(Some("DP-1".to_string()), VrrMode::Off, true);
+        state.update_output_hardware_caps("DP-1", VrrSupportState::Supported, false, true);
+
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create Wayland UnixStream pair");
+        dh.insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert Wayland client");
+
+        let conn = Connection::from_socket(client_stream).expect("failed to connect client");
+        let mut event_queue: EventQueue<TearingIpcClient> = conn.new_event_queue();
+        let qh = event_queue.handle();
+        let mut client = TearingIpcClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let compositor = client
+            .compositor
+            .clone()
+            .expect("wl_compositor must be bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base must be bound");
+        let tearing_manager = client
+            .tearing_manager
+            .clone()
+            .expect("wp_tearing_control_manager_v1 must be bound");
+
+        let wl_surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&wl_surface, &qh, ());
+        let _toplevel = xdg_surface.get_toplevel(&qh, ());
+        wl_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+        assert!(client.last_configure_serial.is_some());
+        wl_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        let focused = state
+            .workspaces
+            .focused_window()
+            .expect("mapped toplevel must be focused");
+        state
+            .workspaces
+            .set_fullscreen(focused, true)
+            .expect("focused toplevel must enter fullscreen");
+
+        let tearing_control = tearing_manager.get_tearing_control(&wl_surface, &qh, ());
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        // Subscribe an IPC event client after initial setup so only transitions below arrive.
+        let mut sub_stream =
+            UnixStream::connect(&ipc_path).expect("failed to connect IPC subscriber");
+        sub_stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to set subscriber read timeout");
+        let sub_req = serde_json::to_string(&IpcRequest {
+            version: IPC_PROTOCOL_VERSION,
+            command: IpcCommand::SubscribeEvents,
+        })
+        .expect("failed to serialize SubscribeEvents");
+        writeln!(sub_stream, "{sub_req}").expect("failed to write SubscribeEvents");
+        sub_stream.flush().expect("failed to flush SubscribeEvents");
+
+        state.poll_ipc();
+
+        let mut sub_reader = BufReader::new(sub_stream);
+        let mut sub_ack_line = String::new();
+        sub_reader
+            .read_line(&mut sub_ack_line)
+            .expect("failed to read SubscribeEvents ack");
+        let sub_ack: IpcResponse =
+            serde_json::from_str(&sub_ack_line).expect("failed to decode SubscribeEvents ack");
+        assert_eq!(
+            sub_ack,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Subscribed,
+            }
+        );
+
+        let _ = state.take_needs_redraw();
+        assert!(!query_outputs_tearing_active(&mut state, &ipc_path));
+
+        // Transition false -> true via wp_tearing_control_v1 PresentationHint::Async.
+        tearing_control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Async);
+        wl_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        state.poll_ipc();
+        assert!(
+            state.needs_redraw(),
+            "tearing_active transition must request redraw"
+        );
+
+        let mut event_line = String::new();
+        sub_reader
+            .read_line(&mut event_line)
+            .expect("expected OutputsChanged event on tearing_active -> true");
+        let event: IpcEvent =
+            serde_json::from_str(&event_line).expect("failed to decode OutputsChanged event");
+        assert_eq!(event, IpcEvent::OutputsChanged);
+        assert!(query_outputs_tearing_active(&mut state, &ipc_path));
+
+        // Steady-state poll_ipc with unchanged tearing_active must not emit a spurious event.
+        let _ = state.take_needs_redraw();
+        state.poll_ipc();
+        assert!(
+            !state.needs_redraw(),
+            "steady-state poll_ipc must not request redraw"
+        );
+        sub_reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .expect("failed to set short read timeout");
+        let mut spurious_line = String::new();
+        let read_err = sub_reader
+            .read_line(&mut spurious_line)
+            .expect_err("steady-state poll_ipc must not queue a spurious event");
+        assert!(
+            matches!(read_err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+            "expected timeout/would-block on idle subscriber, got {read_err:?}"
+        );
+
+        // Transition true -> false via wp_tearing_control_v1 PresentationHint::Vsync.
+        sub_reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("failed to restore read timeout");
+        tearing_control.set_presentation_hint(wp_tearing_control_v1::PresentationHint::Vsync);
+        wl_surface.commit();
+        roundtrip(
+            &mut display,
+            &mut state,
+            &conn,
+            &mut event_queue,
+            &mut client,
+        );
+
+        state.poll_ipc();
+        assert!(
+            state.needs_redraw(),
+            "tearing_active transition back to false must request redraw"
+        );
+
+        let mut second_event_line = String::new();
+        sub_reader
+            .read_line(&mut second_event_line)
+            .expect("expected OutputsChanged event on tearing_active -> false");
+        let second_event: IpcEvent = serde_json::from_str(&second_event_line)
+            .expect("failed to decode second OutputsChanged event");
+        assert_eq!(second_event, IpcEvent::OutputsChanged);
+        assert!(!query_outputs_tearing_active(&mut state, &ipc_path));
+
+        drop(sub_reader);
+        drop(state);
         let _ = fs::remove_dir_all(&dir);
     }
 }
