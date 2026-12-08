@@ -25,6 +25,24 @@ const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 /// Maximum permitted audio volume percentage (matches `tycho-audio-ctl` 150% ceiling).
 const MAX_AUDIO_VOLUME_PCT: u16 = 150;
 
+/// Environment override keys honored by `tycho-input-apply` that must be scrubbed
+/// when applying a live `input.conf` file so stale session exports never revert it.
+pub const INPUT_OVERRIDE_ENV_VARS: [&str; 13] = [
+    "TYCHO_XKB_RULES",
+    "TYCHO_XKB_MODEL",
+    "TYCHO_XKB_LAYOUT",
+    "TYCHO_XKB_VARIANT",
+    "TYCHO_XKB_OPTIONS",
+    "TYCHO_KB_REPEAT_DELAY_MS",
+    "TYCHO_KB_REPEAT_RATE",
+    "TYCHO_POINTER_ACCEL_PROFILE",
+    "TYCHO_POINTER_ACCEL_SPEED",
+    "TYCHO_POINTER_NATURAL_SCROLL",
+    "TYCHO_TOUCHPAD_TAP_TO_CLICK",
+    "TYCHO_IME_ENABLE",
+    "TYCHO_IME_BACKEND",
+];
+
 fn default_vrr_mode() -> String {
     "off".to_string()
 }
@@ -284,18 +302,11 @@ impl SystemControlBackend {
         }
     }
 
-    fn run_cli(
-        &self,
-        bin: &Path,
+    fn run_command(
+        mut cmd: Command,
+        program: String,
         args: &[&str],
-        envs: &[(&str, &Path)],
     ) -> Result<String, ControlError> {
-        let program = bin.display().to_string();
-        let mut cmd = Command::new(bin);
-        cmd.args(args);
-        for (key, val) in envs {
-            cmd.env(key, val);
-        }
         let output = cmd.output().map_err(|source| ControlError::CommandSpawn {
             program: program.clone(),
             source,
@@ -314,6 +325,30 @@ impl SystemControlBackend {
             });
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn run_cli(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        envs: &[(&str, &Path)],
+    ) -> Result<String, ControlError> {
+        let program = bin.display().to_string();
+        let mut cmd = Command::new(bin);
+        cmd.args(args);
+        for (key, val) in envs {
+            cmd.env(key, val);
+        }
+        Self::run_command(cmd, program, args)
+    }
+
+    fn build_input_apply_command(&self, config_path: &Path) -> Command {
+        let mut cmd = Command::new(&self.input_bin);
+        for key in INPUT_OVERRIDE_ENV_VARS {
+            cmd.env_remove(key);
+        }
+        cmd.env("TYCHO_INPUT_CONFIG", config_path);
+        cmd
     }
 
     fn query_audio(&self) -> Result<AudioStatusView, ControlError> {
@@ -584,7 +619,9 @@ impl ControlBackend for SystemControlBackend {
 
     fn apply_input_config(&self, config_path: &Path) -> Result<(), ControlError> {
         let _ = validate_path_arg("input_config", config_path)?;
-        self.run_cli(&self.input_bin, &[], &[("TYCHO_INPUT_CONFIG", config_path)])?;
+        let cmd = self.build_input_apply_command(config_path);
+        let program = self.input_bin.display().to_string();
+        Self::run_command(cmd, program, &[])?;
         Ok(())
     }
 
@@ -940,6 +977,93 @@ mod tests {
                 "--confirm".to_string(),
             ]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_input_config_scrubs_inherited_tycho_input_env_vars() {
+        use std::collections::HashMap;
+        use std::ffi::{OsStr, OsString};
+        use std::os::unix::fs::PermissionsExt;
+
+        struct EnvRestoreGuard(Vec<(&'static str, Option<OsString>)>);
+        impl Drop for EnvRestoreGuard {
+            fn drop(&mut self) {
+                for (key, prev) in &self.0 {
+                    match prev {
+                        Some(val) => std::env::set_var(key, val),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+
+        let dir = temp_dir("input-env-scrub");
+        let config_path = dir.join("input.conf");
+        fs::write(&config_path, "TYCHO_XKB_LAYOUT=\"us\"\n").expect("write mock input.conf");
+        let dump_path = dir.join("observed-config-path");
+        let mock_bin = dir.join("mock-input-apply");
+
+        let mut script = String::from("#!/bin/sh\nset -eu\n");
+        for key in INPUT_OVERRIDE_ENV_VARS {
+            script.push_str(&format!(
+                "if [ -n \"${{{key}+x}}\" ]; then echo \"leaked:{key}\" >&2; exit 11; fi\n"
+            ));
+        }
+        script.push_str(&format!(
+            "printf '%s' \"${{TYCHO_INPUT_CONFIG:-}}\" > '{}'\n",
+            dump_path.display()
+        ));
+        fs::write(&mock_bin, script).expect("write mock input_bin script");
+        let mut perms = fs::metadata(&mock_bin)
+            .expect("stat mock input_bin")
+            .permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&mock_bin, perms).expect("chmod mock input_bin");
+
+        let backend = SystemControlBackend {
+            compositor_socket: None,
+            audio_bin: dir.join("missing"),
+            power_bin: dir.join("missing"),
+            input_bin: mock_bin,
+            network_bin: dir.join("missing"),
+            sharing_bin: dir.join("missing"),
+        };
+
+        // Verify Command::get_envs explicitly removes every key in INPUT_OVERRIDE_ENV_VARS
+        // and sets TYCHO_INPUT_CONFIG to config_path.
+        let cmd = backend.build_input_apply_command(&config_path);
+        let env_map: HashMap<&OsStr, Option<&OsStr>> = cmd.get_envs().collect();
+        for key in INPUT_OVERRIDE_ENV_VARS {
+            assert_eq!(
+                env_map.get(OsStr::new(key)),
+                Some(&None),
+                "expected Command to explicitly env_remove {key}"
+            );
+        }
+        assert_eq!(
+            env_map.get(OsStr::new("TYCHO_INPUT_CONFIG")),
+            Some(&Some(config_path.as_os_str()))
+        );
+
+        // Export all 13 override vars in the parent process and verify the child script
+        // observes all 13 unset while receiving TYCHO_INPUT_CONFIG.
+        let saved: Vec<(&'static str, Option<OsString>)> = INPUT_OVERRIDE_ENV_VARS
+            .iter()
+            .map(|&key| (key, std::env::var_os(key)))
+            .collect();
+        let _guard = EnvRestoreGuard(saved);
+        for key in INPUT_OVERRIDE_ENV_VARS {
+            std::env::set_var(key, "stale-session-override");
+        }
+
+        backend
+            .apply_input_config(&config_path)
+            .expect("apply_input_config should scrub inherited TYCHO_* input env vars");
+
+        let observed = fs::read_to_string(&dump_path).expect("read observed TYCHO_INPUT_CONFIG");
+        assert_eq!(observed, config_path.display().to_string());
 
         let _ = fs::remove_dir_all(&dir);
     }

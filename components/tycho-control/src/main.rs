@@ -162,6 +162,10 @@ fn parse_category(raw: &str) -> Result<SlotCategory, String> {
     }
 }
 
+fn is_help_flag(arg: &str) -> bool {
+    matches!(arg, "-h" | "--help")
+}
+
 fn parse_args<I>(raw_args: I) -> Result<CliCommand, String>
 where
     I: IntoIterator<Item = String>,
@@ -170,16 +174,15 @@ where
     if args.is_empty() {
         return Err("missing command (run with --help for usage)".to_string());
     }
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        return Ok(CliCommand::Help);
-    }
 
     match args[0].as_str() {
+        "-h" | "--help" => Ok(CliCommand::Help),
         "status" => {
             let mut config_dir = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
+                    "-h" | "--help" => return Ok(CliCommand::Help),
                     "--config-dir" => {
                         let val = args
                             .get(i + 1)
@@ -196,12 +199,16 @@ where
             let sub = args
                 .get(1)
                 .ok_or_else(|| "slots requires a subcommand: list | get | set".to_string())?;
+            if is_help_flag(sub) {
+                return Ok(CliCommand::Help);
+            }
             match sub.as_str() {
                 "list" => {
                     let mut config_dir = None;
                     let mut i = 2;
                     while i < args.len() {
                         match args[i].as_str() {
+                            "-h" | "--help" => return Ok(CliCommand::Help),
                             "--config-dir" => {
                                 let val = args.get(i + 1).ok_or_else(|| {
                                     "--config-dir requires a <DIR> argument".to_string()
@@ -221,11 +228,15 @@ where
                         .get(2)
                         .ok_or_else(|| "slots get requires <ID>".to_string())?
                         .clone();
+                    if is_help_flag(&id) {
+                        return Ok(CliCommand::Help);
+                    }
                     validate_slot_id(&id).map_err(|e| e.to_string())?;
                     let mut config_dir = None;
                     let mut i = 3;
                     while i < args.len() {
                         match args[i].as_str() {
+                            "-h" | "--help" => return Ok(CliCommand::Help),
                             "--config-dir" => {
                                 let val = args.get(i + 1).ok_or_else(|| {
                                     "--config-dir requires a <DIR> argument".to_string()
@@ -245,10 +256,21 @@ where
                         .get(2)
                         .ok_or_else(|| "slots set requires <ID> <CMD>".to_string())?
                         .clone();
+                    if is_help_flag(&id) {
+                        return Ok(CliCommand::Help);
+                    }
                     let command = args
                         .get(3)
                         .ok_or_else(|| "slots set requires <ID> <CMD>".to_string())?
                         .clone();
+                    if is_help_flag(&command) {
+                        return Ok(CliCommand::Help);
+                    }
+                    if command.starts_with('-') {
+                        return Err(format!(
+                            "invalid slot command '{command}': <CMD> must not start with '-'"
+                        ));
+                    }
                     validate_slot_id(&id).map_err(|e| e.to_string())?;
                     let mut category = None;
                     let mut slot_args = Vec::new();
@@ -257,6 +279,7 @@ where
                     let mut i = 4;
                     while i < args.len() {
                         match args[i].as_str() {
+                            "-h" | "--help" => return Ok(CliCommand::Help),
                             "--category" => {
                                 let val = args.get(i + 1).ok_or_else(|| {
                                     "--category requires a category value".to_string()
@@ -308,6 +331,7 @@ where
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
+                    "-h" | "--help" => return Ok(CliCommand::Help),
                     "--config" => {
                         let val = args
                             .get(i + 1)
@@ -339,6 +363,9 @@ where
             let sub = args.get(1).ok_or_else(|| {
                 "display requires a subcommand: set-vrr | set-tearing".to_string()
             })?;
+            if is_help_flag(sub) {
+                return Ok(CliCommand::Help);
+            }
             match sub.as_str() {
                 "set-vrr" => {
                     let mode = args
@@ -347,6 +374,9 @@ where
                             "display set-vrr requires <off|on|fullscreen-only>".to_string()
                         })?
                         .clone();
+                    if is_help_flag(&mode) {
+                        return Ok(CliCommand::Help);
+                    }
                     if !matches!(mode.as_str(), "off" | "on" | "fullscreen-only") {
                         return Err(format!(
                             "invalid VRR mode '{mode}' (expected off, on, or fullscreen-only)"
@@ -357,6 +387,7 @@ where
                     let mut i = 3;
                     while i < args.len() {
                         match args[i].as_str() {
+                            "-h" | "--help" => return Ok(CliCommand::Help),
                             "--output" => {
                                 let val = args.get(i + 1).ok_or_else(|| {
                                     "--output requires a <NAME> argument".to_string()
@@ -385,6 +416,9 @@ where
                     let raw_state = args
                         .get(2)
                         .ok_or_else(|| "display set-tearing requires <on|off>".to_string())?;
+                    if is_help_flag(raw_state) {
+                        return Ok(CliCommand::Help);
+                    }
                     let allow_tearing = match raw_state.as_str() {
                         "on" => true,
                         "off" => false,
@@ -399,6 +433,7 @@ where
                     let mut i = 3;
                     while i < args.len() {
                         match args[i].as_str() {
+                            "-h" | "--help" => return Ok(CliCommand::Help),
                             "--output" => {
                                 let val = args.get(i + 1).ok_or_else(|| {
                                     "--output requires a <NAME> argument".to_string()
@@ -432,6 +467,9 @@ where
             let sub = args
                 .get(1)
                 .ok_or_else(|| "power requires subcommand: set-profile".to_string())?;
+            if is_help_flag(sub) {
+                return Ok(CliCommand::Help);
+            }
             if sub != "set-profile" {
                 return Err(format!(
                     "unknown power subcommand '{sub}' (expected set-profile)"
@@ -443,6 +481,9 @@ where
                     "power set-profile requires <performance|balanced|power-saver>".to_string()
                 })?
                 .clone();
+            if is_help_flag(&profile) {
+                return Ok(CliCommand::Help);
+            }
             if !matches!(profile.as_str(), "performance" | "balanced" | "power-saver") {
                 return Err(format!(
                     "invalid power profile '{profile}' (expected performance, balanced, or power-saver)"
@@ -452,6 +493,7 @@ where
             let mut i = 3;
             while i < args.len() {
                 match args[i].as_str() {
+                    "-h" | "--help" => return Ok(CliCommand::Help),
                     "--dry-run" => {
                         dry_run = true;
                         i += 1;
@@ -472,6 +514,7 @@ where
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
+                    "-h" | "--help" => return Ok(CliCommand::Help),
                     "--config-dir" => {
                         let val = args
                             .get(i + 1)
@@ -963,6 +1006,91 @@ mod tests {
         let gui_out = execute_command(gui_cmd, &backend).expect("execute dry-run gui");
         assert!(gui_out.contains("\"mode\": \"gui\""));
         assert!(gui_out.contains("\"slots\""));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_slots_set_rejects_flag_as_cmd_allows_help_in_arg_and_writes_atomically() {
+        // Reject flag-like tokens in <CMD> position without touching disk.
+        assert!(parse_args(to_strings(&["slots", "set", "browser", "--dry-run"])).is_err());
+        assert!(parse_args(to_strings(&[
+            "slots",
+            "set",
+            "browser",
+            "--category",
+            "app"
+        ]))
+        .is_err());
+
+        // Help flags in command/subcommand positions still yield CliCommand::Help.
+        assert_eq!(
+            parse_args(to_strings(&["--help"])).expect("parse --help"),
+            CliCommand::Help
+        );
+        assert_eq!(
+            parse_args(to_strings(&["-h"])).expect("parse -h"),
+            CliCommand::Help
+        );
+        assert_eq!(
+            parse_args(to_strings(&["slots", "--help"])).expect("parse slots --help"),
+            CliCommand::Help
+        );
+        assert_eq!(
+            parse_args(to_strings(&["slots", "set", "--help"])).expect("parse slots set --help"),
+            CliCommand::Help
+        );
+        assert_eq!(
+            parse_args(to_strings(&["slots", "set", "browser", "--help"]))
+                .expect("parse slots set browser --help"),
+            CliCommand::Help
+        );
+
+        // Help flags passed as values to --arg are captured verbatim, not hijacked.
+        assert_eq!(
+            parse_args(to_strings(&[
+                "slots", "set", "mytool", "mycmd", "--arg", "-h", "--arg", "--help"
+            ]))
+            .expect("parse slots set with -h/--help in --arg"),
+            CliCommand::SlotsSet {
+                id: "mytool".to_string(),
+                command: "mycmd".to_string(),
+                category: None,
+                args: vec!["-h".to_string(), "--help".to_string()],
+                config_dir: None,
+                dry_run: false,
+            }
+        );
+
+        // Execute non-dry-run SlotsSet against a temp --config-dir and verify atomic write.
+        let pid = std::process::id();
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("tycho-control-cli-slotset-{pid}-{seq}"));
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        let cmd = parse_args(to_strings(&[
+            "slots",
+            "set",
+            "mytool",
+            "mycmd",
+            "--arg",
+            "-h",
+            "--arg",
+            "--help",
+            "--config-dir",
+            dir.to_str().expect("utf8 path"),
+        ]))
+        .expect("parse real slots set");
+        let backend = SystemControlBackend::new();
+        execute_command(cmd, &backend).expect("execute real slots set");
+
+        let slots_path = dir.join("slots.toml");
+        assert!(slots_path.is_file(), "slots.toml must be written");
+        let raw = fs::read_to_string(&slots_path).expect("read written slots.toml");
+        let parsed = SlotRegistry::load_from_str(&raw).expect("parse written slots.toml");
+        let spec = parsed.get("mytool").expect("mytool slot present");
+        assert_eq!(spec.command, "mycmd");
+        assert_eq!(spec.args, vec!["-h".to_string(), "--help".to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
     }
