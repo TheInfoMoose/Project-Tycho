@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0127"
 type = "task"
 title = "Implement tycho-control dual settings UI: ratatui Control Deck (tui.rs, 7 tabs, key/narrow/long-text tests) and feature-gated GTK 4 settings app (gui.rs, sway-settings port with StackTransitionType::None zero animations across all 7 pages) wired to tycho-control tui|gui (FEAT-0026, TASK-0025)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:54:32Z"
-updated_at = "2026-12-08T12:54:32Z"
+updated_at = "2026-12-08T13:21:48Z"
 source_ref = "STEP 4N"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0127@2026-12-08T13:15:24Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "a6b81ba"
+summary = "STEP 4N: Implement `tycho-control` Dual Settings UI: `ratatui` Control Deck + GTK 4 Settings App (`sway-settings` Port, Zero Animations) (phased check PASS)"
