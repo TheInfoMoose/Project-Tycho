@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0130"
 type = "task"
 title = "Scrub all 13 inherited TYCHO_* input env vars in SystemControlBackend::apply_input_config (BUG-0102) and harden tycho-control CLI slots set (<CMD> flag rejection, scoped -h/--help parsing) (BUG-0110)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-08T14:19:34Z"
-updated_at = "2026-12-08T14:19:34Z"
+updated_at = "2026-12-08T14:26:31Z"
 source_ref = "STEP 4Q"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0130@2026-12-08T14:23:24Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "010784a"
+summary = "STEP 4Q: Harden `tycho-control` Input Env Scrubbing & CLI `slots set` Parsing (`BUG-0102`, `BUG-0110`) (phased check PASS)"

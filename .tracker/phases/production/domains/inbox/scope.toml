@@ -67,7 +67,7 @@ created_at = "2026-12-08T04:11:05Z"
 [[items.tasks]]
 id = "TASK-0130"
 title = "Scrub all 13 inherited TYCHO_* input env vars in SystemControlBackend::apply_input_config (BUG-0102) and harden tycho-control CLI slots set (<CMD> flag rejection, scoped -h/--help parsing) (BUG-0110)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T14:19:34Z"
 
