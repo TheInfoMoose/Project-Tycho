@@ -428,7 +428,7 @@ created_at = "2026-12-08T20:39:41Z"
 [[items.tasks]]
 id = "TASK-0136"
 title = "Add components/launcher GTK 4 gtk4-layer-shell App Menu & --spotlight UI (zero animations, KeyboardMode::Exclusive, Escape/Ctrl+F///focus-out/toggle dismissal, deferred post-close launch), tycho-launcher CLI (--spotlight/--list-apps/--search/--dry-run), and README (FEAT-0011, TASK-0004)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T20:39:41Z"
 
