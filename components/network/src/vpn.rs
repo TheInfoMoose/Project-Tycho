@@ -1,5 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -167,12 +168,79 @@ fn validate_wireguard_field<'a>(field: &str, value: &'a str) -> Result<&'a str, 
     Ok(trimmed)
 }
 
+/// Validates a WireGuard `Endpoint` value (`host:port`, `ipv4:port`, or `[ipv6]:port`).
+pub fn validate_wireguard_endpoint(value: &str) -> Result<&str, NetworkError> {
+    if value.chars().any(char::is_control) {
+        return Err(NetworkError::Validation(
+            "WireGuard `endpoint` contains forbidden control characters".to_owned(),
+        ));
+    }
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(NetworkError::Validation(
+            "WireGuard `endpoint` must not be empty".to_owned(),
+        ));
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(NetworkError::Validation(
+            "WireGuard `endpoint` must not contain whitespace".to_owned(),
+        ));
+    }
+
+    if let Ok(addr) = trimmed.parse::<SocketAddr>() {
+        if addr.port() == 0 {
+            return Err(NetworkError::Validation(
+                "WireGuard `endpoint` port must be greater than 0".to_owned(),
+            ));
+        }
+        return Ok(trimmed);
+    }
+
+    if trimmed.contains(['[', ']']) {
+        return Err(NetworkError::Validation(format!(
+            "WireGuard `endpoint` `{trimmed}` is not a valid bracketed IPv6 `SocketAddr`"
+        )));
+    }
+
+    let Some((host, port_str)) = trimmed.rsplit_once(':') else {
+        return Err(NetworkError::Validation(format!(
+            "WireGuard `endpoint` `{trimmed}` must be in `host:port` form"
+        )));
+    };
+    if host.is_empty()
+        || host.contains(':')
+        || host.starts_with(['.', '-'])
+        || host.ends_with(['.', '-'])
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err(NetworkError::Validation(format!(
+            "WireGuard `endpoint` host `{host}` is invalid"
+        )));
+    }
+
+    let port: u16 = port_str.parse().map_err(|_| {
+        NetworkError::Validation(format!(
+            "WireGuard `endpoint` port `{port_str}` is not a valid TCP/UDP port"
+        ))
+    })?;
+    if port == 0 {
+        return Err(NetworkError::Validation(
+            "WireGuard `endpoint` port must be greater than 0".to_owned(),
+        ));
+    }
+
+    Ok(trimmed)
+}
+
 /// Renders a validated `[Interface]` + `[Peer]` WireGuard `.conf` from manual entry fields.
 pub fn render_wireguard_manual_config(cfg: &WireGuardManualConfig) -> Result<String, NetworkError> {
     let address = validate_wireguard_field("address", &cfg.address)?;
     let private_key = validate_wireguard_field("private_key", &cfg.private_key)?;
     let peer_public_key = validate_wireguard_field("peer_public_key", &cfg.peer_public_key)?;
-    let endpoint = validate_wireguard_field("endpoint", &cfg.endpoint)?;
+    let endpoint = validate_wireguard_endpoint(&cfg.endpoint)?;
 
     if cfg.allowed_ips.is_empty() {
         return Err(NetworkError::Validation(
@@ -463,9 +531,69 @@ const BLOCKED_OPENVPN_DIRECTIVES: &[&str] = &[
     "tls-verify",
     "auth-user-pass-verify",
     "plugin",
+    "config",
+    "tls-crypt-v2-verify",
+    "management",
+    "log",
+    "log-append",
+    "writepid",
+    "status",
+    "setenv",
+    "setenv-safe",
+    "cd",
+    "chroot",
+    "tmp-dir",
 ];
 
-/// Validates a raw OpenVPN `.ovpn` profile, rejecting script/plugin execution directives.
+const ALLOWED_OPENVPN_OPAQUE_TAGS: &[&str] = &[
+    "ca",
+    "cert",
+    "key",
+    "extra-certs",
+    "tls-auth",
+    "tls-crypt",
+    "tls-crypt-v2",
+    "crl-verify",
+    "dh",
+    "pkcs12",
+    "secret",
+    "http-proxy-user-pass",
+];
+
+fn validate_openvpn_directive_line(line: &str) -> Result<bool, NetworkError> {
+    let mut parts = line.split_whitespace();
+    let Some(first) = parts.next() else {
+        return Ok(false);
+    };
+    let stripped = first.strip_prefix("--").unwrap_or(first);
+    if stripped.is_empty()
+        || !stripped
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Err(NetworkError::Validation(format!(
+            "OpenVPN directive token `{first}` contains forbidden quoting, escaping, or invalid characters"
+        )));
+    }
+    let normalized = stripped.to_ascii_lowercase();
+
+    if BLOCKED_OPENVPN_DIRECTIVES.contains(&normalized.as_str())
+        || normalized.starts_with("management-")
+    {
+        return Err(NetworkError::Validation(format!(
+            "OpenVPN directive `{first}` is forbidden for security reasons"
+        )));
+    }
+
+    let is_remote = normalized == "remote"
+        && parts
+            .next()
+            .is_some_and(|arg| !arg.starts_with('#') && !arg.starts_with(';'));
+    Ok(is_remote)
+}
+
+/// Validates a raw OpenVPN `.ovpn` profile, rejecting dangerous directives, obfuscated tokens,
+/// and unknown inline tags while validating `<connection>` blocks.
 pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
     if raw.is_empty() || raw.len() > MAX_VPN_CONFIG_BYTES {
         return Err(NetworkError::Validation(format!(
@@ -478,14 +606,15 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
         ));
     }
 
-    let mut in_inline_tag: Option<String> = None;
+    let mut in_opaque_tag: Option<String> = None;
+    let mut in_connection = false;
     let mut has_remote = false;
 
     for raw_line in raw.lines() {
         let line = raw_line.trim();
-        if let Some(ref tag) = in_inline_tag {
+        if let Some(ref tag) = in_opaque_tag {
             if line.eq_ignore_ascii_case(&format!("</{tag}>")) {
-                in_inline_tag = None;
+                in_opaque_tag = None;
             }
             continue;
         }
@@ -494,39 +623,50 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
             continue;
         }
 
-        if line.starts_with('<') && line.ends_with('>') && line.len() > 2 && !line.starts_with("</")
-        {
-            let tag_name = line[1..line.len() - 1].trim().to_ascii_lowercase();
-            if !tag_name.is_empty() {
-                in_inline_tag = Some(tag_name);
+        if line.starts_with("</") && line.ends_with('>') {
+            if in_connection && line.eq_ignore_ascii_case("</connection>") {
+                in_connection = false;
+                continue;
             }
-            continue;
-        }
-
-        let mut parts = line.split_whitespace();
-        let Some(first) = parts.next() else {
-            continue;
-        };
-        let normalized = first
-            .strip_prefix("--")
-            .unwrap_or(first)
-            .to_ascii_lowercase();
-
-        if BLOCKED_OPENVPN_DIRECTIVES.contains(&normalized.as_str()) {
             return Err(NetworkError::Validation(format!(
-                "OpenVPN directive `{first}` is forbidden for security reasons"
+                "OpenVPN config contains stray closing tag `{line}`"
             )));
         }
 
-        if normalized == "remote" && parts.next().is_some() {
+        if line.starts_with('<') && line.ends_with('>') && line.len() > 2 {
+            let tag_name = line[1..line.len() - 1].trim().to_ascii_lowercase();
+            if in_connection {
+                return Err(NetworkError::Validation(format!(
+                    "OpenVPN config does not allow nested inline tag `{line}` inside `<connection>`"
+                )));
+            }
+            if tag_name == "connection" {
+                in_connection = true;
+                continue;
+            }
+            if ALLOWED_OPENVPN_OPAQUE_TAGS.contains(&tag_name.as_str()) {
+                in_opaque_tag = Some(tag_name);
+                continue;
+            }
+            return Err(NetworkError::Validation(format!(
+                "OpenVPN config contains unknown inline tag `{line}`"
+            )));
+        }
+
+        if validate_openvpn_directive_line(line)? {
             has_remote = true;
         }
     }
 
-    if let Some(tag) = in_inline_tag {
+    if let Some(tag) = in_opaque_tag {
         return Err(NetworkError::Validation(format!(
             "OpenVPN config has unclosed inline `<{tag}>` block"
         )));
+    }
+    if in_connection {
+        return Err(NetworkError::Validation(
+            "OpenVPN config has unclosed `<connection>` block".to_owned(),
+        ));
     }
     if !has_remote {
         return Err(NetworkError::Validation(
@@ -835,6 +975,126 @@ mod tests {
 
         let ovpn_plugin = format!("{rendered_ovpn}\nplugin /tmp/evil.so\n");
         assert!(validate_openvpn_conf(&ovpn_plugin).is_err());
+    }
+
+    #[test]
+    fn openvpn_validator_blocks_config_quoted_directives_file_writes_and_accepts_connection_blocks()
+    {
+        let base =
+            format!("client\ndev tun\nremote vpn.example.com 1194\n<ca>\n{SAMPLE_CA_PEM}\n</ca>\n");
+        validate_openvpn_conf(&base).expect("base openvpn config validates");
+
+        // (a) `config` include directive
+        assert!(validate_openvpn_conf(&format!("{base}config /tmp/evil.ovpn\n")).is_err());
+
+        // (b) quoted / backslash-escaped / double-dash quoted directive names
+        for obfuscated in [
+            "\"script-security\" 2",
+            "'up' /tmp/pwn.sh",
+            "u\\p /tmp/pwn.sh",
+            "--\"plugin\" /tmp/evil.so",
+        ] {
+            assert!(
+                validate_openvpn_conf(&format!("{base}{obfuscated}\n")).is_err(),
+                "expected obfuscated directive `{obfuscated}` to be rejected"
+            );
+        }
+
+        // (c) privileged file-write, management, chroot, env, and verification directives
+        for blocked in [
+            "tls-crypt-v2-verify /tmp/verify.sh",
+            "management 127.0.0.1 7505",
+            "management-up-down",
+            "log /etc/cron.d/pwn",
+            "log-append /etc/cron.d/pwn",
+            "writepid /tmp/ovpn.pid",
+            "status /tmp/ovpn.status",
+            "setenv FOO bar",
+            "setenv-safe FOO bar",
+            "cd /etc",
+            "chroot /tmp/jail",
+            "tmp-dir /tmp",
+        ] {
+            assert!(
+                validate_openvpn_conf(&format!("{base}{blocked}\n")).is_err(),
+                "expected blocked directive `{blocked}` to be rejected"
+            );
+        }
+
+        // (d) unknown inline tag and blocked directive inside `<connection>`
+        let unknown_tag = format!("{base}<evil>\nremote ignored.example.com 1194\n</evil>\n");
+        assert!(validate_openvpn_conf(&unknown_tag).is_err());
+
+        let blocked_in_conn = format!(
+            "client\ndev tun\n<connection>\nremote vpn.example.com 1194\nup /tmp/pwn.sh\n</connection>\n<ca>\n{SAMPLE_CA_PEM}\n</ca>\n"
+        );
+        assert!(validate_openvpn_conf(&blocked_in_conn).is_err());
+
+        let nested_in_conn = format!(
+            "client\ndev tun\n<connection>\nremote vpn.example.com 1194\n<ca>\n{SAMPLE_CA_PEM}\n</ca>\n</connection>\n"
+        );
+        assert!(validate_openvpn_conf(&nested_in_conn).is_err());
+
+        let unclosed_conn = "client\ndev tun\n<connection>\nremote vpn.example.com 1194\n";
+        assert!(validate_openvpn_conf(unclosed_conn).is_err());
+
+        let stray_close = format!("{base}</connection>\n");
+        assert!(validate_openvpn_conf(&stray_close).is_err());
+
+        // (e) valid `.ovpn` profile whose only `remote` is inside `<connection>` alongside `<ca>`
+        let valid_conn = format!(
+            "client\ndev tun\n<connection>\nremote vpn.example.com 1194 udp\n</connection>\n<ca>\n{SAMPLE_CA_PEM}\n</ca>\n"
+        );
+        validate_openvpn_conf(&valid_conn).expect("valid <connection> block profile validates");
+    }
+
+    #[test]
+    fn wireguard_manual_config_accepts_ipv6_endpoints_and_rejects_malformed_brackets() {
+        let base_cfg = |endpoint: &str| WireGuardManualConfig {
+            address: "198.51.100.2/32".to_owned(),
+            private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
+            dns: vec!["198.51.100.1".to_owned()],
+            peer_public_key: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=".to_owned(),
+            preshared_key: None,
+            endpoint: endpoint.to_owned(),
+            allowed_ips: vec!["0.0.0.0/0".to_owned()],
+            persistent_keepalive: Some(25),
+        };
+
+        for valid_endpoint in [
+            "[2001:db8::1]:51820",
+            "203.0.113.10:51820",
+            "vpn.example.com:51820",
+        ] {
+            let rendered = render_wireguard_manual_config(&base_cfg(valid_endpoint))
+                .expect("valid endpoint renders");
+            assert!(
+                rendered.contains(&format!("Endpoint = {valid_endpoint}")),
+                "rendered config missing endpoint `{valid_endpoint}`"
+            );
+            validate_wireguard_conf(&rendered).expect("rendered config validates");
+        }
+
+        for invalid_endpoint in [
+            "[2001:db8::1]:0",
+            "[2001:db8::1]",
+            "[not-an-ip]:51820",
+            "2001:db8::1:51820",
+            "[Peer]\nPostUp = id",
+        ] {
+            assert!(
+                render_wireguard_manual_config(&base_cfg(invalid_endpoint)).is_err(),
+                "expected invalid endpoint `{invalid_endpoint}` to be rejected"
+            );
+        }
+
+        let mut bad_address = base_cfg("[2001:db8::1]:51820");
+        bad_address.address = "198.51.100.2/32[Peer]".to_owned();
+        assert!(render_wireguard_manual_config(&bad_address).is_err());
+
+        let mut bad_key = base_cfg("[2001:db8::1]:51820");
+        bad_key.private_key = "[bad]key".to_owned();
+        assert!(render_wireguard_manual_config(&bad_key).is_err());
     }
 
     #[test]
