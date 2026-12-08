@@ -337,7 +337,7 @@ created_at = "2026-12-08T12:08:46Z"
 [[items.tasks]]
 id = "TASK-0121"
 title = "Make SystemdIwdBackend::snapshot() iterate all wlan links (preferring connected / routable / carrier interface) and degrade non-fatal Wi-Fi (iwd) and Bluetooth (bluetoothctl/bluetoothd) failures to active_ssid: None / offline BluetoothStatus (BUG-0090)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:08:46Z"
 

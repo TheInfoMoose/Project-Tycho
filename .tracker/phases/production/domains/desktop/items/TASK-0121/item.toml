@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0121"
 type = "task"
 title = "Make SystemdIwdBackend::snapshot() iterate all wlan links (preferring connected / routable / carrier interface) and degrade non-fatal Wi-Fi (iwd) and Bluetooth (bluetoothctl/bluetoothd) failures to active_ssid: None / offline BluetoothStatus (BUG-0090)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T12:08:46Z"
-updated_at = "2026-12-08T12:08:46Z"
+updated_at = "2026-12-08T12:17:42Z"
 source_ref = "STEP 4H"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0121@2026-12-08T12:15:27Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "2102353"
+summary = "STEP 4H: Make `SystemdIwdBackend::snapshot()` Degrade Gracefully on Unavailable Wi-Fi/Bluetooth & Scan All `wlan` Links (`BUG-0090`) (phased check PASS)"
