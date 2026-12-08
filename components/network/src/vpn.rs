@@ -603,10 +603,13 @@ pub fn validate_openvpn_conf(raw: &str) -> Result<(), NetworkError> {
             "OpenVPN config must be between 1 and {MAX_VPN_CONFIG_BYTES} bytes"
         )));
     }
-    if raw.as_bytes().contains(&0) {
-        return Err(NetworkError::Validation(
-            "OpenVPN config must not contain NUL bytes".to_owned(),
-        ));
+    if let Some(byte) = raw
+        .bytes()
+        .find(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+    {
+        return Err(NetworkError::Validation(format!(
+            "OpenVPN config must not contain ASCII control byte 0x{byte:02x}"
+        )));
     }
 
     let mut in_opaque_tag: Option<&str> = None;
@@ -1147,6 +1150,67 @@ mod tests {
             "</ca>\n",
         );
         assert!(validate_openvpn_conf(valid).is_ok());
+    }
+
+    #[test]
+    fn openvpn_validator_rejects_vt_ff_and_control_char_opaque_tag_bypass() {
+        let vt_opaque_bypass =
+            "<ca>\n\x0b</ca>\nscript-security 2\nup /bin/id\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(vt_opaque_bypass),
+            Err(NetworkError::Validation(_))
+        ));
+
+        let ff_opaque_bypass =
+            "<ca>\n\x0c</ca>\nscript-security 2\nup /bin/id\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(ff_opaque_bypass),
+            Err(NetworkError::Validation(_))
+        ));
+
+        for directive_prefixed in [
+            "\x0bremote 192.0.2.1 1194\n",
+            "\x0cremote 192.0.2.1 1194\n",
+            "remote 192.0.2.1 1194\n\x0bclient\n",
+            "remote 192.0.2.1 1194\n\x0cclient\n",
+        ] {
+            assert!(
+                matches!(
+                    validate_openvpn_conf(directive_prefixed),
+                    Err(NetworkError::Validation(_))
+                ),
+                "expected control-prefixed directive to be rejected"
+            );
+        }
+
+        let esc_in_ca = "<ca>\nCERT\x1bDATA\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(esc_in_ca),
+            Err(NetworkError::Validation(_))
+        ));
+
+        let del_in_ca = "<ca>\nCERT\x7fDATA\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(del_in_ca),
+            Err(NetworkError::Validation(_))
+        ));
+
+        let nul_in_ca = "<ca>\nCERT\x00DATA\n</ca>\nremote 192.0.2.1 1194\n";
+        assert!(matches!(
+            validate_openvpn_conf(nul_in_ca),
+            Err(NetworkError::Validation(_))
+        ));
+
+        let valid_tab_crlf = concat!(
+            "\tclient\r\n",
+            "\tremote 192.0.2.1 1194\r\n",
+            "<ca>\r\n",
+            "-----BEGIN CERTIFICATE-----\r\n",
+            "\tAAAA\r\n",
+            "-----END CERTIFICATE-----\r\n",
+            "</ca>\r\n",
+        );
+        assert!(validate_openvpn_conf(valid_tab_crlf).is_ok());
     }
 
     #[test]
