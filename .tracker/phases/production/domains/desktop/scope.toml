@@ -330,7 +330,7 @@ created_at = "2026-12-08T12:08:46Z"
 [[items.tasks]]
 id = "TASK-0120"
 title = "Add read-only list subcommand to tycho-network-helper (sorted profile stems JSON only, hardcoded dirs) and wire tycho-network-ctl vpn list to fall back to pkexec /usr/libexec/tycho-network-helper list on PermissionDenied (EACCES) against 0o700 VPN dirs (BUG-0086)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T12:08:46Z"
 
