@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0110"
 type = "task"
 title = "Add VrrMode, VrrSupportState, allow_tearing, and outputs.toml parser (load_output_profiles_from_str, load_output_profiles_file) in output_config.rs, extend OutputInfo (#[serde(default)]) + session-lock-gated IpcCommand::{SetOutputVrr, SetOutputTearing} in ipc.rs, and update drm_backend.rs profile test literal (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-08T03:20:48Z"
-updated_at = "2026-12-08T03:20:48Z"
+updated_at = "2026-12-08T03:36:31Z"
 source_ref = "STEP 3AD"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0110@2026-12-08T03:32:27Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-08"
+commit = "e98f52e"
+summary = "STEP 3AD: Add VRR/Tearing Output Config Schema, `outputs.toml` Loader, and Live IPC Toggles in `tycho-compositor` (phased check PASS)"

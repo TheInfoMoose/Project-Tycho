@@ -274,7 +274,7 @@ created_at = "2026-12-08T03:20:48Z"
 [[items.tasks]]
 id = "TASK-0110"
 title = "Add VrrMode, VrrSupportState, allow_tearing, and outputs.toml parser (load_output_profiles_from_str, load_output_profiles_file) in output_config.rs, extend OutputInfo (#[serde(default)]) + session-lock-gated IpcCommand::{SetOutputVrr, SetOutputTearing} in ipc.rs, and update drm_backend.rs profile test literal (D9)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-08T03:20:48Z"
 
