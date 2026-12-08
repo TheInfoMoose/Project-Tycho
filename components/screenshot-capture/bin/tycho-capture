@@ -1,0 +1,822 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Project-Tycho Wayland screenshot and screen-recording CLI.
+# Captures full-screen, region, output, and window screenshots over
+# zwlr_screencopy_manager_v1 (grim/slurp) with wl-copy clipboard handoff,
+# and manages PipeWire-compatible screen recordings (wf-recorder).
+
+usage() {
+    cat <<'EOF'
+Usage:
+  tycho-capture screenshot <full|region|output <NAME>|window> [options]
+  tycho-capture record start [options]
+  tycho-capture record stop [--dry-run]
+  tycho-capture record status
+  tycho-capture -h|--help
+
+Screenshot options:
+  --geometry <X,Y WxH>      Explicit capture geometry (region/window modes)
+  --output <PATH>           Destination file path
+  --clipboard               Copy image to clipboard only (do not save file)
+  --save                    Save image to file only (do not copy to clipboard)
+  --both                    Save image to file and copy to clipboard
+  --format <png|jpeg|ppm>   Override image format
+  --dry-run                 Print resolved command and paths without executing
+
+Record start options:
+  --region                  Select recording region interactively
+  --geometry <X,Y WxH>      Explicit recording geometry
+  --output-name <NAME>      Record a specific Wayland output
+  --audio                   Enable PipeWire audio capture
+  --no-audio                Disable PipeWire audio capture
+  --output <PATH>           Destination recording file path
+  --dry-run                 Print resolved command and output path without executing
+
+Configuration precedence (lowest to highest):
+  1. Built-in defaults
+  2. /etc/tycho/screenshot-capture.conf
+  3. ${XDG_CONFIG_HOME:-~/.config}/tycho/screenshot-capture.conf
+     (or solely $TYCHO_SCREENSHOT_CONFIG when set)
+  4. Process environment variables
+EOF
+}
+
+if [[ $# -eq 0 ]]; then
+    echo "tycho-capture: missing subcommand" >&2
+    usage >&2
+    exit 2
+fi
+
+case "$1" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+esac
+
+# Capture explicit process environment overrides before loading config files.
+ENV_HAS_SCREENSHOT_BIN="${TYCHO_SCREENSHOT_BIN+1}"
+ENV_SCREENSHOT_BIN="${TYCHO_SCREENSHOT_BIN-}"
+ENV_HAS_REGION_SELECTOR_BIN="${TYCHO_REGION_SELECTOR_BIN+1}"
+ENV_REGION_SELECTOR_BIN="${TYCHO_REGION_SELECTOR_BIN-}"
+ENV_HAS_WL_COPY_BIN="${TYCHO_WL_COPY_BIN+1}"
+ENV_WL_COPY_BIN="${TYCHO_WL_COPY_BIN-}"
+ENV_HAS_RECORDER_BIN="${TYCHO_RECORDER_BIN+1}"
+ENV_RECORDER_BIN="${TYCHO_RECORDER_BIN-}"
+ENV_HAS_SCREENSHOT_DIR="${TYCHO_SCREENSHOT_DIR+1}"
+ENV_SCREENSHOT_DIR="${TYCHO_SCREENSHOT_DIR-}"
+ENV_HAS_RECORDING_DIR="${TYCHO_RECORDING_DIR+1}"
+ENV_RECORDING_DIR="${TYCHO_RECORDING_DIR-}"
+ENV_HAS_CAPTURE_FORMAT="${TYCHO_CAPTURE_FORMAT+1}"
+ENV_CAPTURE_FORMAT="${TYCHO_CAPTURE_FORMAT-}"
+ENV_HAS_CAPTURE_COPY_CLIPBOARD="${TYCHO_CAPTURE_COPY_CLIPBOARD+1}"
+ENV_CAPTURE_COPY_CLIPBOARD="${TYCHO_CAPTURE_COPY_CLIPBOARD-}"
+ENV_HAS_RECORD_AUDIO="${TYCHO_RECORD_AUDIO+1}"
+ENV_RECORD_AUDIO="${TYCHO_RECORD_AUDIO-}"
+ENV_HAS_RECORD_AUDIO_DEVICE="${TYCHO_RECORD_AUDIO_DEVICE+1}"
+ENV_RECORD_AUDIO_DEVICE="${TYCHO_RECORD_AUDIO_DEVICE-}"
+ENV_HAS_RECORD_FORMAT="${TYCHO_RECORD_FORMAT+1}"
+ENV_RECORD_FORMAT="${TYCHO_RECORD_FORMAT-}"
+
+# Built-in defaults matching config/screenshot-capture.conf.
+TYCHO_SCREENSHOT_BIN="grim"
+TYCHO_REGION_SELECTOR_BIN="slurp"
+TYCHO_WL_COPY_BIN="wl-copy"
+TYCHO_RECORDER_BIN="wf-recorder"
+TYCHO_SCREENSHOT_DIR=""
+TYCHO_RECORDING_DIR=""
+TYCHO_CAPTURE_FORMAT="png"
+TYCHO_CAPTURE_COPY_CLIPBOARD="1"
+TYCHO_RECORD_AUDIO="0"
+TYCHO_RECORD_AUDIO_DEVICE=""
+TYCHO_RECORD_FORMAT="mp4"
+
+load_config_file() {
+    local cfg_path="$1"
+    local line key raw_val
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            raw_val="${BASH_REMATCH[2]}"
+            raw_val="${raw_val%"${raw_val##*[![:blank:]]}"}"
+            if [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == '"' && "${raw_val: -1}" == '"' ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            elif [[ ${#raw_val} -ge 2 && "${raw_val:0:1}" == "'" && "${raw_val: -1}" == "'" ]]; then
+                raw_val="${raw_val:1:${#raw_val}-2}"
+            fi
+
+            case "$key" in
+                TYCHO_SCREENSHOT_BIN)
+                    TYCHO_SCREENSHOT_BIN="$raw_val"
+                    ;;
+                TYCHO_REGION_SELECTOR_BIN)
+                    TYCHO_REGION_SELECTOR_BIN="$raw_val"
+                    ;;
+                TYCHO_WL_COPY_BIN)
+                    TYCHO_WL_COPY_BIN="$raw_val"
+                    ;;
+                TYCHO_RECORDER_BIN)
+                    TYCHO_RECORDER_BIN="$raw_val"
+                    ;;
+                TYCHO_SCREENSHOT_DIR)
+                    TYCHO_SCREENSHOT_DIR="$raw_val"
+                    ;;
+                TYCHO_RECORDING_DIR)
+                    TYCHO_RECORDING_DIR="$raw_val"
+                    ;;
+                TYCHO_CAPTURE_FORMAT)
+                    TYCHO_CAPTURE_FORMAT="$raw_val"
+                    ;;
+                TYCHO_CAPTURE_COPY_CLIPBOARD)
+                    TYCHO_CAPTURE_COPY_CLIPBOARD="$raw_val"
+                    ;;
+                TYCHO_RECORD_AUDIO)
+                    TYCHO_RECORD_AUDIO="$raw_val"
+                    ;;
+                TYCHO_RECORD_AUDIO_DEVICE)
+                    TYCHO_RECORD_AUDIO_DEVICE="$raw_val"
+                    ;;
+                TYCHO_RECORD_FORMAT)
+                    TYCHO_RECORD_FORMAT="$raw_val"
+                    ;;
+                *)
+                    # Ignore unrelated or non-allowlisted keys safely.
+                    ;;
+            esac
+        fi
+    done <"$cfg_path"
+}
+
+if [[ -n "${TYCHO_SCREENSHOT_CONFIG:-}" ]]; then
+    if [[ ! -f "$TYCHO_SCREENSHOT_CONFIG" || ! -r "$TYCHO_SCREENSHOT_CONFIG" ]]; then
+        echo "tycho-capture: config file not readable: $TYCHO_SCREENSHOT_CONFIG" >&2
+        exit 2
+    fi
+    load_config_file "$TYCHO_SCREENSHOT_CONFIG"
+else
+    if [[ -f "/etc/tycho/screenshot-capture.conf" && -r "/etc/tycho/screenshot-capture.conf" ]]; then
+        load_config_file "/etc/tycho/screenshot-capture.conf"
+    fi
+    USER_CFG_DIR="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    if [[ -n "$USER_CFG_DIR" && -f "$USER_CFG_DIR/tycho/screenshot-capture.conf" && -r "$USER_CFG_DIR/tycho/screenshot-capture.conf" ]]; then
+        load_config_file "$USER_CFG_DIR/tycho/screenshot-capture.conf"
+    fi
+fi
+
+# Re-apply explicit process environment overrides.
+if [[ -n "$ENV_HAS_SCREENSHOT_BIN" ]]; then
+    TYCHO_SCREENSHOT_BIN="$ENV_SCREENSHOT_BIN"
+fi
+if [[ -n "$ENV_HAS_REGION_SELECTOR_BIN" ]]; then
+    TYCHO_REGION_SELECTOR_BIN="$ENV_REGION_SELECTOR_BIN"
+fi
+if [[ -n "$ENV_HAS_WL_COPY_BIN" ]]; then
+    TYCHO_WL_COPY_BIN="$ENV_WL_COPY_BIN"
+fi
+if [[ -n "$ENV_HAS_RECORDER_BIN" ]]; then
+    TYCHO_RECORDER_BIN="$ENV_RECORDER_BIN"
+fi
+if [[ -n "$ENV_HAS_SCREENSHOT_DIR" ]]; then
+    TYCHO_SCREENSHOT_DIR="$ENV_SCREENSHOT_DIR"
+fi
+if [[ -n "$ENV_HAS_RECORDING_DIR" ]]; then
+    TYCHO_RECORDING_DIR="$ENV_RECORDING_DIR"
+fi
+if [[ -n "$ENV_HAS_CAPTURE_FORMAT" ]]; then
+    TYCHO_CAPTURE_FORMAT="$ENV_CAPTURE_FORMAT"
+fi
+if [[ -n "$ENV_HAS_CAPTURE_COPY_CLIPBOARD" ]]; then
+    TYCHO_CAPTURE_COPY_CLIPBOARD="$ENV_CAPTURE_COPY_CLIPBOARD"
+fi
+if [[ -n "$ENV_HAS_RECORD_AUDIO" ]]; then
+    TYCHO_RECORD_AUDIO="$ENV_RECORD_AUDIO"
+fi
+if [[ -n "$ENV_HAS_RECORD_AUDIO_DEVICE" ]]; then
+    TYCHO_RECORD_AUDIO_DEVICE="$ENV_RECORD_AUDIO_DEVICE"
+fi
+if [[ -n "$ENV_HAS_RECORD_FORMAT" ]]; then
+    TYCHO_RECORD_FORMAT="$ENV_RECORD_FORMAT"
+fi
+
+# Validate loaded configuration values.
+validate_bool() {
+    local name="$1"
+    local val="$2"
+    case "$val" in
+        0|1) ;;
+        *)
+            echo "tycho-capture: invalid $name '$val' (expected 0 or 1)" >&2
+            exit 2
+            ;;
+    esac
+}
+
+validate_capture_format() {
+    local fmt="$1"
+    case "$fmt" in
+        png|jpeg|ppm) ;;
+        *)
+            echo "tycho-capture: invalid capture format '$fmt' (expected png|jpeg|ppm)" >&2
+            exit 2
+            ;;
+    esac
+}
+
+validate_record_format() {
+    local fmt="$1"
+    case "$fmt" in
+        mp4|mkv|webm) ;;
+        *)
+            echo "tycho-capture: invalid record format '$fmt' (expected mp4|mkv|webm)" >&2
+            exit 2
+            ;;
+    esac
+}
+
+is_valid_geometry() {
+    local geom="$1"
+    [[ "$geom" =~ ^[0-9]+,[0-9]+[[:space:]]+[1-9][0-9]*x[1-9][0-9]*$ ]]
+}
+
+require_bin() {
+    local bin="$1"
+    local label="$2"
+    if [[ -z "$bin" ]]; then
+        echo "tycho-capture: $label binary must not be empty" >&2
+        exit 2
+    fi
+    if [[ "$bin" == */* ]]; then
+        if [[ ! -f "$bin" || ! -x "$bin" ]]; then
+            echo "tycho-capture: $label binary not executable: $bin" >&2
+            exit 1
+        fi
+    else
+        if ! command -v "$bin" >/dev/null 2>&1; then
+            echo "tycho-capture: $label binary not found in PATH: $bin" >&2
+            exit 1
+        fi
+    fi
+}
+
+format_cmd() {
+    local first=1 arg
+    for arg in "$@"; do
+        if [[ "$first" -eq 0 ]]; then
+            printf ' '
+        fi
+        first=0
+        if [[ "$arg" =~ [[:space:]] ]]; then
+            printf '"%s"' "$arg"
+        else
+            printf '%s' "$arg"
+        fi
+    done
+}
+
+validate_bool "TYCHO_CAPTURE_COPY_CLIPBOARD" "$TYCHO_CAPTURE_COPY_CLIPBOARD"
+validate_bool "TYCHO_RECORD_AUDIO" "$TYCHO_RECORD_AUDIO"
+validate_capture_format "$TYCHO_CAPTURE_FORMAT"
+validate_record_format "$TYCHO_RECORD_FORMAT"
+
+if [[ -z "$TYCHO_SCREENSHOT_BIN" ]]; then
+    echo "tycho-capture: TYCHO_SCREENSHOT_BIN must not be empty" >&2
+    exit 2
+fi
+if [[ -z "$TYCHO_REGION_SELECTOR_BIN" ]]; then
+    echo "tycho-capture: TYCHO_REGION_SELECTOR_BIN must not be empty" >&2
+    exit 2
+fi
+if [[ -z "$TYCHO_WL_COPY_BIN" ]]; then
+    echo "tycho-capture: TYCHO_WL_COPY_BIN must not be empty" >&2
+    exit 2
+fi
+if [[ -z "$TYCHO_RECORDER_BIN" ]]; then
+    echo "tycho-capture: TYCHO_RECORDER_BIN must not be empty" >&2
+    exit 2
+fi
+
+PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/tycho-capture-record.pid"
+
+check_pid_file_safe() {
+    if [[ -L "$PID_FILE" ]]; then
+        echo "tycho-capture: refusing symlink at PID path: $PID_FILE" >&2
+        exit 1
+    fi
+    if [[ -e "$PID_FILE" && ! -f "$PID_FILE" ]]; then
+        echo "tycho-capture: refusing non-regular file at PID path: $PID_FILE" >&2
+        exit 1
+    fi
+}
+
+STATE_PID=""
+STATE_OUTPUT=""
+read_pid_state() {
+    local line key val
+    STATE_PID=""
+    STATE_OUTPUT=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^([A-Z]+)=(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            val="${BASH_REMATCH[2]}"
+            case "$key" in
+                PID) STATE_PID="$val" ;;
+                OUTPUT) STATE_OUTPUT="$val" ;;
+            esac
+        fi
+    done <"$PID_FILE"
+}
+
+pid_is_alive() {
+    local pid="$1"
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+run_selector() {
+    local sel_out=""
+    local sel_rc=0
+    require_bin "$TYCHO_REGION_SELECTOR_BIN" "region selector"
+    sel_out="$("$TYCHO_REGION_SELECTOR_BIN")" || sel_rc=$?
+    if [[ "$sel_rc" -ne 0 ]]; then
+        exit "$sel_rc"
+    fi
+    sel_out="${sel_out%$'\r'}"
+    if [[ -z "$sel_out" ]]; then
+        echo "tycho-capture: region selector returned empty geometry" >&2
+        exit 1
+    fi
+    if ! is_valid_geometry "$sel_out"; then
+        echo "tycho-capture: region selector returned invalid geometry: $sel_out" >&2
+        exit 1
+    fi
+    SELECTED_GEOMETRY="$sel_out"
+}
+
+cmd_screenshot() {
+    if [[ $# -eq 0 ]]; then
+        echo "tycho-capture screenshot: missing mode (expected full|region|output|window)" >&2
+        exit 2
+    fi
+
+    local mode="$1"
+    shift
+
+    local target_output_name=""
+    case "$mode" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        full|region|window)
+            ;;
+        output)
+            if [[ $# -eq 0 ]]; then
+                echo "tycho-capture screenshot output: missing output name" >&2
+                exit 2
+            fi
+            target_output_name="$1"
+            shift
+            if [[ -z "$target_output_name" || "$target_output_name" == -* ]]; then
+                echo "tycho-capture screenshot output: invalid or empty output name '$target_output_name'" >&2
+                exit 2
+            fi
+            ;;
+        *)
+            echo "tycho-capture screenshot: unknown mode '$mode' (expected full|region|output|window)" >&2
+            exit 2
+            ;;
+    esac
+
+    local geometry=""
+    local output_path=""
+    local save_active=1
+    local clipboard_active="$TYCHO_CAPTURE_COPY_CLIPBOARD"
+    local format="$TYCHO_CAPTURE_FORMAT"
+    local dry_run=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --geometry)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture screenshot: --geometry requires an argument" >&2
+                    exit 2
+                fi
+                geometry="$2"
+                shift 2
+                if ! is_valid_geometry "$geometry"; then
+                    echo "tycho-capture screenshot: invalid geometry '$geometry' (expected 'X,Y WxH')" >&2
+                    exit 2
+                fi
+                ;;
+            --output)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture screenshot: --output requires a path" >&2
+                    exit 2
+                fi
+                output_path="$2"
+                shift 2
+                if [[ -z "$output_path" ]]; then
+                    echo "tycho-capture screenshot: --output path must not be empty" >&2
+                    exit 2
+                fi
+                ;;
+            --clipboard)
+                save_active=0
+                clipboard_active=1
+                shift
+                ;;
+            --save)
+                save_active=1
+                clipboard_active=0
+                shift
+                ;;
+            --both)
+                save_active=1
+                clipboard_active=1
+                shift
+                ;;
+            --format)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture screenshot: --format requires an argument" >&2
+                    exit 2
+                fi
+                format="$2"
+                shift 2
+                validate_capture_format "$format"
+                ;;
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "tycho-capture screenshot: unrecognized option '$1'" >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    if [[ -n "$geometry" && ( "$mode" == "full" || "$mode" == "output" ) ]]; then
+        echo "tycho-capture screenshot: --geometry is only valid with region or window mode" >&2
+        exit 2
+    fi
+
+    if [[ "$save_active" -eq 1 && -z "$output_path" ]]; then
+        local base_dir="${TYCHO_SCREENSHOT_DIR:-${XDG_PICTURES_DIR:-${HOME:-/tmp}/Pictures}/Screenshots}"
+        output_path="${base_dir}/screenshot-$(date +%Y%m%d-%H%M%S).${format}"
+    fi
+
+    if [[ "$dry_run" -eq 1 ]]; then
+        local dry_argv=("$TYCHO_SCREENSHOT_BIN" -t "$format")
+        case "$mode" in
+            output)
+                dry_argv+=(-o "$target_output_name")
+                ;;
+            region|window)
+                if [[ -n "$geometry" ]]; then
+                    dry_argv+=(-g "$geometry")
+                else
+                    dry_argv+=(-g "<${TYCHO_REGION_SELECTOR_BIN}>")
+                fi
+                ;;
+        esac
+        local dry_out=""
+        if [[ "$save_active" -eq 1 ]]; then
+            dry_argv+=("$output_path")
+            dry_out="$output_path"
+        else
+            dry_argv+=("-")
+        fi
+        printf 'screenshot_cmd=%s\n' "$(format_cmd "${dry_argv[@]}")"
+        printf 'clipboard=%s\n' "$clipboard_active"
+        printf 'output_path=%s\n' "$dry_out"
+        exit 0
+    fi
+
+    if [[ ( "$mode" == "region" || "$mode" == "window" ) && -z "$geometry" ]]; then
+        SELECTED_GEOMETRY=""
+        run_selector
+        geometry="$SELECTED_GEOMETRY"
+    fi
+
+    require_bin "$TYCHO_SCREENSHOT_BIN" "screenshot"
+    if [[ "$clipboard_active" -eq 1 ]]; then
+        require_bin "$TYCHO_WL_COPY_BIN" "clipboard copy"
+    fi
+
+    local grim_argv=("$TYCHO_SCREENSHOT_BIN" -t "$format")
+    case "$mode" in
+        output)
+            grim_argv+=(-o "$target_output_name")
+            ;;
+        region|window)
+            grim_argv+=(-g "$geometry")
+            ;;
+    esac
+
+    if [[ "$save_active" -eq 1 ]]; then
+        mkdir -p -- "$(dirname -- "$output_path")"
+        "${grim_argv[@]}" "$output_path"
+        if [[ "$clipboard_active" -eq 1 ]]; then
+            "$TYCHO_WL_COPY_BIN" --type "image/${format}" <"$output_path"
+        fi
+        printf '%s\n' "$output_path"
+    else
+        "${grim_argv[@]}" - | "$TYCHO_WL_COPY_BIN" --type "image/${format}"
+    fi
+}
+
+cmd_record_start() {
+    local use_region=0
+    local geometry=""
+    local target_output_name=""
+    local record_audio="$TYCHO_RECORD_AUDIO"
+    local output_path=""
+    local dry_run=0
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --region)
+                use_region=1
+                shift
+                ;;
+            --geometry)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture record start: --geometry requires an argument" >&2
+                    exit 2
+                fi
+                geometry="$2"
+                shift 2
+                if ! is_valid_geometry "$geometry"; then
+                    echo "tycho-capture record start: invalid geometry '$geometry' (expected 'X,Y WxH')" >&2
+                    exit 2
+                fi
+                ;;
+            --output-name)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture record start: --output-name requires an argument" >&2
+                    exit 2
+                fi
+                target_output_name="$2"
+                shift 2
+                if [[ -z "$target_output_name" || "$target_output_name" == -* ]]; then
+                    echo "tycho-capture record start: invalid or empty output name '$target_output_name'" >&2
+                    exit 2
+                fi
+                ;;
+            --audio)
+                record_audio="1"
+                shift
+                ;;
+            --no-audio)
+                record_audio="0"
+                shift
+                ;;
+            --output)
+                if [[ $# -lt 2 ]]; then
+                    echo "tycho-capture record start: --output requires a path" >&2
+                    exit 2
+                fi
+                output_path="$2"
+                shift 2
+                if [[ -z "$output_path" ]]; then
+                    echo "tycho-capture record start: --output path must not be empty" >&2
+                    exit 2
+                fi
+                ;;
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "tycho-capture record start: unrecognized option '$1'" >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    local target_modes=0
+    [[ "$use_region" -eq 1 ]] && target_modes=$((target_modes + 1))
+    [[ -n "$geometry" ]] && target_modes=$((target_modes + 1))
+    [[ -n "$target_output_name" ]] && target_modes=$((target_modes + 1))
+    if [[ "$target_modes" -gt 1 ]]; then
+        echo "tycho-capture record start: --region, --geometry, and --output-name are mutually exclusive" >&2
+        exit 2
+    fi
+
+    if [[ -z "$output_path" ]]; then
+        local base_dir="${TYCHO_RECORDING_DIR:-${XDG_VIDEOS_DIR:-${HOME:-/tmp}/Videos}/Recordings}"
+        output_path="${base_dir}/recording-$(date +%Y%m%d-%H%M%S).${TYCHO_RECORD_FORMAT}"
+    fi
+
+    if [[ "$dry_run" -eq 1 ]]; then
+        local dry_argv=("$TYCHO_RECORDER_BIN" -f "$output_path")
+        if [[ "$use_region" -eq 1 ]]; then
+            dry_argv+=(-g "<${TYCHO_REGION_SELECTOR_BIN}>")
+        elif [[ -n "$geometry" ]]; then
+            dry_argv+=(-g "$geometry")
+        elif [[ -n "$target_output_name" ]]; then
+            dry_argv+=(-o "$target_output_name")
+        fi
+        if [[ "$record_audio" == "1" ]]; then
+            if [[ -n "$TYCHO_RECORD_AUDIO_DEVICE" ]]; then
+                dry_argv+=("--audio=${TYCHO_RECORD_AUDIO_DEVICE}")
+            else
+                dry_argv+=("--audio")
+            fi
+        fi
+        printf 'record_cmd=%s\n' "$(format_cmd "${dry_argv[@]}")"
+        printf 'output_path=%s\n' "$output_path"
+        exit 0
+    fi
+
+    check_pid_file_safe
+    if [[ -f "$PID_FILE" ]]; then
+        read_pid_state
+        if pid_is_alive "$STATE_PID"; then
+            echo "tycho-capture: recording already active (pid=${STATE_PID})" >&2
+            exit 1
+        fi
+        rm -f -- "$PID_FILE"
+    fi
+
+    if [[ "$use_region" -eq 1 ]]; then
+        SELECTED_GEOMETRY=""
+        run_selector
+        geometry="$SELECTED_GEOMETRY"
+    fi
+
+    require_bin "$TYCHO_RECORDER_BIN" "recorder"
+
+    local rec_argv=("$TYCHO_RECORDER_BIN" -f "$output_path")
+    if [[ -n "$geometry" ]]; then
+        rec_argv+=(-g "$geometry")
+    elif [[ -n "$target_output_name" ]]; then
+        rec_argv+=(-o "$target_output_name")
+    fi
+    if [[ "$record_audio" == "1" ]]; then
+        if [[ -n "$TYCHO_RECORD_AUDIO_DEVICE" ]]; then
+            rec_argv+=("--audio=${TYCHO_RECORD_AUDIO_DEVICE}")
+        else
+            rec_argv+=("--audio")
+        fi
+    fi
+
+    mkdir -p -- "$(dirname -- "$output_path")"
+    mkdir -p -- "$(dirname -- "$PID_FILE")"
+
+    set -m
+    "${rec_argv[@]}" </dev/null >/dev/null 2>&1 &
+    local rec_pid=$!
+    set +m
+
+    sleep 0.1
+    if ! kill -0 "$rec_pid" 2>/dev/null; then
+        wait "$rec_pid" 2>/dev/null || true
+        echo "tycho-capture: recorder exited immediately after launch" >&2
+        exit 1
+    fi
+
+    check_pid_file_safe
+    printf 'PID=%s\nOUTPUT=%s\n' "$rec_pid" "$output_path" >"$PID_FILE"
+    printf 'recording=1 pid=%s output=%s\n' "$rec_pid" "$output_path"
+}
+
+cmd_record_stop() {
+    local dry_run=0
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "tycho-capture record stop: unrecognized option '$1'" >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    if [[ "$dry_run" -eq 1 ]]; then
+        printf 'record_stop_pid_file=%s\n' "$PID_FILE"
+        printf 'signal=SIGINT\n'
+        exit 0
+    fi
+
+    check_pid_file_safe
+    if [[ ! -f "$PID_FILE" ]]; then
+        echo "tycho-capture: no active recording" >&2
+        exit 1
+    fi
+
+    read_pid_state
+    if ! pid_is_alive "$STATE_PID"; then
+        rm -f -- "$PID_FILE"
+        echo "tycho-capture: no active recording (stale PID removed)" >&2
+        exit 1
+    fi
+
+    kill -INT "$STATE_PID" 2>/dev/null || true
+
+    local i=0
+    while [[ "$i" -lt 30 ]]; do
+        if ! kill -0 "$STATE_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+
+    rm -f -- "$PID_FILE"
+    printf 'stopped=1 output=%s\n' "$STATE_OUTPUT"
+}
+
+cmd_record_status() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "tycho-capture record status: unrecognized option '$1'" >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    check_pid_file_safe
+    if [[ -f "$PID_FILE" ]]; then
+        read_pid_state
+        if pid_is_alive "$STATE_PID"; then
+            printf 'recording=1 pid=%s output=%s\n' "$STATE_PID" "$STATE_OUTPUT"
+            exit 0
+        fi
+        rm -f -- "$PID_FILE"
+    fi
+
+    printf 'recording=0\n'
+}
+
+cmd_record() {
+    if [[ $# -eq 0 ]]; then
+        echo "tycho-capture record: missing action (expected start|stop|status)" >&2
+        exit 2
+    fi
+
+    local action="$1"
+    shift
+    case "$action" in
+        start)
+            cmd_record_start "$@"
+            ;;
+        stop)
+            cmd_record_stop "$@"
+            ;;
+        status)
+            cmd_record_status "$@"
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "tycho-capture record: unknown action '$action' (expected start|stop|status)" >&2
+            exit 2
+            ;;
+    esac
+}
+
+SUBCMD="$1"
+shift
+
+case "$SUBCMD" in
+    screenshot)
+        cmd_screenshot "$@"
+        ;;
+    record)
+        cmd_record "$@"
+        ;;
+    *)
+        echo "tycho-capture: unknown subcommand '$SUBCMD'" >&2
+        usage >&2
+        exit 2
+        ;;
+esac
