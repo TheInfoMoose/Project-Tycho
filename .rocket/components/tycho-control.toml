@@ -1,6 +1,7 @@
 id = "tycho-control"
 name = "Control Deck & Slot Registry"
 kind = "service_core"
+parent_id = "desktop"
 description = "Declarative slot registry (bar, launcher, notifications, osd, greeter, display-wallpaper, optional tui-suite), user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings GTK 3 -> GTK 4 port, zero animations per D2/D6)."
 relative_path = "components/tycho-control"
 tags = [

@@ -1,6 +1,7 @@
 id = "desktop-compat"
 name = "XWayland, Theming & MIME Defaults"
 kind = "integration"
+parent_id = "desktop"
 description = "Graphical and gaming compatibility layer: optional XWayland + GLAMOR bridge in tycho-compositor with multi-aspect HiDPI scaling, cursor/GTK/Qt dark-mode portal theming, font stack, and xdg-mime defaults."
 relative_path = "components/desktop-compat"
 tags = [

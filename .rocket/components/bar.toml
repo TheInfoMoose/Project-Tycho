@@ -1,6 +1,7 @@
 id = "bar"
 name = "Status Bar"
 kind = "ui_view"
+parent_id = "desktop"
 description = "GTK 4 first wlr-layer-shell panel/status bar displaying workspaces via tycho-compositor IPC, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray (folded from retired system-tray per D4; slot-swappable, pure-Rust UI evaluated in Phase 5)."
 relative_path = "components/bar"
 tags = [

@@ -257,3 +257,171 @@ label = "pipewire-portal"
 from = "removable-media"
 to = "portals-polkit"
 kind = "depends_on"
+
+[[connections]]
+from = "network"
+to = "portals-polkit"
+kind = "depends_on"
+label = "polkit-helper"
+
+[[connections]]
+from = "tycho-control"
+to = "network"
+kind = "data_flow"
+label = "network-settings"
+
+[[connections]]
+from = "bar"
+to = "network"
+kind = "invokes"
+label = "quick-network"
+
+[[connections]]
+from = "sharing"
+to = "portals-polkit"
+kind = "depends_on"
+label = "polkit-helper"
+
+[[connections]]
+from = "sharing"
+to = "tycho-compositor"
+kind = "depends_on"
+label = "wayvnc-capture"
+
+[[connections]]
+from = "tycho-control"
+to = "sharing"
+kind = "data_flow"
+label = "sharing-settings"
+
+[[connections]]
+from = "tycho-files"
+to = "removable-media"
+kind = "depends_on"
+label = "udisks2-mounts"
+
+[[connections]]
+from = "tycho-control"
+to = "tycho-files"
+kind = "data_flow"
+label = "slot-contract"
+
+[[connections]]
+from = "desktop"
+to = "audio-media"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "bar"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "clipboard"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "desktop-compat"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "display-wallpaper"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "greeter"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "input-config"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "keyring-secrets"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "launcher"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "lock-idle"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "network"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "notifications"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "osd"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "portals-polkit"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "power-session"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "removable-media"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "screenshot-capture"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "session-entry"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "sharing"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "tui-suite"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "tycho-compositor"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "tycho-control"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "tycho-files"
+kind = "contains"
+
+[[connections]]
+from = "desktop"
+to = "tycho-tiler"
+kind = "contains"

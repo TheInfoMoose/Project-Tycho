@@ -1,6 +1,7 @@
 id = "lock-idle"
 name = "Screen Locker & Idle Daemon"
 kind = "service_core"
+parent_id = "desktop"
 description = "Wayland screen locker (ext-session-lock-v1) and idle/DPMS management daemon (ext-idle-notify-v1) running over tycho-compositor and systemd-logind."
 relative_path = "components/lock-idle"
 tags = [

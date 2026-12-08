@@ -1,6 +1,7 @@
 id = "power-session"
 name = "Power Menu & Hardware Keys"
 kind = "service_core"
+parent_id = "desktop"
 description = "GTK 4 port of sway-power-menu (gtk4-layer-shell, systemd-logind, tycho-compositor IPC session exit) and hardware volume/brightness/media key bindings feeding osd per D4/D6."
 relative_path = "components/power-session"
 tags = [

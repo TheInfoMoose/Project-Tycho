@@ -1,0 +1,37 @@
+id = "sharing"
+name = "Local & Remote Sharing"
+kind = "service_core"
+parent_id = "desktop"
+description = "Replaceable local and remote sharing backend providing LAN discoverability (systemd-resolved mDNS + wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw firewall updates via Polkit."
+relative_path = "components/sharing"
+tags = [
+    "plumbing",
+    "sharing",
+    "vnc",
+    "smb",
+    "ssh",
+    "replaceable",
+    "phase-4",
+]
+tech_stack = [
+    "rust",
+    "systemd-resolved",
+    "wayvnc",
+    "openssh",
+    "samba",
+    "ufw",
+    "polkit",
+]
+files = []
+flags = ["placeholder"]
+
+[position]
+col = 5
+row = 4
+
+[[features]]
+id = "sharing_f1"
+title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"
+pushed = false
+
+external_tasks = []

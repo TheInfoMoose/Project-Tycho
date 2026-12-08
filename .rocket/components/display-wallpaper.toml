@@ -1,6 +1,7 @@
 id = "display-wallpaper"
 name = "Display & Wallpaper"
 kind = "service_core"
+parent_id = "desktop"
 description = "Multi-aspect HiDPI output profiles (32:9, 21:9, 16:9/16:10), hotplug configuration, and wlr-layer-shell background wallpaper surface over tycho-compositor managed via tycho-control."
 relative_path = "components/display-wallpaper"
 tags = [

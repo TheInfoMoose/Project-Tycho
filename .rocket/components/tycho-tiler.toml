@@ -1,6 +1,7 @@
 id = "tycho-tiler"
 name = "Tycho Tiler"
 kind = "logic"
+parent_id = "desktop"
 description = "Standalone pure-Rust Slippery + Sticky adaptive grid layout engine consumed by tycho-compositor with instant snaps (zero move animations per D3). Strictly zero Wayland/Smithay/Cosmic dependencies."
 relative_path = "components/tycho-tiler"
 tags = [

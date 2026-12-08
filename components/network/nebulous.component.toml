@@ -1,0 +1,26 @@
+id = "network"
+name = "Networking & Bluetooth"
+relative_path = "components/network"
+component_type = "rust_crate"
+description = "Replaceable networking and Bluetooth backend defaulting to Debian systemd-networkd + iwd, WireGuard (.conf) and OpenVPN (.ovpn) manual/file ingestion via Polkit helper, and bluetui/bluez Bluetooth management."
+tech_stack = [
+    "rust",
+    "systemd-networkd",
+    "iwd",
+    "wireguard",
+    "openvpn",
+    "bluez",
+    "polkit",
+]
+tags = [
+    "plumbing",
+    "network",
+    "vpn",
+    "bluetooth",
+    "replaceable",
+    "phase-4",
+]
+flags = [
+    "placeholder",
+]
+files = []

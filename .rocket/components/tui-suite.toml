@@ -1,6 +1,7 @@
 id = "tui-suite"
 name = "Integrated TUI Suite"
 kind = "cli_tool"
+parent_id = "desktop"
 description = "Optional keyboard-first TUI companion slots (terminal, files, mixer, net, git, editor) with unpinned defaults compiled by tycho-control."
 relative_path = "components/tui-suite"
 tags = [

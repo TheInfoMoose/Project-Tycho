@@ -1,0 +1,32 @@
+id = "tycho-files"
+name = "Tycho Files (TUI File Manager)"
+kind = "cli_tool"
+parent_id = "desktop"
+description = "Custom stripped Yazi-inspired pure-Rust TUI file manager featuring async indexing, Miller columns, bulk operations, udisks2 mounts, and Kitty Graphics previews with zero Lua or DDS bloat."
+relative_path = "components/tycho-files"
+tags = [
+    "app",
+    "tui",
+    "files",
+    "replaceable",
+    "phase-5",
+]
+tech_stack = [
+    "rust",
+    "ratatui",
+    "kitty-graphics",
+    "udisks2",
+]
+files = []
+flags = ["placeholder"]
+
+[position]
+col = 3
+row = 0
+
+[[features]]
+id = "tycho_files_f1"
+title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"
+pushed = false
+
+external_tasks = []

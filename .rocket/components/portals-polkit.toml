@@ -1,6 +1,7 @@
 id = "portals-polkit"
 name = "XDG Portal & Polkit Agent"
 kind = "integration"
+parent_id = "desktop"
 description = "XDG desktop portal stack (xdg-desktop-portal, xdg-desktop-portal-gtk on GTK 4, and screencast capture backend for tycho-compositor) plus Polkit authentication agent for privilege prompts."
 relative_path = "components/portals-polkit"
 tags = [

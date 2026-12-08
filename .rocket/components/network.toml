@@ -1,0 +1,36 @@
+id = "network"
+name = "Networking & Bluetooth"
+kind = "service_core"
+parent_id = "desktop"
+description = "Replaceable networking and Bluetooth backend defaulting to Debian systemd-networkd + iwd, WireGuard (.conf) and OpenVPN (.ovpn) manual/file ingestion via Polkit helper, and bluetui/bluez Bluetooth management."
+relative_path = "components/network"
+tags = [
+    "plumbing",
+    "network",
+    "vpn",
+    "bluetooth",
+    "replaceable",
+    "phase-4",
+]
+tech_stack = [
+    "rust",
+    "systemd-networkd",
+    "iwd",
+    "wireguard",
+    "openvpn",
+    "bluez",
+    "polkit",
+]
+files = []
+flags = ["placeholder"]
+
+[position]
+col = 4
+row = 4
+
+[[features]]
+id = "network_f1"
+title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"
+pushed = false
+
+external_tasks = []

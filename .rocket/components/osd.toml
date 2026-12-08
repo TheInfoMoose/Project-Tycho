@@ -1,6 +1,7 @@
 id = "osd"
 name = "On-Screen Display (OSD)"
 kind = "ui_view"
+parent_id = "desktop"
 description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire, backlight, and tycho-compositor IPC."
 relative_path = "components/osd"
 tags = [

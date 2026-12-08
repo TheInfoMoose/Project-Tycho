@@ -1,0 +1,27 @@
+id = "sharing"
+name = "Local & Remote Sharing"
+relative_path = "components/sharing"
+component_type = "rust_crate"
+description = "Replaceable local and remote sharing backend providing LAN discoverability (systemd-resolved mDNS + wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw firewall updates via Polkit."
+tech_stack = [
+    "rust",
+    "systemd-resolved",
+    "wayvnc",
+    "openssh",
+    "samba",
+    "ufw",
+    "polkit",
+]
+tags = [
+    "plumbing",
+    "sharing",
+    "vnc",
+    "smb",
+    "ssh",
+    "replaceable",
+    "phase-4",
+]
+flags = [
+    "placeholder",
+]
+files = []

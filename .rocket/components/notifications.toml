@@ -1,6 +1,7 @@
 id = "notifications"
 name = "Notifications"
 kind = "ui_view"
+parent_id = "desktop"
 description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
 relative_path = "components/notifications"
 tags = [

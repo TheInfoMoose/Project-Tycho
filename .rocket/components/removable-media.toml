@@ -1,6 +1,7 @@
 id = "removable-media"
 name = "Removable Media Automount"
 kind = "storage"
+parent_id = "desktop"
 description = "Headless udisks2 + Polkit automatic mounting and safe ejection of USB and external drives for seamless access in the file_manager slot."
 relative_path = "components/removable-media"
 tags = [

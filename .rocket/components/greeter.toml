@@ -1,6 +1,7 @@
 id = "greeter"
 name = "Greeter"
 kind = "integration"
+parent_id = "desktop"
 description = "Decoupled pre-login greeter integrating greetd and ReGreet (GTK 4) with PAM session and keyring handoff to session-entry and keyring-secrets."
 relative_path = "components/greeter"
 tags = [

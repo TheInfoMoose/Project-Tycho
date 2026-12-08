@@ -1,6 +1,7 @@
 id = "audio-media"
 name = "Audio & Media"
 kind = "service_core"
+parent_id = "desktop"
 description = "User-session audio and media routing powered by PipeWire and WirePlumber with compatibility bridges and volume/sink control contract."
 relative_path = "components/audio-media"
 tags = [

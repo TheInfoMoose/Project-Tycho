@@ -1,6 +1,7 @@
 id = "launcher"
 name = "App & Command Launcher"
 kind = "ui_view"
+parent_id = "desktop"
 description = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight App/Action/Run Launcher) reading XDG .desktop files and $XDG_CURRENT_DESKTOP over gtk4-layer-shell with Unix toggle socket, tycho-control slot config, and zero animations per D2/D6."
 relative_path = "components/launcher"
 tags = [
