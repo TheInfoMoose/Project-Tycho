@@ -1,0 +1,19 @@
+[package]
+name = "tycho-network"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone networking and Bluetooth library and CLI (systemd-networkd + iwd + bluez/bluetui) for Project-Tycho"
+
+[lib]
+name = "tycho_network"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tycho-network-ctl"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
