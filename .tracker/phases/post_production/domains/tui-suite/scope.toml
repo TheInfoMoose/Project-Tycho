@@ -24,3 +24,10 @@ title = "Research: Network & Audio backend compatibility (impala/iwd vs. Network
 status = "closed"
 severity = "medium"
 created_at = "2026-11-24T03:08:43Z"
+
+[[items.tasks]]
+id = "TASK-0159"
+title = "Fix BUG-0159: ship POSIX sh Debian Chromium drop-in (components/tui-suite/config/chromium-wayland.sh exporting CHROMIUM_FLAGS), remap chromium-flags.conf -> /etc/tycho/chromium-flags.conf & map chromium-wayland.sh -> /etc/chromium.d/tycho-wayland in packaging/novos-manifest.toml, verify sh -n + sh -eu sourcing in tycho-tui-suite-verify.sh, and update components/tui-suite/README.md"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T12:14:27Z"

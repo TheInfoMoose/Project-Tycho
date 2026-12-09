@@ -28,17 +28,16 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 5B):** Stabilize Project-Tycho for DE v1.0 release (`v1.0.0-rc1`) in `post_production`: resolve both Phase 5A.1 `tycho-files` regressions (`BUG-0154` unreadable-directory infinite reindex loop & lost `PreviewContent::Error`, `BUG-0155` network/ZFS/virtiofs/`overlay`-root mount filtering), reconcile all `.rocket/components/*.md` cards to active D1–D12 architecture (`TASK-0034`), harden `scripts/measure-baseline.sh` and update `README.md` (`TASK-0035`, `TASK-0045`, `TASK-0023`, `TASK-0024`), add the declarative `NovOS` `amd64`+`arm64` release manifest and zero-Python release verification harness (`FEAT-0006`, `TASK-0003`, `D5`), and complete operator hardware RAM/VRAM + VRR sign-off and `rktb push` (`TASK-0022`).
+**Phase goal (Phase 5B.1):** Resolve the 2 pre-release defects surfaced by Phase 5B review before cutting `v1.0.0-rc1` in `post_production`: ship a POSIX `sh` Debian `/etc/chromium.d/tycho-wayland` drop-in (`chromium-wayland.sh`) and remap `chromium-flags.conf` to `/etc/tycho/chromium-flags.conf` (`BUG-0159`), exclude `fuse.portal`, `fuse.gvfsd-fuse`, and `nfsd` pseudo-mounts in `tycho-files` `is_virtual_filesystem` (`BUG-0160`), reconcile `docs/baselines/phase0-ram-vram.md` `Test Matrix` and `Takeaways` from the committed `2026-12-09` stock COSMIC raw captures, and complete final operator `--check-rust` verification + `v1.0.0-rc1` tagging (`FEAT-0006`, `TASK-0003`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5J** | `/goal` | Fix Phase 5A.1 `tycho-files` regressions: propagate `preview_error` on `MillerSnapshot` to stop unreadable-directory infinite `IndexWorker` reindex loops & restore `PreviewContent::Error` (`BUG-0154`), and retain network (`cifs`/`nfs`/`fuse.sshfs`), `zfs`/`virtiofs`, and `overlay` `/` mounts in `prioritize_mounts_for_ui` (`BUG-0155`) | `components/tycho-files/src/{fs_core,tui,ops}.rs` | — |
-| 2 | **STEP 5K** | `/goal` | Reconcile `.rocket/components/*.md` cards to active D1–D12 architecture: remove 5 orphaned retired cards, populate 8 empty cards, and update all 17 active cards with zero retired/placeholder references (`TASK-0034`) | `.rocket/components/*.md` | — |
-| 3 | **STEP 5L** | `/goal` | Harden `scripts/measure-baseline.sh` with malformed/missing `--meminfo` validation & expanded `--self-test` (`TASK-0035`), replace hardcoded `/srv/devshare/Project-Tycho` in `README.md` (`TASK-0045`), and document v1.0 components + resolved `TASK-0023`/`TASK-0024` decisions | `scripts/measure-baseline.sh`, `README.md` | — |
-| 4 | **STEP 5M** | `/goal` | Add declarative `NovOS` `amd64`+`arm64` release manifest (`packaging/novos-manifest.toml` covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python `scripts/verify-release.sh` release gate (`FEAT-0006`, `TASK-0003`, `D5`) | `packaging/novos-manifest.toml`, `scripts/verify-release.sh` | `STEP 5L` |
-| 5 | **[USER] 5N** | `[USER]` | Operator v1.0 release & hardware verification: run `rktb --path . push`, execute `scripts/verify-release.sh --check-manifest --check-scripts --check-rust`, capture hardware RAM/VRAM + DRM/KMS VRR baseline (`TASK-0022`), validate `NovOS` `amd64`/`arm64` build consumption, and cut `v1.0.0-rc1` tag | `docs/baselines/phase0-ram-vram.md`, `.rocket/components/*.toml`, `.tracker/` | `STEP 5J`, `STEP 5K`, `STEP 5M` |
+| 1 | **STEP 5O** | `/goal` | Fix `BUG-0159`: ship POSIX `sh` Debian Chromium drop-in (`components/tui-suite/config/chromium-wayland.sh` exporting `CHROMIUM_FLAGS`), remap `chromium-flags.conf` -> `/etc/tycho/chromium-flags.conf` & map `chromium-wayland.sh` -> `/etc/chromium.d/tycho-wayland` in `packaging/novos-manifest.toml`, verify `sh -n` + `sh -eu` sourcing in `tycho-tui-suite-verify.sh`, and update `components/tui-suite/README.md` | `components/tui-suite/config/chromium-wayland.sh`, `components/tui-suite/bin/tycho-tui-suite-verify.sh`, `packaging/novos-manifest.toml`, `components/tui-suite/README.md` | — |
+| 2 | **STEP 5P** | `/goal` | Fix `BUG-0160`: add `"fuse.portal"`, `"fuse.gvfsd-fuse"`, and `"nfsd"` to `is_virtual_filesystem` in `components/tycho-files/src/ops.rs` so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into `prioritize_mounts_for_ui`, with unit tests | `components/tycho-files/src/ops.rs` | — |
+| 3 | **STEP 5Q** | `/goal` | Reconcile `docs/baselines/phase0-ram-vram.md` `## 1. Test Matrix` and `## 3. Takeaways & Budget Thresholds` from the committed `2026-12-09` stock COSMIC raw captures, removing stale `TBD`/`Deferred` placeholders while preserving `## 4. Raw Captures` verbatim | `docs/baselines/phase0-ram-vram.md` | — |
+| 4 | **[USER] 5R** | `[USER]` | Operator final DE v1.0 release gate & `v1.0.0-rc1` tag: run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` + `--all-features` checks (`tycho-compositor`, `osd`), validate `NovOS` `amd64`/`arm64` consumption, and cut `v1.0.0-rc1` after Phase 5B.1 review (`FEAT-0006`, `TASK-0003`) | `packaging/novos-manifest.toml`, `.tracker/` | `STEP 5O`, `STEP 5P`, `STEP 5Q` |
 
 ### Completed
 
@@ -153,6 +152,11 @@
 | 107 | **STEP 5G** | `COMPLETED (2026-12-08)` | Harden `components/tycho-files` TUI & CLI: relative starting path resolution, `ConfirmDelete { targets }` snapshot & modal mouse isolation, `IndexWorker` generation filter, async-only directory preview, Kitty Graphics resize sync, and removable-only eject (`BUG-0142`–`BUG-0147`, `TASK-0150`) | `components/tycho-files/src/{tui,main}.rs` |
 | 108 | **STEP 5H** | `COMPLETED (2026-12-08)` | Fix `components/osd` pure-Rust `render_osd_pill_argb8888` `value_label` horizontal budget so short titles yield unused space and add pixel-column non-clipping regression tests (`BUG-0148`, `TASK-0150`) | `components/osd/src/rust_ui.rs` |
 | 109 | **STEP 5I** | `COMPLETED (2026-12-08)` | Restage deferred `STEP 5E`: run empirical offline measurements (`gtk4-ui` vs. `rust-ui`), author `docs/baselines/phase5a-rust-ui-eval.md`, and update `components/osd/README.md` (`TASK-0148`, `TASK-0149`, `D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` |
+| 110 | **STEP 5J** | `COMPLETED (2026-12-09)` | Fix Phase 5A.1 `tycho-files` regressions: propagate `preview_error` on `MillerSnapshot` to stop unreadable-directory infinite `IndexWorker` reindex loops & restore `PreviewContent::Error` (`BUG-0154`), and retain network (`cifs`/`nfs`/`fuse.sshfs`), `zfs`/`virtiofs`, and `overlay` `/` mounts in `prioritize_mounts_for_ui` (`BUG-0155`) | `components/tycho-files/src/{fs_core,tui,ops}.rs` |
+| 111 | **STEP 5K** | `COMPLETED (2026-12-09)` | Reconcile `.rocket/components/*.md` cards to active D1–D12 architecture: remove 5 orphaned retired cards, populate 8 empty cards, and update all 17 active cards with zero retired/placeholder references (`TASK-0034`) | `.rocket/components/*.md` |
+| 112 | **STEP 5L** | `COMPLETED (2026-12-09)` | Harden `scripts/measure-baseline.sh` with malformed/missing `--meminfo` validation & expanded `--self-test` (`TASK-0035`), replace hardcoded `/srv/devshare/Project-Tycho` in `README.md` (`TASK-0045`), and document v1.0 components + resolved `TASK-0023`/`TASK-0024` decisions | `scripts/measure-baseline.sh`, `README.md` |
+| 113 | **STEP 5M** | `COMPLETED (2026-12-09)` | Add declarative `NovOS` `amd64`+`arm64` release manifest (`packaging/novos-manifest.toml` covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python `scripts/verify-release.sh` release gate (`FEAT-0006`, `TASK-0003`, `D5`) | `packaging/novos-manifest.toml`, `scripts/verify-release.sh` |
+| 114 | **[USER] 5N** | `COMPLETED (PARTIAL, 2026-12-09)` | Ran `rktb --path . push` (`FEAT-0029`/`0030`/`0031`) and captured raw stock COSMIC RAM/VRAM baseline (`TASK-0022`); final full `--check-rust` gate & `v1.0.0-rc1` tag carried to `[USER] 5R` after Phase 5B.1 fixes | `docs/baselines/phase0-ram-vram.md`, `.rocket/components/*.toml`, `.tracker/` |
 
 ### Future phases
 
@@ -7968,3 +7972,179 @@ Halt immediately after POST_GATE exits 0 and report verification status.
   2. Run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` (and verify `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`).
   3. Capture hardware RAM/VRAM + DRM/KMS VRR/tearing baseline measurements (`scripts/measure-baseline.sh --label <profile> --out docs/baselines/phase0-ram-vram.md`) and validate `packaging/novos-manifest.toml` against `NovOS` `amd64` + `arm64` build consumption (`TASK-0022`).
   4. After Phase 5B `phase-review` passes and closes `FEAT-0006`, `TASK-0003`, `TASK-0022`, `TASK-0023`, `TASK-0024`, cut the annotated release tag (`git tag -a v1.0.0-rc1 -m "Project-Tycho v1.0.0-rc1"`).
+
+---
+
+### STEP 5O: Ship POSIX `sh` Debian Chromium Drop-In & Remap `chromium-flags.conf` (`BUG-0159`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5O: Add POSIX sh Debian /etc/chromium.d/tycho-wayland drop-in (chromium-wayland.sh), remap chromium-flags.conf to /etc/tycho/chromium-flags.conf in packaging/novos-manifest.toml, and extend tycho-tui-suite-verify.sh + README.md (BUG-0159)
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tui-suite/config/chromium-wayland.sh (NEW)
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh
+  - packaging/novos-manifest.toml
+  - components/tui-suite/README.md
+READ_ONLY_REFS:
+  - components/tui-suite/config/chromium-flags.conf:1-11 (exact Wayland/PipeWire/keyring flags)
+  - components/tui-suite/config/chromium-policy.json:1-9 (managed policy target)
+  - scripts/verify-release.sh:99-197 (check_manifest path and schema assertions)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not alter components/tui-suite/config/chromium-flags.conf, components/tui-suite/config/slots.toml, or scripts/verify-release.sh. Do not introduce bashisms, eval, or python in chromium-wayland.sh.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure Debian's `/usr/bin/chromium` wrapper cleanly sources `/etc/chromium.d/tycho-wayland` via POSIX `.` to append Project-Tycho's Wayland, PipeWire, and keyring flags to `CHROMIUM_FLAGS` without executing bare flags as commands, while continuing to ship `chromium-flags.conf` for per-user `~/.config/chromium-flags.conf` reference (`BUG-0159`).
+
+Contract & Behavior:
+  1. `components/tui-suite/config/chromium-wayland.sh` (new non-executable `0644` POSIX `sh` drop-in):
+     - Valid POSIX `sh` (`sh -n` exits `0`), safe under `set -eu` (`nounset`), zero bashisms, zero `eval` or `python`, and zero `/home/`, `sway`, or `COSMIC` references.
+     - Appends the exact 3 Tycho Chromium flags (`--ozone-platform-hint=auto`, `--enable-features=UseOzonePlatform,WebRTCPipeWireCapturer`, `--password-store=gnome-libsecret`) to `CHROMIUM_FLAGS` without clobbering any pre-existing `CHROMIUM_FLAGS` value and exports `CHROMIUM_FLAGS` (e.g., `export CHROMIUM_FLAGS="${CHROMIUM_FLAGS:+${CHROMIUM_FLAGS} }--ozone-platform-hint=auto --enable-features=UseOzonePlatform,WebRTCPipeWireCapturer --password-store=gnome-libsecret"`).
+  2. `packaging/novos-manifest.toml`:
+     - Replace the single `components/tui-suite/config/chromium-flags.conf -> /etc/chromium.d/tycho-wayland` entry with two `[[install_files]]` entries:
+       - `source = "components/tui-suite/config/chromium-flags.conf"`, `target = "/etc/tycho/chromium-flags.conf"`, `mode = "0644"`.
+       - `source = "components/tui-suite/config/chromium-wayland.sh"`, `target = "/etc/chromium.d/tycho-wayland"`, `mode = "0644"`.
+     - Preserve all other `[[rust_crates]]`, `[[install_files]]`, and `[[verify_scripts]]` entries and maintain zero duplicate targets.
+  3. `components/tui-suite/bin/tycho-tui-suite-verify.sh`:
+     - Add `CHROMIUM_DROPIN_FILE="$COMP_DIR/config/chromium-wayland.sh"` to required-file existence, zero-`eval`/zero-`python`, and hygiene (`/home/`, `sway`, `COSMIC`) checks.
+     - Verify `sh -n "$CHROMIUM_DROPIN_FILE"` exits `0`.
+     - Verify sourcing `$CHROMIUM_DROPIN_FILE` in clean `sh -eu` subshells:
+       - With `CHROMIUM_FLAGS` unset: exits `0`, exports `CHROMIUM_FLAGS` to child processes, and contains `--ozone-platform-hint=auto`, `--enable-features=UseOzonePlatform,WebRTCPipeWireCapturer`, and `--password-store=gnome-libsecret` with no leading whitespace.
+       - With `CHROMIUM_FLAGS="--existing-flag"`: exits `0`, preserves `--existing-flag`, and appends all 3 Tycho flags separated by spaces.
+  4. `components/tui-suite/README.md`:
+     - Update the Chromium flags & Install Paths section so `config/chromium-flags.conf` maps to `${XDG_CONFIG_HOME:-~/.config}/chromium-flags.conf` (system reference `/etc/tycho/chromium-flags.conf`), add `config/chromium-wayland.sh` mapped to `/etc/chromium.d/tycho-wayland`, and align `config/chromium-policy.json` target to `/etc/chromium/policies/managed/tycho-policy.json` (matching `packaging/novos-manifest.toml`). Keep zero `/home/`, `sway`, or `COSMIC` references so `tycho-tui-suite-verify.sh` hygiene checks pass.
+
+Must still work:
+  - `components/tui-suite/config/chromium-flags.conf` remains intact with bare flag lines for per-user `${XDG_CONFIG_HOME:-~/.config}/chromium-flags.conf`.
+  - All existing `tycho-tui-suite-verify.sh --self-test` checks (`slots.toml`, `chromium-flags.conf`, `chromium-policy.json`, `tycho-slot-launch` dry-run/override/args/env/user.d/stub/exit-2) and `scripts/verify-release.sh --self-test` continue to pass.
+
+Drops: none
+
+Tests:
+  - `chromium_dropin_posix_sourcing` (inside `components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test`): runs `sh -n` on `components/tui-suite/config/chromium-wayland.sh`, sources it under `env -i PATH="$PATH" sh -eu` with unset `CHROMIUM_FLAGS` (asserting exported value equals the 3 expected flags with no leading space) and with `CHROMIUM_FLAGS="--existing-flag"` (asserting `--existing-flag` is preserved alongside all 3 flags) -> exits `0`.
+  - `verify_release_manifest_dropin` (`scripts/verify-release.sh --self-test`): validates updated `packaging/novos-manifest.toml` and runs all 12 component verify scripts including `tycho-tui-suite-verify.sh --self-test` -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && test -f components/tui-suite/config/chromium-wayland.sh && sh -n components/tui-suite/config/chromium-wayland.sh && bash -n components/tui-suite/bin/tycho-tui-suite-verify.sh && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && scripts/verify-release.sh --self-test && grep -qE '^export CHROMIUM_FLAGS=' components/tui-suite/config/chromium-wayland.sh && grep -qE 'source = "components/tui-suite/config/chromium-wayland\.sh"' packaging/novos-manifest.toml && grep -qE 'target = "/etc/tycho/chromium-flags\.conf"' packaging/novos-manifest.toml
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5P: Exclude `fuse.portal`, `fuse.gvfsd-fuse`, and `nfsd` in `tycho-files` `is_virtual_filesystem` (`BUG-0160`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5P: Add fuse.portal, fuse.gvfsd-fuse, and nfsd to is_virtual_filesystem in components/tycho-files/src/ops.rs so live portal/GVFS/nfsd pseudo-mounts are excluded from prioritize_mounts_for_ui (BUG-0160)
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/src/ops.rs
+READ_ONLY_REFS:
+  - components/tycho-files/src/tui.rs:125-135 (prioritize_mounts_for_ui startup caller)
+  - components/tycho-files/src/tui.rs:1488-1495 (prioritize_mounts_for_ui refresh caller)
+  - components/tycho-files/src/main.rs:200-210 (prioritize_mounts_for_ui inspect caller)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not create a root Cargo.toml or weaken existing mount retention for removable, cifs, nfs, nfs4, fuse.sshfs, zfs, virtiofs, or overlay root (/) mounts.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Stop live Wayland session pseudo-mounts (`fuse.portal` at `/run/user/<uid>/doc`, `fuse.gvfsd-fuse` at `/run/user/<uid>/gvfs`, and `nfsd` at `/proc/fs/nfsd`) from leaking into `tycho-files`'s Mounts UI while retaining all real storage, removable, network, ZFS/virtiofs, and `/` overlay mounts (`BUG-0160`).
+
+Contract & Behavior:
+  1. `components/tycho-files/src/ops.rs`:
+     - Extend `pub fn is_virtual_filesystem(fs_type: &str) -> bool` (preserving its case-insensitive ASCII matching) to return `true` for `"fuse.portal"`, `"fuse.gvfsd-fuse"`, and `"nfsd"` in addition to all currently matched virtual filesystems.
+     - Keep `is_virtual_filesystem` returning `false` for real/storage/network FUSE and filesystem types including `"fuse.sshfs"`, `"fuseblk"`, `"cifs"`, `"nfs"`, `"nfs4"`, `"zfs"`, `"virtiofs"`, `"ext4"`, `"exfat"`, `"btrfs"`, and `"xfs"`.
+     - Preserve `prioritize_mounts_for_ui` filtering and sort ordering (`removable` first, then `mount_point`, then `device`, always retaining `mount.mount_point == Path::new("/")` even when `fs_type == "overlay"`).
+
+Must still work:
+  - `tycho_files_tar_early_stop_and_mount_prioritization` and `tycho_files_prioritize_mounts_retains_network_zfs_and_overlay_root` continue to pass unchanged.
+  - All other `components/tycho-files` unit and integration tests pass with zero clippy warnings.
+
+Drops: none
+
+Tests:
+  - `tycho_files_virtual_fs_excludes_portal_gvfs_and_nfsd` (in `components/tycho-files/src/ops.rs`): asserts `is_virtual_filesystem` returns `true` for `"fuse.portal"`, `"FUSE.PORTAL"`, `"fuse.gvfsd-fuse"`, and `"nfsd"`, returns `false` for `"fuse.sshfs"`, `"nfs"`, `"nfs4"`, `"cifs"`, `"zfs"`, and `"virtiofs"`, and feeds synthetic `/proc/mounts` lines containing `portal /run/user/1000/doc fuse.portal`, `gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse`, and `nfsd /proc/fs/nfsd nfsd` alongside removable `/dev/sdb1`, `overlay /`, `//192.0.2.10/share /mnt/nas cifs`, `192.0.2.10:/export/media /mnt/nfs nfs4`, `testuser@example.com:/data /mnt/sshfs fuse.sshfs`, `tank/home /home zfs`, and `hostshare /mnt/host virtiofs` through `parse_proc_mounts` + `prioritize_mounts_for_ui` -> confirms `/run/user/1000/doc`, `/run/user/1000/gvfs`, and `/proc/fs/nfsd` are absent while all 7 real mounts remain in removable-first sorted order.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE '"fuse\.portal"' components/tycho-files/src/ops.rs && grep -qE '"fuse\.gvfsd-fuse"' components/tycho-files/src/ops.rs && grep -qE '"nfsd"' components/tycho-files/src/ops.rs && grep -qE 'fn tycho_files_virtual_fs_excludes_portal_gvfs_and_nfsd' components/tycho-files/src/ops.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5Q: Reconcile `docs/baselines/phase0-ram-vram.md` Matrix & Takeaways from Committed COSMIC Captures
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5Q: Populate docs/baselines/phase0-ram-vram.md Test Matrix and Takeaways from the committed 2026-12-09 COSMIC raw captures while preserving Raw Captures verbatim
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - docs/baselines/phase0-ram-vram.md
+READ_ONLY_REFS:
+  - docs/baselines/phase0-ram-vram.md:181-229 (committed 2026-12-09 COSMIC raw captures)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify or delete any lines in `## 4. Raw Captures` or `## 2. Capture Protocol`. Do not introduce real hostnames, usernames, IPs, or personal identifiers.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Replace the stale `TBD` / `Deferred (COSMIC laptop unavailable)` placeholders in `docs/baselines/phase0-ram-vram.md` `## 1. Test Matrix` and `## 3. Takeaways & Budget Thresholds` with the exact measured values and analysis from the committed `2026-12-09` stock COSMIC raw captures ahead of `v1.0.0-rc1`.
+
+Contract & Behavior:
+  1. `docs/baselines/phase0-ram-vram.md` (`## 1. Test Matrix`):
+     - Populate the `cosmic-steam-closed` row from `2026-12-09T11:54:30Z`: Arch `x86_64`, Session `COSMIC (wayland-1)`, RAM Used `9483`, Swap Used `0`, VRAM Used `856`, Top Compositor/Shell RSS `` `cosmic-comp: 356 MiB` ``, noting `kernel 7.2.15-76070215-generic` and active non-idle dev session (`antigravity`, 5× `chrome`, `language_server`, `lamco-rdp-serve`).
+     - Populate the `cosmic-steam-open` row from `2026-12-09T11:55:15Z`: Arch `x86_64`, Session `COSMIC (wayland-1)`, RAM Used `9655`, Swap Used `4`, VRAM Used `1192`, Top Compositor/Shell RSS `` `cosmic-comp: 356 MiB` ``, noting `kernel 7.2.15-76070215-generic` and active dev session with `steam` (`488 MiB`) + top `steamwebhelper` (`472`, `373 MiB`) active.
+     - Keep the `lean-steam-closed` and `lean-steam-open` rows intact.
+  2. `docs/baselines/phase0-ram-vram.md` (`## 3. Takeaways & Budget Thresholds`):
+     - Replace the stale `Pending — stock COSMIC captures ... deferred` bullet with the concrete measured comparison:
+       - Compositor RSS delta: `cosmic-comp: 356 MiB` vs. `sway: 148 MiB` (**+208 MiB** / ~2.4× higher compositor RSS under active dev workloads).
+       - COSMIC Steam-open overhead (`11:55:15Z` vs. `11:54:30Z`): **+172 MiB RAM** (`9483 -> 9655 MiB`), **+4 MiB swap** (`0 -> 4 MiB`), **+336 MiB VRAM** (`856 -> 1192 MiB`), **+0 MiB compositor RSS** (`cosmic-comp: 356 MiB`).
+       - Explicitly note that both sets of captures ran on non-idle active dev sessions (COSMIC session also had 5× `chrome` and `lamco-rdp-serve` open), so compositor RSS (`356 MiB` vs. `148 MiB`) is the primary apples-to-apples metric while total session RAM/VRAM reflects active workstation load.
+     - Preserve the `sway` Steam-open overhead bullet and the `<= 150 MiB` `tycho-compositor` RSS regression target (updating the phrasing to remove "once the COSMIC laptop is available").
+  3. Preserve `## 2. Capture Protocol` and `## 4. Raw Captures` verbatim (all 7 raw capture blocks intact).
+
+Must still work:
+  - `scripts/measure-baseline.sh --out` append contract (`## 4. Raw Captures` remains the final section in `docs/baselines/phase0-ram-vram.md`).
+  - `scripts/measure-baseline.sh --self-test` and `rktb --path . audit --strict` pass cleanly.
+
+Drops: none
+
+Tests:
+  - `baseline_matrix_reconciled` (verified via `[POST_GATE]`): confirms both `cosmic-steam-closed` and `cosmic-steam-open` matrix rows match `## 4. Raw Captures` exact metrics (`9483`/`0`/`856` and `9655`/`4`/`1192`, `cosmic-comp: 356 MiB`), `+208 MiB` compositor delta is documented, all `TBD` / `Deferred (COSMIC laptop unavailable)` placeholders are gone, and `## 4. Raw Captures` final capture header remains intact -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && scripts/measure-baseline.sh --self-test && grep -qE '^\| `cosmic-steam-closed` \| `x86_64` \| `COSMIC \(wayland-1\)` \| 9483 \| 0 \| 856 \| `cosmic-comp: 356 MiB`' docs/baselines/phase0-ram-vram.md && grep -qE '^\| `cosmic-steam-open` \| `x86_64` \| `COSMIC \(wayland-1\)` \| 9655 \| 4 \| 1192 \| `cosmic-comp: 356 MiB`' docs/baselines/phase0-ram-vram.md && grep -qE '\+208 MiB' docs/baselines/phase0-ram-vram.md && grep -qE '^### Capture: cosmic-steam-open \(2026-12-09T11:55:15Z\)' docs/baselines/phase0-ram-vram.md && ! grep -qE '\bTBD\b|Deferred \(COSMIC laptop unavailable\)' docs/baselines/phase0-ram-vram.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### [USER] 5R: Operator Final DE v1.0 Release Gate & `v1.0.0-rc1` Tag (`FEAT-0006`, `TASK-0003`)
+
+- **Owner:** Operator (requires full cross-crate Rust release verification, `NovOS` `amd64`/`arm64` build consumption check, and annotated git release tagging).
+- **Waits on:** `STEP 5O`, `STEP 5P`, `STEP 5Q`.
+- **Actions:**
+  1. Run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` across all 13 Rust crates, 53 install assets, and 12 component verify scripts, plus `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`.
+  2. Validate `packaging/novos-manifest.toml` consumption in `NovOS` (`amd64` + `arm64`), confirming `/etc/chromium.d/tycho-wayland` sources cleanly under Debian's `/usr/bin/chromium` wrapper.
+  3. After Phase 5B.1 `phase-review` passes and closes `BUG-0159`, `BUG-0160`, `FEAT-0006`, and `TASK-0003`, cut the annotated release tag (`git tag -a v1.0.0-rc1 -m "Project-Tycho v1.0.0-rc1"`).

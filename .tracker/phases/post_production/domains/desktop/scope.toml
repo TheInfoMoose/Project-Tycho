@@ -88,3 +88,17 @@ title = "Add declarative NovOS amd64+arm64 release manifest (packaging/novos-man
 status = "closed"
 severity = "medium"
 created_at = "2026-12-09T05:03:20Z"
+
+[[items.tasks]]
+id = "TASK-0160"
+title = 'Fix BUG-0160: add "fuse.portal", "fuse.gvfsd-fuse", and "nfsd" to is_virtual_filesystem in components/tycho-files/src/ops.rs so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into prioritize_mounts_for_ui, with unit tests'
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T12:14:27Z"
+
+[[items.tasks]]
+id = "TASK-0161"
+title = "Reconcile docs/baselines/phase0-ram-vram.md ## 1. Test Matrix and ## 3. Takeaways & Budget Thresholds from the committed 2026-12-09 stock COSMIC raw captures, removing stale TBD/Deferred placeholders while preserving ## 4. Raw Captures verbatim"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T12:14:27Z"

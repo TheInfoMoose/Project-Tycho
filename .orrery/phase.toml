@@ -1,23 +1,19 @@
 # Written by phased-step.sh new-phase from the plan's Up Next table.
 # Regenerated every phase; edits here are lost.
-phase = "5B"
+phase = "5B.1"
 
 [[queue]]
-step = "5J"
-item = "TASK-0155"
+step = "5O"
+item = "TASK-0159"
 
 [[queue]]
-step = "5K"
-item = "TASK-0156"
+step = "5P"
+item = "TASK-0160"
 
 [[queue]]
-step = "5L"
-item = "TASK-0157"
+step = "5Q"
+item = "TASK-0161"
 
 [[queue]]
-step = "5M"
-item = "TASK-0158"
-
-[[queue]]
-user = "5N"
-title = "Operator v1.0 release & hardware verification: run rktb --path . push, execute scripts/verify-release.sh --check-manifest --check-scripts --check-rust, capture hardware RAM/VRAM + DRM/KMS VRR baseline (TASK-0022), validate NovOS amd64/arm64 build consumption, and cut v1.0.0-rc1 tag"
+user = "5R"
+title = "Operator final DE v1.0 release gate & v1.0.0-rc1 tag: run scripts/verify-release.sh --check-manifest --check-scripts --check-rust + --all-features checks (tycho-compositor, osd), validate NovOS amd64/arm64 consumption, and cut v1.0.0-rc1 after Phase 5B.1 review (FEAT-0006, TASK-0003)"
