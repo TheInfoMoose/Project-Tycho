@@ -61,8 +61,8 @@ mod imp {
     const PILL_BG: (u8, u8, u8) = (0x18, 0x1a, 0x1f);
     const PILL_BORDER_NORMAL: (u8, u8, u8) = (0x35, 0x3b, 0x45);
     const PILL_BORDER_ALERT: (u8, u8, u8) = (0xf3, 0x8b, 0xa8);
-    const TEXT_TITLE_NORMAL: (u8, u8, u8) = (0xe6, 0xe9, 0xef);
-    const TEXT_VALUE_NORMAL: (u8, u8, u8) = (0xb7, 0xc0, 0xcf);
+    pub(super) const TEXT_TITLE_NORMAL: (u8, u8, u8) = (0xe6, 0xe9, 0xef);
+    pub(super) const TEXT_VALUE_NORMAL: (u8, u8, u8) = (0xb7, 0xc0, 0xcf);
     const TEXT_MUTED: (u8, u8, u8) = (0xa6, 0xad, 0xc8);
     const TEXT_ALERT: (u8, u8, u8) = (0xf3, 0x8b, 0xa8);
     const PROGRESS_TROUGH: (u8, u8, u8) = (0x28, 0x2d, 0x36);
@@ -70,10 +70,10 @@ mod imp {
     const PROGRESS_FILL_MUTED: (u8, u8, u8) = (0x6c, 0x70, 0x86);
     const PROGRESS_FILL_ALERT: (u8, u8, u8) = (0xf3, 0x8b, 0xa8);
 
-    const PAD_X: u32 = 14;
+    pub(super) const PAD_X: u32 = 14;
     const GLYPH_W: u32 = 5;
     const GLYPH_H: u32 = 7;
-    const GLYPH_ADVANCE: u32 = 6;
+    pub(super) const GLYPH_ADVANCE: u32 = 6;
 
     fn color_rgb((r, g, b): (u8, u8, u8)) -> Color {
         Color::from_rgba8(r, g, b, 0xff)
@@ -262,7 +262,7 @@ mod imp {
         }
     }
 
-    fn text_width_px(text: &str, scale: u32) -> u32 {
+    pub(super) fn text_width_px(text: &str, scale: u32) -> u32 {
         let count = text.chars().count() as u32;
         if count == 0 {
             return 0;
@@ -439,14 +439,12 @@ mod imp {
             height_px.saturating_sub(text_h) / 2
         };
 
+        let title_w = text_width_px(&presentation.title, scale);
         let value_w = text_width_px(&presentation.value_label, scale);
         let min_gap = 6 * scale;
-        let max_value_w = usable_w / 2;
-        let value_start_x = if value_w <= max_value_w {
-            inner_right.saturating_sub(value_w)
-        } else {
-            inner_right.saturating_sub(max_value_w)
-        };
+        let reserved_title_w = title_w.min(usable_w / 2);
+        let max_value_w = usable_w.saturating_sub(reserved_title_w.saturating_add(min_gap));
+        let value_start_x = inner_right.saturating_sub(value_w.min(max_value_w));
         let title_max_x = value_start_x.saturating_sub(min_gap).max(inner_left);
 
         draw_text_clipped(
@@ -1036,5 +1034,150 @@ mod tests {
             benchmark_osd_rasterization(&vol_pres, width, height, 0),
             Err(OsdError::Validation(_))
         ));
+    }
+
+    fn rgb_to_bgra((r, g, b): (u8, u8, u8)) -> [u8; 4] {
+        [b, g, r, 0xff]
+    }
+
+    fn scan_color_x_bounds(
+        buf: &[u8],
+        width: u32,
+        height: u32,
+        bgra: [u8; 4],
+    ) -> Option<(u32, u32)> {
+        let mut min_x: Option<u32> = None;
+        let mut max_x: Option<u32> = None;
+        for y in 0..height {
+            for x in 0..width {
+                let offset = ((y * width + x) * 4) as usize;
+                if buf[offset..offset + 4] == bgra {
+                    min_x = Some(min_x.map_or(x, |cur| cur.min(x)));
+                    max_x = Some(max_x.map_or(x, |cur| cur.max(x)));
+                }
+            }
+        }
+        min_x.zip(max_x)
+    }
+
+    fn has_color_in_column(buf: &[u8], width: u32, height: u32, x: u32, bgra: [u8; 4]) -> bool {
+        (0..height).any(|y| {
+            let offset = ((y * width + x) * 4) as usize;
+            buf[offset..offset + 4] == bgra
+        })
+    }
+
+    #[test]
+    fn osd_rust_ui_media_play_pause_and_long_value_bounds() {
+        let height = OSD_PILL_HEIGHT_PX;
+        let title_bgra = rgb_to_bgra(imp::TEXT_TITLE_NORMAL);
+        let value_bgra = rgb_to_bgra(imp::TEXT_VALUE_NORMAL);
+
+        // 1. Short title ("Media") + "play-pause" (118px at scale 2) renders unclipped at 240x64 and 260x64.
+        for width in [240u32, 260u32] {
+            let pres = present_osd_event(
+                &OsdEvent::Media {
+                    action: "play-pause".to_owned(),
+                },
+                width as i32,
+            );
+            assert_eq!(pres.title, "Media");
+            assert_eq!(pres.value_label, "play-pause");
+
+            let buf = render_osd_pill_argb8888(&pres, width, height)
+                .expect("render media play-pause pill");
+            let (title_min_x, title_max_x) =
+                scan_color_x_bounds(&buf, width, height, title_bgra).expect("title pixels");
+            let (value_min_x, value_max_x) =
+                scan_color_x_bounds(&buf, width, height, value_bgra).expect("value pixels");
+
+            let inner_right = width - imp::PAD_X;
+            let expected_value_w = imp::text_width_px(&pres.value_label, 2);
+            assert_eq!(expected_value_w, 118);
+            let expected_value_start = inner_right - expected_value_w;
+
+            // 'P' has leftmost column set and 'E' has rightmost column set, so rendered pixels span the exact 118px width.
+            assert_eq!(value_min_x, expected_value_start);
+            assert_eq!(value_max_x, inner_right - 1);
+            assert_eq!(value_max_x - value_min_x + 1, expected_value_w);
+
+            // Title and value stay strictly inside horizontal padding with >= 12px separation.
+            assert!(title_min_x >= imp::PAD_X);
+            assert!(value_max_x < inner_right);
+            assert!(value_min_x >= title_max_x + 1 + 12);
+        }
+
+        // 2. Long Media action (20-char "..."-truncated label at 240x64, scale = 1) fits unclipped including trailing "...".
+        let narrow_w = 240u32;
+        let long_media = present_osd_event(
+            &OsdEvent::Media {
+                action: "track-with-very-long-title-name".to_owned(),
+            },
+            narrow_w as i32,
+        );
+        assert_eq!(long_media.value_label.chars().count(), 20);
+        assert!(long_media.value_label.ends_with("..."));
+
+        let long_buf = render_osd_pill_argb8888(&long_media, narrow_w, height)
+            .expect("render long media pill");
+        let (long_title_min, long_title_max) =
+            scan_color_x_bounds(&long_buf, narrow_w, height, title_bgra)
+                .expect("long media title pixels");
+        let (long_val_min, long_val_max) =
+            scan_color_x_bounds(&long_buf, narrow_w, height, value_bgra)
+                .expect("long media value pixels");
+
+        let narrow_inner_right = narrow_w - imp::PAD_X;
+        let long_value_w = imp::text_width_px(&long_media.value_label, 1);
+        assert_eq!(long_value_w, 119);
+        let expected_long_start = narrow_inner_right - long_value_w;
+
+        assert_eq!(long_val_min, expected_long_start);
+        // Each '.' glyph lights columns 1 and 2 within its 5px cell; verify all three trailing dots rendered.
+        for dot_idx in 17u32..20u32 {
+            let glyph_x = expected_long_start + dot_idx * imp::GLYPH_ADVANCE;
+            assert!(has_color_in_column(
+                &long_buf,
+                narrow_w,
+                height,
+                glyph_x + 1,
+                value_bgra
+            ));
+            assert!(has_color_in_column(
+                &long_buf,
+                narrow_w,
+                height,
+                glyph_x + 2,
+                value_bgra
+            ));
+        }
+        assert_eq!(
+            long_val_max,
+            expected_long_start + 19 * imp::GLYPH_ADVANCE + 2
+        );
+        assert!(long_title_min >= imp::PAD_X);
+        assert!(long_val_max < narrow_inner_right);
+        assert!(long_val_min >= long_title_max + 1 + 6);
+
+        // 3. Both title and value_label exceed 25 chars at 240x64: >= 6px separation and zero out-of-padding text pixels.
+        let both_long = crate::ui::OsdPresentation {
+            icon_name: "media-playback-start-symbolic".to_owned(),
+            title: "VERY-LONG-TITLE-EXCEEDING-25-CHARS".to_owned(),
+            value_label: "VERY-LONG-VALUE-LABEL-EXCEEDING-25-CHARS".to_owned(),
+            progress_fraction: None,
+            muted_or_alert: false,
+        };
+        let both_buf =
+            render_osd_pill_argb8888(&both_long, narrow_w, height).expect("render both-long pill");
+        let (both_title_min, both_title_max) =
+            scan_color_x_bounds(&both_buf, narrow_w, height, title_bgra)
+                .expect("both-long title pixels");
+        let (both_val_min, both_val_max) =
+            scan_color_x_bounds(&both_buf, narrow_w, height, value_bgra)
+                .expect("both-long value pixels");
+
+        assert!(both_title_min >= imp::PAD_X);
+        assert!(both_val_max < narrow_inner_right);
+        assert!(both_val_min >= both_title_max + 1 + 6);
     }
 }
