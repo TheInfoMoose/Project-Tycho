@@ -99,6 +99,6 @@ created_at = "2026-12-09T12:14:27Z"
 [[items.tasks]]
 id = "TASK-0161"
 title = "Reconcile docs/baselines/phase0-ram-vram.md ## 1. Test Matrix and ## 3. Takeaways & Budget Thresholds from the committed 2026-12-09 stock COSMIC raw captures, removing stale TBD/Deferred placeholders while preserving ## 4. Raw Captures verbatim"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T12:14:27Z"
