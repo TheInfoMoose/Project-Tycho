@@ -21,3 +21,10 @@ title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and C
 status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
+
+[[items.tasks]]
+id = "TASK-0149"
+title = "Fix STEP 5E POST_GATE grep missing -- before --benchmark-frames"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T04:03:05Z"
