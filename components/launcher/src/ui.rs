@@ -157,6 +157,62 @@ pub fn handle_launcher_key(key: LauncherKey, search_focused: bool) -> LauncherDi
     }
 }
 
+/// Maps a logical key event into an App Menu disposition, passing `Return`
+/// through when a sidebar or footer button holds focus.
+pub fn handle_app_menu_key(
+    key: LauncherKey,
+    search_focused: bool,
+    button_focused: bool,
+) -> LauncherDisposition {
+    if button_focused && key == LauncherKey::Return {
+        return LauncherDisposition::PassThrough;
+    }
+    handle_launcher_key(key, search_focused)
+}
+
+/// Computes the vertical scroll adjustment value needed to keep a row visible.
+pub fn compute_scroll_value_for_row(
+    current_value: f64,
+    page_size: f64,
+    upper: f64,
+    row_top: f64,
+    row_height: f64,
+) -> f64 {
+    if page_size <= 0.0 || upper <= page_size {
+        return 0.0;
+    }
+    let max_scroll = (upper - page_size).max(0.0);
+    let row_bottom = row_top + row_height;
+    if row_top >= current_value && row_bottom <= current_value + page_size {
+        current_value.clamp(0.0, max_scroll)
+    } else if row_top < current_value {
+        row_top.clamp(0.0, max_scroll)
+    } else {
+        (row_bottom - page_size).clamp(0.0, max_scroll)
+    }
+}
+
+/// Resolved source for a launcher icon entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IconSource {
+    FilePath(PathBuf),
+    ThemeName(String),
+}
+
+/// Resolves an icon string into either an existing absolute file path or a theme icon name.
+pub fn resolve_icon_source(icon: &str, fallback: &str) -> IconSource {
+    let trimmed = icon.trim();
+    if trimmed.is_empty() {
+        return IconSource::ThemeName(fallback.to_owned());
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() && path.is_file() {
+        IconSource::FilePath(PathBuf::from(trimmed))
+    } else {
+        IconSource::ThemeName(trimmed.to_owned())
+    }
+}
+
 /// Returns `true` when focus loss should dismiss the launcher window (strictly past grace window).
 pub fn should_close_on_focus_loss(elapsed: Duration) -> bool {
     elapsed > Duration::from_millis(FOCUS_OUT_GRACE_MS)
@@ -211,6 +267,15 @@ impl AppMenuState {
                     && entry.matches_query(&self.query)
             })
             .collect()
+    }
+
+    pub fn set_selected_index(&mut self, index: usize, pinned_ids: &[String]) {
+        let len = self.filtered_entries(pinned_ids).len();
+        if len == 0 {
+            self.selected_index = 0;
+        } else {
+            self.selected_index = index.min(len - 1);
+        }
     }
 
     pub fn move_selection(&mut self, delta: isize, pinned_ids: &[String]) {
@@ -446,6 +511,60 @@ fn search_has_focus(window: &gtk4::Window, search_entry: &gtk4::SearchEntry) -> 
     })
 }
 
+#[cfg(feature = "gtk4-ui")]
+fn button_has_focus(window: &gtk4::Window) -> bool {
+    use gtk4::prelude::*;
+    let mut current = GtkWindowExt::focus(window);
+    while let Some(widget) = current {
+        if widget.is::<gtk4::Button>() {
+            return true;
+        }
+        current = widget.parent();
+    }
+    false
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn create_icon_widget(icon: &str, fallback: &str, pixel_size: i32) -> gtk4::Image {
+    let image = match resolve_icon_source(icon, fallback) {
+        IconSource::FilePath(path) => gtk4::Image::from_file(path),
+        IconSource::ThemeName(name) => gtk4::Image::from_icon_name(&name),
+    };
+    image.set_pixel_size(pixel_size);
+    image
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn scroll_row_into_view(
+    scrolled: &gtk4::ScrolledWindow,
+    list_box: &gtk4::ListBox,
+    row: &gtk4::ListBoxRow,
+    index: usize,
+    total_rows: usize,
+) {
+    use gtk4::prelude::*;
+
+    let vadj = scrolled.vadjustment();
+    let current = vadj.value();
+    let page_size = vadj.page_size();
+    let upper = vadj.upper();
+    let (row_top, row_height) = match row.compute_bounds(list_box) {
+        Some(bounds) if bounds.height() > 0.0 => {
+            (f64::from(bounds.y()), f64::from(bounds.height()))
+        }
+        _ if total_rows > 0 => {
+            let estimated_height = upper / total_rows as f64;
+            let estimated_top = (index as f64 / total_rows as f64) * upper;
+            (estimated_top, estimated_height)
+        }
+        _ => (0.0, 0.0),
+    };
+    let target = compute_scroll_value_for_row(current, page_size, upper, row_top, row_height);
+    if (target - current).abs() > f64::EPSILON {
+        vadj.set_value(target);
+    }
+}
+
 /// Runs the GTK 4 + `gtk4-layer-shell` categorized App Menu.
 #[cfg(feature = "gtk4-ui")]
 pub fn run_app_menu(
@@ -608,56 +727,56 @@ pub fn run_app_menu(
             while let Some(child) = list_box.first_child() {
                 list_box.remove(&child);
             }
-            let st = state.borrow();
-            for (cat, btn) in category_buttons.borrow().iter() {
-                if *cat == st.category() {
-                    btn.add_css_class("active");
-                } else {
-                    btn.remove_css_class("active");
+            let select_idx = {
+                let st = state.borrow();
+                for (cat, btn) in category_buttons.borrow().iter() {
+                    if *cat == st.category() {
+                        btn.add_css_class("active");
+                    } else {
+                        btn.remove_css_class("active");
+                    }
                 }
-            }
-            let filtered = st.filtered_entries(&pinned_ids);
-            for entry in &filtered {
-                let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-                let icon_name = if entry.icon.is_empty() {
-                    "application-x-executable"
-                } else {
-                    entry.icon.as_str()
-                };
-                let icon = gtk4::Image::from_icon_name(icon_name);
-                icon.set_pixel_size(24);
+                let filtered = st.filtered_entries(&pinned_ids);
+                for entry in &filtered {
+                    let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+                    let icon = create_icon_widget(&entry.icon, "application-x-executable", 24);
 
-                let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-                text_col.set_hexpand(true);
+                    let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+                    text_col.set_hexpand(true);
 
-                let title_text = truncate_entry_text(&entry.name, 42);
-                let title = gtk4::Label::new(Some(&title_text));
-                title.set_xalign(0.0);
-                title.set_hexpand(true);
-                title.set_ellipsize(pango::EllipsizeMode::End);
-                title.set_max_width_chars(38);
-                title.add_css_class("entry-title");
-                text_col.append(&title);
+                    let title_text = truncate_entry_text(&entry.name, 42);
+                    let title = gtk4::Label::new(Some(&title_text));
+                    title.set_xalign(0.0);
+                    title.set_hexpand(true);
+                    title.set_ellipsize(pango::EllipsizeMode::End);
+                    title.set_max_width_chars(38);
+                    title.add_css_class("entry-title");
+                    text_col.append(&title);
 
-                if !entry.comment.is_empty() {
-                    let subtitle_text = truncate_entry_text(&entry.comment, 52);
-                    let subtitle = gtk4::Label::new(Some(&subtitle_text));
-                    subtitle.set_xalign(0.0);
-                    subtitle.set_hexpand(true);
-                    subtitle.set_ellipsize(pango::EllipsizeMode::End);
-                    subtitle.set_max_width_chars(46);
-                    subtitle.add_css_class("entry-subtitle");
-                    text_col.append(&subtitle);
+                    if !entry.comment.is_empty() {
+                        let subtitle_text = truncate_entry_text(&entry.comment, 52);
+                        let subtitle = gtk4::Label::new(Some(&subtitle_text));
+                        subtitle.set_xalign(0.0);
+                        subtitle.set_hexpand(true);
+                        subtitle.set_ellipsize(pango::EllipsizeMode::End);
+                        subtitle.set_max_width_chars(46);
+                        subtitle.add_css_class("entry-subtitle");
+                        text_col.append(&subtitle);
+                    }
+
+                    row_box.append(&icon);
+                    row_box.append(&text_col);
+                    let row = gtk4::ListBoxRow::new();
+                    row.set_child(Some(&row_box));
+                    list_box.append(&row);
                 }
-
-                row_box.append(&icon);
-                row_box.append(&text_col);
-                let row = gtk4::ListBoxRow::new();
-                row.set_child(Some(&row_box));
-                list_box.append(&row);
-            }
-            if !filtered.is_empty() {
-                let idx = st.selected_index().min(filtered.len() - 1) as i32;
+                if filtered.is_empty() {
+                    None
+                } else {
+                    Some(st.selected_index().min(filtered.len() - 1) as i32)
+                }
+            };
+            if let Some(idx) = select_idx {
                 if let Some(row) = list_box.row_at_index(idx) {
                     list_box.select_row(Some(&row));
                 }
@@ -776,12 +895,28 @@ pub fn run_app_menu(
         });
     }
 
+    {
+        let state_ref = Rc::clone(&state);
+        let pinned_ref = Rc::clone(&pinned_ids);
+        list_box.connect_row_selected(move |_, row| {
+            if let Some(row) = row {
+                let idx = row.index();
+                if idx >= 0 {
+                    state_ref
+                        .borrow_mut()
+                        .set_selected_index(idx as usize, &pinned_ref);
+                }
+            }
+        });
+    }
+
     let key_controller = gtk4::EventControllerKey::new();
     key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     {
         let window_weak = window.downgrade();
         let search_ref = search_entry.clone();
         let list_ref = list_box.clone();
+        let scrolled_ref = scrolled.clone();
         let state_ref = Rc::clone(&state);
         let pinned_ref = Rc::clone(&pinned_ids);
         let slots_ref = Rc::clone(&slots_rc);
@@ -791,8 +926,9 @@ pub fn run_app_menu(
                 return glib::Propagation::Proceed;
             };
             let focused = search_has_focus(&win, &search_ref);
+            let button_focused = button_has_focus(&win);
             let mapped = map_gdk_key(key, modifier);
-            match handle_launcher_key(mapped, focused) {
+            match handle_app_menu_key(mapped, focused, button_focused) {
                 LauncherDisposition::Close => {
                     win.close();
                     glib::Propagation::Stop
@@ -803,17 +939,25 @@ pub fn run_app_menu(
                 }
                 LauncherDisposition::MoveNext => {
                     state_ref.borrow_mut().move_selection(1, &pinned_ref);
-                    let idx = state_ref.borrow().selected_index() as i32;
-                    if let Some(row) = list_ref.row_at_index(idx) {
+                    let (idx, total_rows) = {
+                        let st = state_ref.borrow();
+                        (st.selected_index(), st.filtered_entries(&pinned_ref).len())
+                    };
+                    if let Some(row) = list_ref.row_at_index(idx as i32) {
                         list_ref.select_row(Some(&row));
+                        scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
                     }
                     glib::Propagation::Stop
                 }
                 LauncherDisposition::MovePrev => {
                     state_ref.borrow_mut().move_selection(-1, &pinned_ref);
-                    let idx = state_ref.borrow().selected_index() as i32;
-                    if let Some(row) = list_ref.row_at_index(idx) {
+                    let (idx, total_rows) = {
+                        let st = state_ref.borrow();
+                        (st.selected_index(), st.filtered_entries(&pinned_ref).len())
+                    };
+                    if let Some(row) = list_ref.row_at_index(idx as i32) {
                         list_ref.select_row(Some(&row));
+                        scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
                     }
                     glib::Propagation::Stop
                 }
@@ -1053,8 +1197,7 @@ pub fn run_spotlight(
             for item in &results {
                 let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
 
-                let icon = gtk4::Image::from_icon_name(item.icon());
-                icon.set_pixel_size(22);
+                let icon = create_icon_widget(item.icon(), "application-x-executable", 22);
 
                 let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
                 text_col.set_hexpand(true);
@@ -1137,12 +1280,31 @@ pub fn run_spotlight(
         });
     }
 
+    {
+        let items_ref = Rc::clone(&current_items);
+        let idx_ref = Rc::clone(&selected_idx);
+        list_box.connect_row_selected(move |_, row| {
+            if let Some(row) = row {
+                let idx = row.index();
+                if idx >= 0 {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        idx_ref.set((idx as usize).min(len - 1));
+                    } else {
+                        idx_ref.set(0);
+                    }
+                }
+            }
+        });
+    }
+
     let key_controller = gtk4::EventControllerKey::new();
     key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     {
         let window_weak = window.downgrade();
         let search_ref = search_entry.clone();
         let list_ref = list_box.clone();
+        let scrolled_ref = scrolled.clone();
         let items_ref = Rc::clone(&current_items);
         let idx_ref = Rc::clone(&selected_idx);
         let slots_ref = Rc::clone(&slots_rc);
@@ -1169,6 +1331,7 @@ pub fn run_spotlight(
                         idx_ref.set(next);
                         if let Some(row) = list_ref.row_at_index(next as i32) {
                             list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, next, len);
                         }
                     }
                     glib::Propagation::Stop
@@ -1181,6 +1344,7 @@ pub fn run_spotlight(
                         idx_ref.set(prev);
                         if let Some(row) = list_ref.row_at_index(prev as i32) {
                             list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, prev, len);
                         }
                     }
                     glib::Propagation::Stop
@@ -1472,5 +1636,113 @@ mod tests {
         assert!(spot_summary.contains("width=620px"));
         assert!(spot_summary.contains("margin_top=96px"));
         assert!(spot_summary.contains("entries=12"));
+    }
+
+    #[test]
+    fn launcher_selection_sync_scroll_button_return_and_file_icons() {
+        // 1. AppMenuState::set_selected_index sync, clamping, and empty list reset
+        let entries = vec![
+            sample_entry("chromium.desktop", "Chromium", "Web browser", &["Network"]),
+            sample_entry("rio.desktop", "Rio", "Terminal emulator", &["System"]),
+            sample_entry("zed.desktop", "Zed", "Code editor", &["Development"]),
+        ];
+        let pinned = vec!["chromium.desktop".to_owned()];
+        let mut state = AppMenuState::new(entries);
+
+        state.set_selected_index(1, &pinned);
+        assert_eq!(state.selected_index(), 1);
+        assert_eq!(
+            state.selected_entry(&pinned).map(|e| e.id.as_str()),
+            Some("rio.desktop")
+        );
+
+        state.set_selected_index(99, &pinned);
+        assert_eq!(state.selected_index(), 2);
+        assert_eq!(
+            state.selected_entry(&pinned).map(|e| e.id.as_str()),
+            Some("zed.desktop")
+        );
+
+        state.set_query("no-such-application");
+        state.set_selected_index(2, &pinned);
+        assert_eq!(state.selected_index(), 0);
+        assert!(state.selected_entry(&pinned).is_none());
+
+        // 2. handle_app_menu_key focused button Return pass-through vs activation
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Return, false, true),
+            LauncherDisposition::PassThrough
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Return, false, false),
+            LauncherDisposition::ActivateSelected
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Return, true, false),
+            LauncherDisposition::ActivateSelected
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Escape, false, true),
+            LauncherDisposition::Close
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::CtrlF, false, true),
+            LauncherDisposition::FocusSearch
+        );
+
+        // 3. compute_scroll_value_for_row visibility, scroll down/up, and clamping
+        assert_eq!(
+            compute_scroll_value_for_row(100.0, 200.0, 1000.0, 150.0, 40.0),
+            100.0
+        );
+        assert_eq!(
+            compute_scroll_value_for_row(100.0, 200.0, 1000.0, 290.0, 40.0),
+            130.0
+        );
+        assert_eq!(
+            compute_scroll_value_for_row(200.0, 200.0, 1000.0, 120.0, 40.0),
+            120.0
+        );
+        assert_eq!(
+            compute_scroll_value_for_row(0.0, 200.0, 500.0, 480.0, 50.0),
+            300.0
+        );
+        assert_eq!(
+            compute_scroll_value_for_row(50.0, 200.0, 500.0, -20.0, 40.0),
+            0.0
+        );
+        assert_eq!(
+            compute_scroll_value_for_row(40.0, 200.0, 150.0, 20.0, 40.0),
+            0.0
+        );
+
+        // 4. resolve_icon_source for existing absolute file, theme name, nonexistent path, and empty/whitespace
+        let temp_icon = std::env::temp_dir().join(format!(
+            "tycho-launcher-icon-test-{}.png",
+            std::process::id()
+        ));
+        std::fs::write(&temp_icon, b"fake-png").expect("write temp icon");
+        let temp_icon_str = temp_icon.to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_icon_source(&temp_icon_str, "application-x-executable"),
+            IconSource::FilePath(temp_icon.clone())
+        );
+        let _ = std::fs::remove_file(&temp_icon);
+
+        assert_eq!(
+            resolve_icon_source("firefox", "application-x-executable"),
+            IconSource::ThemeName("firefox".to_owned())
+        );
+        assert_eq!(
+            resolve_icon_source(
+                "/nonexistent/path/to/missing-icon.svg",
+                "application-x-executable"
+            ),
+            IconSource::ThemeName("/nonexistent/path/to/missing-icon.svg".to_owned())
+        );
+        assert_eq!(
+            resolve_icon_source("   ", "application-x-executable"),
+            IconSource::ThemeName("application-x-executable".to_owned())
+        );
     }
 }
