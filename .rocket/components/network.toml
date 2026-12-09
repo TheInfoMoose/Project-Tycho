@@ -23,7 +23,6 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
-external_tasks = []
 
 [position]
 col = 4
@@ -32,4 +31,10 @@ row = 4
 [[features]]
 id = "network_f1"
 title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"
-pushed = false
+pushed = true
+external_id = "FEAT-0029"
+
+[[external_tasks]]
+external_id = "FEAT-0029"
+title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"
+status = "complete"

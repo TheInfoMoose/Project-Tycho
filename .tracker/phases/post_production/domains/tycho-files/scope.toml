@@ -3,19 +3,30 @@ id = "tycho-files"
 target = "crates/tycho-files"
 tech_stack = []
 
-[items]
-features = []
-
 [[items.bugs]]
 id = "BUG-0154"
 title = "tycho-files: infinite async reindex loop and lost error preview when selecting an unreadable directory"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T04:52:23Z"
 
 [[items.bugs]]
 id = "BUG-0155"
 title = "tycho-files: prioritize_mounts_for_ui drops network (cifs/nfs/fuse.sshfs), ZFS/virtiofs, and overlay root mounts"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T04:52:24Z"
+
+[[items.bugs]]
+id = "BUG-0160"
+title = "tycho-files: prioritize_mounts_for_ui leaks fuse.portal, fuse.gvfsd-fuse, and nfsd pseudo-mounts into Mounts UI"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T12:05:46Z"
+
+[[items.features]]
+id = "FEAT-0031"
+title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"
+status = "closed"
+severity = "medium"
+created_at = "2026-12-09T11:47:20Z"

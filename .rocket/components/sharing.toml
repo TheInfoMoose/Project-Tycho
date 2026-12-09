@@ -32,7 +32,13 @@ row = 4
 [[features]]
 id = "sharing_f1"
 title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"
-pushed = false
+pushed = true
+external_id = "FEAT-0030"
+
+[[external_tasks]]
+external_id = "FEAT-0030"
+title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0118"

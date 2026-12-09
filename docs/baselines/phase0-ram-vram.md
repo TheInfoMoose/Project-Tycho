@@ -177,3 +177,53 @@ Top 10 user processes by RSS:
 - github-desktop: 181 MiB
 - steamwebhelper: 175 MiB
 - steamwebhelper: 171 MiB
+
+### Capture: cosmic-steam-closed (2026-12-09T11:54:30Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** COSMIC (wayland-1)
+- **RAM Used:** 9483 MiB
+- **Swap Used:** 0 MiB
+- **VRAM Used:** 856 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| cosmic-steam-closed | x86_64 | COSMIC (wayland-1) | 9483 | 0 | 856 | cosmic-comp: 356 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 553 MiB
+- chrome: 477 MiB
+- chrome: 473 MiB
+- language_server: 454 MiB
+- lamco-rdp-serve: 439 MiB
+- chrome: 434 MiB
+- chrome: 397 MiB
+- chrome: 369 MiB
+- cosmic-comp: 356 MiB
+- antigravity: 302 MiB
+
+### Capture: cosmic-steam-open (2026-12-09T11:55:15Z)
+
+- **Arch:** x86_64
+- **Kernel:** 7.2.15-76070215-generic
+- **Session:** COSMIC (wayland-1)
+- **RAM Used:** 9655 MiB
+- **Swap Used:** 4 MiB
+- **VRAM Used:** 1192 MiB
+
+| Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
+|---|---|---|---|---|---|---|---|
+| cosmic-steam-open | x86_64 | COSMIC (wayland-1) | 9655 | 4 | 1192 | cosmic-comp: 356 MiB | kernel 7.2.15-76070215-generic |
+
+Top 10 user processes by RSS:
+- antigravity: 604 MiB
+- steam: 488 MiB
+- chrome: 480 MiB
+- chrome: 478 MiB
+- steamwebhelper: 472 MiB
+- language_server: 454 MiB
+- chrome: 445 MiB
+- lamco-rdp-serve: 439 MiB
+- chrome: 402 MiB
+- steamwebhelper: 373 MiB

@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0023"
 type = "task"
 title = "Research: Network & Audio backend compatibility (impala/iwd vs. NetworkManager & PipeWire)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tui-suite"
 created_at = "2026-11-24T03:08:43Z"
-updated_at = "2026-12-09T04:52:05Z"
+updated_at = "2026-12-09T12:06:23Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "dfe36e5"
+summary = "Closed via neb CLI"

@@ -32,6 +32,6 @@ title = "Optional keyboard-first TUI companion slots with unpinned defaults comp
 status = "complete"
 
 [[external_tasks]]
-external_id = "TASK-0023"
-title = "Research: Network & Audio backend compatibility (impala/iwd vs. NetworkManager & PipeWire)"
+external_id = "BUG-0159"
+title = "tui-suite / novos-manifest: chromium-flags.conf mapped verbatim to Debian /etc/chromium.d/tycho-wayland shell drop-in"
 status = "pending"

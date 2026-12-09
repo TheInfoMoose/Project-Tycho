@@ -1,0 +1,21 @@
+[item]
+id = "FEAT-0030"
+type = "feature"
+title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote desktop slot, SSH/SFTP + optional FTP, declarative SMB folder shares/permissions, and user-confirmed ufw updates via Polkit"
+status = "closed"
+severity = "medium"
+scope_ref = "sharing"
+created_at = "2026-12-09T11:47:19Z"
+updated_at = "2026-12-09T12:06:38Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "dfe36e5"
+summary = "Closed via neb CLI"

@@ -1,0 +1,21 @@
+[item]
+id = "FEAT-0031"
+type = "feature"
+title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"
+status = "closed"
+severity = "medium"
+scope_ref = "tycho-files"
+created_at = "2026-12-09T11:47:20Z"
+updated_at = "2026-12-09T12:06:39Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "dfe36e5"
+summary = "Closed via neb CLI"
