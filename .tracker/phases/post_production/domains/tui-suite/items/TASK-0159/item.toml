@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0159"
 type = "task"
 title = "Fix BUG-0159: ship POSIX sh Debian Chromium drop-in (components/tui-suite/config/chromium-wayland.sh exporting CHROMIUM_FLAGS), remap chromium-flags.conf -> /etc/tycho/chromium-flags.conf & map chromium-wayland.sh -> /etc/chromium.d/tycho-wayland in packaging/novos-manifest.toml, verify sh -n + sh -eu sourcing in tycho-tui-suite-verify.sh, and update components/tui-suite/README.md"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tui-suite"
 created_at = "2026-12-09T12:14:27Z"
-updated_at = "2026-12-09T12:14:27Z"
+updated_at = "2026-12-09T12:19:46Z"
 source_ref = "STEP 5O"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0159@2026-12-09T12:17:32Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "d431f44"
+summary = "STEP 5O: Ship POSIX `sh` Debian Chromium Drop-In & Remap `chromium-flags.conf` (`BUG-0159`) (phased check PASS)"
