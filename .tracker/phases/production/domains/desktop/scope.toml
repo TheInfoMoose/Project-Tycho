@@ -491,7 +491,7 @@ created_at = "2026-12-09T03:30:20Z"
 [[items.tasks]]
 id = "TASK-0151"
 title = "Harden components/tycho-files core & preview: add resolve_start_dir + normalize relative paths in index_miller_columns (BUG-0142), stop inspect_tar_reader after max_entries + 1 & guard build_preview against non-regular special files/FIFOs (BUG-0145), and add is_virtual_filesystem + prioritize_mounts_for_ui (BUG-0147) (TASK-0150)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T04:26:25Z"
 
