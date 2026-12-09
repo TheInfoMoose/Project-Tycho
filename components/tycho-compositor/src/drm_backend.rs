@@ -35,6 +35,33 @@ pub fn should_attempt_vrr_update(
     desired_vrr != actual_vrr && last_attempted != Some(desired_vrr)
 }
 
+/// Page-flip synchronization mode selected for a DRM/KMS scanout submission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FlipMode {
+    /// Standard VBlank-synchronized commit or page-flip.
+    Sync,
+    /// Immediate asynchronous (`DRM_MODE_PAGE_FLIP_ASYNC`) tearing page-flip.
+    Async,
+}
+
+/// Selects whether the next DRM scanout submission may issue an asynchronous
+/// (`DRM_MODE_PAGE_FLIP_ASYNC`) tearing page-flip or must use a synchronous flip.
+///
+/// Modeset commits (`commit_pending == true`, which require `ALLOW_MODESET`) and
+/// driver-rejected configurations (`async_flip_rejected_for_config == true`) always
+/// select [`FlipMode::Sync`].
+pub const fn select_drm_flip_mode(
+    tearing_active: bool,
+    commit_pending: bool,
+    async_flip_rejected_for_config: bool,
+) -> FlipMode {
+    if tearing_active && !commit_pending && !async_flip_rejected_for_config {
+        FlipMode::Async
+    } else {
+        FlipMode::Sync
+    }
+}
+
 /// Candidate hardware display mode reported by a DRM connector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DrmModeCandidate {
@@ -482,6 +509,174 @@ impl ScanoutBufferState {
     }
 }
 
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FlipSubmissionOutcome {
+    mode_used: FlipMode,
+    fell_back_to_sync: bool,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlipSubmitError<E> {
+    NoBuffer,
+    FlipAlreadyPending,
+    DeviceInactive,
+    Failed(E),
+}
+
+/// Pure swapchain buffer retention and async-flip fallback state machine.
+///
+/// Keeps both the currently scanned-out framebuffer (`current_fb`) and any in-flight
+/// synchronous or asynchronous framebuffer (`pending_fb`) alive until `DrmEvent::VBlank`
+/// retires the previous scanout buffer, preventing premature `rmfb` mid-scanout. When a
+/// driver rejects an async page-flip (`EINVAL`), latches `async_flip_rejected_for_config`
+/// and immediately retries the exact same rendered buffer via synchronous page-flip.
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug)]
+struct AsyncFlipBufferLifecycle<B> {
+    current_fb: Option<B>,
+    pending_fb: Option<B>,
+    next_fb: Option<B>,
+    hardware_async_flip_supported: bool,
+    async_flip_rejected_for_config: bool,
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+trait FlipSubmitter<B> {
+    type Error;
+
+    fn on_submitted(&mut self, buffer: &B);
+    fn submit_async(&mut self, buffer: &B) -> Result<(), Self::Error>;
+    fn submit_sync(&mut self, buffer: &B) -> Result<(), Self::Error>;
+    fn is_device_inactive(&self, err: &Self::Error) -> bool;
+    fn on_async_rejected(&mut self, err: &Self::Error);
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+impl<B> AsyncFlipBufferLifecycle<B> {
+    fn new(initial_current_fb: B, hardware_async_flip_supported: bool) -> Self {
+        Self {
+            current_fb: Some(initial_current_fb),
+            pending_fb: None,
+            next_fb: None,
+            hardware_async_flip_supported,
+            async_flip_rejected_for_config: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn async_flip_rejected(&self) -> bool {
+        self.async_flip_rejected_for_config
+    }
+
+    fn effective_tearing_supported(&self) -> bool {
+        self.hardware_async_flip_supported && !self.async_flip_rejected_for_config
+    }
+
+    fn reset_async_rejection(&mut self) {
+        self.async_flip_rejected_for_config = false;
+    }
+
+    fn ensure_next_buffer<E>(&mut self, acquire: impl FnOnce() -> Result<B, E>) -> Result<&B, E> {
+        if self.next_fb.is_none() {
+            let slot = acquire()?;
+            self.next_fb = Some(slot);
+        }
+        // Safe because `self.next_fb` is guaranteed `Some` above.
+        match self.next_fb.as_ref() {
+            Some(slot) => Ok(slot),
+            None => unreachable!("next_fb initialized immediately above"),
+        }
+    }
+
+    fn submit_next_buffer<S: FlipSubmitter<B>>(
+        &mut self,
+        tearing_active: bool,
+        commit_pending: bool,
+        submitter: &mut S,
+    ) -> Result<FlipSubmissionOutcome, FlipSubmitError<S::Error>> {
+        if self.pending_fb.is_some() {
+            return Err(FlipSubmitError::FlipAlreadyPending);
+        }
+        let Some(slot) = self.next_fb.take() else {
+            return Err(FlipSubmitError::NoBuffer);
+        };
+
+        let mode = select_drm_flip_mode(
+            tearing_active && self.hardware_async_flip_supported,
+            commit_pending,
+            self.async_flip_rejected_for_config,
+        );
+
+        match mode {
+            FlipMode::Async => match submitter.submit_async(&slot) {
+                Ok(()) => {
+                    submitter.on_submitted(&slot);
+                    self.pending_fb = Some(slot);
+                    Ok(FlipSubmissionOutcome {
+                        mode_used: FlipMode::Async,
+                        fell_back_to_sync: false,
+                    })
+                }
+                Err(async_err) => {
+                    if submitter.is_device_inactive(&async_err) {
+                        self.next_fb = Some(slot);
+                        return Err(FlipSubmitError::DeviceInactive);
+                    }
+                    submitter.on_async_rejected(&async_err);
+                    self.async_flip_rejected_for_config = true;
+                    match submitter.submit_sync(&slot) {
+                        Ok(()) => {
+                            submitter.on_submitted(&slot);
+                            self.pending_fb = Some(slot);
+                            Ok(FlipSubmissionOutcome {
+                                mode_used: FlipMode::Sync,
+                                fell_back_to_sync: true,
+                            })
+                        }
+                        Err(sync_err) => {
+                            if submitter.is_device_inactive(&sync_err) {
+                                self.next_fb = Some(slot);
+                                Err(FlipSubmitError::DeviceInactive)
+                            } else {
+                                Err(FlipSubmitError::Failed(sync_err))
+                            }
+                        }
+                    }
+                }
+            },
+            FlipMode::Sync => match submitter.submit_sync(&slot) {
+                Ok(()) => {
+                    submitter.on_submitted(&slot);
+                    self.pending_fb = Some(slot);
+                    Ok(FlipSubmissionOutcome {
+                        mode_used: FlipMode::Sync,
+                        fell_back_to_sync: false,
+                    })
+                }
+                Err(sync_err) => {
+                    if submitter.is_device_inactive(&sync_err) {
+                        self.next_fb = Some(slot);
+                        Err(FlipSubmitError::DeviceInactive)
+                    } else {
+                        Err(FlipSubmitError::Failed(sync_err))
+                    }
+                }
+            },
+        }
+    }
+
+    fn on_vblank(&mut self) -> bool {
+        if let Some(pending) = self.pending_fb.take() {
+            self.current_fb = Some(pending);
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Pure state coordinator for KMS scanout gating across VBlank page-flips,
 /// `libseat` VT switches (`PauseSession` / `ActivateSession`), `udev` hotplug
 /// events, and transient render/flip failures.
@@ -589,8 +784,13 @@ impl DrmScanoutTracker {
         }
     }
 
+    #[cfg(test)]
     const fn vblank_period(&self) -> std::time::Duration {
         self.pacer.vblank_period()
+    }
+
+    const fn frame_callback_interval(&self, tearing_active: bool) -> std::time::Duration {
+        self.pacer.frame_callback_interval(tearing_active)
     }
 
     fn screencopy_dispatch(&self, flip_damaged: bool, has_immediate: bool) -> Option<bool> {
@@ -677,12 +877,14 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
     use calloop::generic::Generic;
     use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
-    use smithay::backend::allocator::dmabuf::Dmabuf;
-    use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-    use smithay::backend::allocator::Fourcc;
+    use smithay::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
+    use smithay::backend::allocator::format::get_opaque;
+    use smithay::backend::allocator::gbm::{GbmAllocator, GbmBuffer, GbmBufferFlags, GbmDevice};
+    use smithay::backend::allocator::{Format, Fourcc, Modifier, Slot, Swapchain};
+    use smithay::backend::drm::gbm::{framebuffer_from_bo, GbmFramebuffer};
     use smithay::backend::drm::{
-        DrmDevice, DrmDeviceFd, DrmError, DrmEvent, GbmBufferedSurface, GbmBufferedSurfaceError,
-        VrrSupport,
+        DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmSurface, GbmBufferedSurfaceError,
+        PlaneConfig, PlaneDamageClips, PlaneState, VrrSupport,
     };
     use smithay::backend::egl::{EGLContext, EGLDisplay};
     use smithay::backend::input::{
@@ -699,13 +901,15 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::desktop::utils::send_frames_surface_tree;
     use smithay::input::pointer::CursorImageStatus;
     use smithay::output::{Mode as SmithayOutputMode, Output};
+    use smithay::reexports::drm::control::atomic::AtomicModeReq;
     use smithay::reexports::drm::control::{
-        connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
+        connector, crtc, plane, property, AtomicCommitFlags, Device as ControlDevice,
+        Mode as DrmControlMode, ModeTypeFlags, PageFlipFlags,
     };
     use smithay::reexports::drm::{Device as DrmBasicDevice, DriverCapability};
     use smithay::reexports::input::{Device as LibinputDevice, Libinput};
     use smithay::reexports::rustix::fs::OFlags;
-    use smithay::utils::{DeviceFd, Logical, Size};
+    use smithay::utils::{DeviceFd, Logical, Physical, Rectangle, Size, Transform};
 
     use crate::output_config::arrange_outputs;
     use crate::state::{init_headless_compositor, HeadlessBootstrap};
@@ -918,17 +1122,433 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         fallback.ok_or(DrmBackendError::NoConnectedOutput)
     }
 
-    type ScanoutSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>;
+    fn find_plane_property_handle(
+        dev: &impl ControlDevice,
+        plane_handle: plane::Handle,
+        name: &str,
+    ) -> Option<property::Handle> {
+        let props = dev.get_properties(plane_handle).ok()?;
+        let (ids, _) = props.as_props_and_values();
+        for &id in ids {
+            let Ok(info) = dev.get_property(id) else {
+                continue;
+            };
+            if info.name().to_str() == Ok(name) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    enum SubmitIoOrDrmError {
+        AsyncIo(std::io::Error),
+        SyncDrm(DrmError),
+    }
+
+    type FormatInitOk = (Slot<GbmBuffer>, Swapchain<GbmAllocator<DrmDeviceFd>>, bool);
+    type FormatInitErr = (
+        GbmAllocator<DrmDeviceFd>,
+        GbmBufferedSurfaceError<std::io::Error>,
+    );
+
+    struct DrmFlipSubmitter<'a> {
+        swapchain: &'a mut Swapchain<GbmAllocator<DrmDeviceFd>>,
+        drm: &'a DrmSurface,
+        primary_fb_id_prop: Option<property::Handle>,
+        damage: Option<Vec<Rectangle<i32, Physical>>>,
+        connector_name: &'a str,
+    }
+
+    impl FlipSubmitter<Slot<GbmBuffer>> for DrmFlipSubmitter<'_> {
+        type Error = SubmitIoOrDrmError;
+
+        fn on_submitted(&mut self, slot: &Slot<GbmBuffer>) {
+            self.swapchain.submitted(slot);
+        }
+
+        fn submit_async(&mut self, slot: &Slot<GbmBuffer>) -> Result<(), Self::Error> {
+            let fb_handle = *slot
+                .userdata()
+                .get::<GbmFramebuffer>()
+                .ok_or_else(|| {
+                    SubmitIoOrDrmError::AsyncIo(std::io::Error::other(
+                        "missing cached GbmFramebuffer on swapchain slot",
+                    ))
+                })?
+                .as_ref();
+            if self.drm.is_legacy() {
+                ControlDevice::page_flip(
+                    self.drm,
+                    self.drm.crtc(),
+                    fb_handle,
+                    PageFlipFlags::EVENT | PageFlipFlags::ASYNC,
+                    None,
+                )
+                .map_err(SubmitIoOrDrmError::AsyncIo)
+            } else {
+                let Some(fb_id_prop) = self.primary_fb_id_prop else {
+                    return Err(SubmitIoOrDrmError::AsyncIo(std::io::Error::new(
+                        std::io::ErrorKind::Unsupported,
+                        "primary plane missing FB_ID property",
+                    )));
+                };
+                // Linux atomic KMS rejects PAGE_FLIP_ASYNC if any property other than
+                // the primary plane's FB_ID changes.
+                let mut req = AtomicModeReq::new();
+                req.add_property(
+                    self.drm.plane(),
+                    fb_id_prop,
+                    property::Value::Framebuffer(Some(fb_handle)),
+                );
+                ControlDevice::atomic_commit(
+                    self.drm,
+                    AtomicCommitFlags::PAGE_FLIP_EVENT
+                        | AtomicCommitFlags::PAGE_FLIP_ASYNC
+                        | AtomicCommitFlags::NONBLOCK,
+                    req,
+                )
+                .map_err(SubmitIoOrDrmError::AsyncIo)
+            }
+        }
+
+        fn submit_sync(&mut self, slot: &Slot<GbmBuffer>) -> Result<(), Self::Error> {
+            let fb_handle = *slot
+                .userdata()
+                .get::<GbmFramebuffer>()
+                .ok_or(SubmitIoOrDrmError::SyncDrm(DrmError::DeviceInactive))?
+                .as_ref();
+            let mode = self.drm.pending_mode();
+            let src =
+                Rectangle::from_size((i32::from(mode.size().0), i32::from(mode.size().1)).into())
+                    .to_f64();
+            let dst =
+                Rectangle::from_size((i32::from(mode.size().0), i32::from(mode.size().1)).into());
+            let damage_clips = self.damage.as_ref().and_then(|rects| {
+                PlaneDamageClips::from_damage(self.drm.device_fd(), src, dst, rects.clone())
+                    .ok()
+                    .flatten()
+            });
+            let plane_state = PlaneState {
+                handle: self.drm.plane(),
+                config: Some(PlaneConfig {
+                    src,
+                    dst,
+                    transform: Transform::Normal,
+                    alpha: 1.0,
+                    damage_clips: damage_clips.as_ref().map(|d| d.blob()),
+                    fb: fb_handle,
+                    fence: None,
+                }),
+            };
+            if self.drm.commit_pending() {
+                self.drm
+                    .commit([plane_state], true)
+                    .map_err(SubmitIoOrDrmError::SyncDrm)
+            } else {
+                self.drm
+                    .page_flip([plane_state], true)
+                    .map_err(SubmitIoOrDrmError::SyncDrm)
+            }
+        }
+
+        fn is_device_inactive(&self, err: &Self::Error) -> bool {
+            matches!(err, SubmitIoOrDrmError::SyncDrm(DrmError::DeviceInactive))
+        }
+
+        fn on_async_rejected(&mut self, err: &Self::Error) {
+            if let SubmitIoOrDrmError::AsyncIo(io_err) = err {
+                tracing::warn!(
+                    connector = %self.connector_name,
+                    error = %io_err,
+                    "DRM driver rejected async page-flip; latching synchronous fallback for current scanout config"
+                );
+            }
+        }
+    }
+
+    /// Direct `DrmSurface` + `Swapchain<GbmAllocator<DrmDeviceFd>>` scanout wrapper that
+    /// caches a [`GbmFramebuffer`] per swapchain slot and supports both synchronous commits
+    /// and real kernel `DRM_MODE_PAGE_FLIP_ASYNC` (legacy and atomic `FB_ID`-only) flips
+    /// with automatic synchronous fallback on driver rejection (`EINVAL`).
+    struct AsyncGbmScanoutSurface {
+        lifecycle: AsyncFlipBufferLifecycle<Slot<GbmBuffer>>,
+        swapchain: Swapchain<GbmAllocator<DrmDeviceFd>>,
+        drm: DrmSurface,
+        is_opaque: bool,
+        primary_fb_id_prop: Option<property::Handle>,
+    }
+
+    impl AsyncGbmScanoutSurface {
+        fn new(
+            drm: DrmSurface,
+            mut allocator: GbmAllocator<DrmDeviceFd>,
+            color_formats: &[Fourcc],
+            renderer_formats: impl IntoIterator<Item = Format>,
+            hardware_async_flip_supported: bool,
+        ) -> Result<Self, GbmBufferedSurfaceError<std::io::Error>> {
+            let renderer_formats: Vec<Format> = renderer_formats.into_iter().collect();
+            let mut last_err: Option<GbmBufferedSurfaceError<std::io::Error>> = None;
+
+            for &code in color_formats {
+                match Self::try_init_format(&drm, allocator, &renderer_formats, code) {
+                    Ok((initial_slot, swapchain, is_opaque)) => {
+                        let primary_fb_id_prop = if drm.is_legacy() {
+                            None
+                        } else {
+                            find_plane_property_handle(&drm, drm.plane(), "FB_ID")
+                        };
+                        let effective_hw_async = hardware_async_flip_supported
+                            && (drm.is_legacy() || primary_fb_id_prop.is_some());
+                        return Ok(Self {
+                            lifecycle: AsyncFlipBufferLifecycle::new(
+                                initial_slot,
+                                effective_hw_async,
+                            ),
+                            swapchain,
+                            drm,
+                            is_opaque,
+                            primary_fb_id_prop,
+                        });
+                    }
+                    Err((returned_alloc, err)) => {
+                        allocator = returned_alloc;
+                        last_err = Some(err);
+                    }
+                }
+            }
+
+            Err(last_err.unwrap_or(GbmBufferedSurfaceError::NoSupportedPlaneFormat))
+        }
+
+        fn try_init_format(
+            drm: &DrmSurface,
+            allocator: GbmAllocator<DrmDeviceFd>,
+            renderer_formats: &[Format],
+            code: Fourcc,
+        ) -> Result<FormatInitOk, FormatInitErr> {
+            let opaque_code = get_opaque(code).unwrap_or(code);
+            let mut plane_formats: Vec<Format> = Vec::new();
+            for &fmt in drm.plane_info().formats.iter() {
+                if (fmt.code == code || fmt.code == opaque_code) && !plane_formats.contains(&fmt) {
+                    plane_formats.push(fmt);
+                }
+            }
+            if plane_formats.is_empty() {
+                return Err((allocator, GbmBufferedSurfaceError::NoSupportedPlaneFormat));
+            }
+
+            let matching_renderer: Vec<Format> = renderer_formats
+                .iter()
+                .copied()
+                .filter(|fmt| fmt.code == code)
+                .collect();
+            if matching_renderer.is_empty() {
+                return Err((
+                    allocator,
+                    GbmBufferedSurfaceError::NoSupportedRendererFormat,
+                ));
+            }
+
+            let modifiers: Vec<Modifier> = if (plane_formats.len() == 1
+                && plane_formats[0].modifier == Modifier::Invalid
+                && matching_renderer
+                    .iter()
+                    .all(|fmt| fmt.modifier != Modifier::Invalid)
+                && matching_renderer
+                    .iter()
+                    .any(|fmt| fmt.modifier == Modifier::Linear))
+                || (matching_renderer.len() == 1
+                    && matching_renderer[0].modifier == Modifier::Invalid
+                    && plane_formats
+                        .iter()
+                        .all(|fmt| fmt.modifier != Modifier::Invalid)
+                    && plane_formats
+                        .iter()
+                        .any(|fmt| fmt.modifier == Modifier::Linear))
+            {
+                vec![Modifier::Invalid]
+            } else {
+                let mut intersected = Vec::new();
+                for fmt in &plane_formats {
+                    if matching_renderer
+                        .iter()
+                        .any(|rf| rf.modifier == fmt.modifier)
+                        && !intersected.contains(&fmt.modifier)
+                    {
+                        intersected.push(fmt.modifier);
+                    }
+                }
+                intersected
+            };
+
+            let mode = drm.pending_mode();
+            let mut swapchain = Swapchain::new(
+                allocator,
+                u32::from(mode.size().0),
+                u32::from(mode.size().1),
+                code,
+                modifiers,
+            );
+
+            let buffer = match swapchain.acquire() {
+                Ok(Some(slot)) => slot,
+                Ok(None) => {
+                    return Err((
+                        swapchain.allocator,
+                        GbmBufferedSurfaceError::NoFreeSlotsError,
+                    ));
+                }
+                Err(err) => {
+                    return Err((swapchain.allocator, GbmBufferedSurfaceError::GbmError(err)));
+                }
+            };
+
+            let use_opaque = !plane_formats.iter().any(|fmt| fmt.code == code);
+            let fb = match framebuffer_from_bo(drm.device_fd(), &buffer, use_opaque) {
+                Ok(fb) => fb,
+                Err(err) => {
+                    return Err((
+                        swapchain.allocator,
+                        GbmBufferedSurfaceError::DrmError(err.into()),
+                    ));
+                }
+            };
+            if let Err(err) = buffer.export() {
+                return Err((swapchain.allocator, err.into()));
+            }
+            let fb_handle = *fb.as_ref();
+            buffer.userdata().insert_if_missing(|| fb);
+
+            let plane_state = PlaneState {
+                handle: drm.plane(),
+                config: Some(PlaneConfig {
+                    src: Rectangle::from_size(
+                        (i32::from(mode.size().0), i32::from(mode.size().1)).into(),
+                    )
+                    .to_f64(),
+                    dst: Rectangle::from_size(
+                        (i32::from(mode.size().0), i32::from(mode.size().1)).into(),
+                    ),
+                    alpha: 1.0,
+                    transform: Transform::Normal,
+                    damage_clips: None,
+                    fb: fb_handle,
+                    fence: None,
+                }),
+            };
+
+            match drm.test_state([plane_state], true) {
+                Ok(()) => Ok((buffer, swapchain, use_opaque)),
+                Err(err) => Err((swapchain.allocator, err.into())),
+            }
+        }
+
+        fn next_buffer(&mut self) -> Result<(Dmabuf, u8), GbmBufferedSurfaceError<std::io::Error>> {
+            if !self.drm.is_active() {
+                return Err(GbmBufferedSurfaceError::DrmError(DrmError::DeviceInactive));
+            }
+            let swapchain = &mut self.swapchain;
+            let drm = &self.drm;
+            let is_opaque = self.is_opaque;
+            let slot = self.lifecycle.ensure_next_buffer(
+                || -> Result<Slot<GbmBuffer>, GbmBufferedSurfaceError<std::io::Error>> {
+                    let slot = swapchain
+                        .acquire()
+                        .map_err(GbmBufferedSurfaceError::GbmError)?
+                        .ok_or(GbmBufferedSurfaceError::NoFreeSlotsError)?;
+                    if slot.userdata().get::<GbmFramebuffer>().is_none() {
+                        let fb = framebuffer_from_bo(drm.device_fd(), &slot, is_opaque)
+                            .map_err(|err| GbmBufferedSurfaceError::DrmError(err.into()))?;
+                        slot.userdata().insert_if_missing(|| fb);
+                    }
+                    Ok(slot)
+                },
+            )?;
+            Ok((slot.export()?, slot.age()))
+        }
+
+        fn queue_buffer_with_tearing(
+            &mut self,
+            damage: Option<Vec<Rectangle<i32, Physical>>>,
+            tearing_active: bool,
+            connector_name: &str,
+        ) -> Result<FlipSubmissionOutcome, GbmBufferedSurfaceError<std::io::Error>> {
+            if !self.drm.is_active() {
+                return Err(GbmBufferedSurfaceError::DrmError(DrmError::DeviceInactive));
+            }
+            let commit_pending = self.drm.commit_pending();
+            let mut submitter = DrmFlipSubmitter {
+                swapchain: &mut self.swapchain,
+                drm: &self.drm,
+                primary_fb_id_prop: self.primary_fb_id_prop,
+                damage,
+                connector_name,
+            };
+
+            let result =
+                self.lifecycle
+                    .submit_next_buffer(tearing_active, commit_pending, &mut submitter);
+
+            match result {
+                Ok(outcome) => Ok(outcome),
+                Err(FlipSubmitError::NoBuffer) => Err(GbmBufferedSurfaceError::NoBuffer),
+                Err(FlipSubmitError::FlipAlreadyPending) => {
+                    Err(GbmBufferedSurfaceError::NoFreeSlotsError)
+                }
+                Err(FlipSubmitError::DeviceInactive) => {
+                    Err(GbmBufferedSurfaceError::DrmError(DrmError::DeviceInactive))
+                }
+                Err(FlipSubmitError::Failed(SubmitIoOrDrmError::SyncDrm(err))) => {
+                    Err(GbmBufferedSurfaceError::DrmError(err))
+                }
+                Err(FlipSubmitError::Failed(SubmitIoOrDrmError::AsyncIo(err))) => {
+                    Err(GbmBufferedSurfaceError::GbmError(err))
+                }
+            }
+        }
+
+        fn frame_submitted(&mut self) -> Result<(), GbmBufferedSurfaceError<std::io::Error>> {
+            let _ = self.lifecycle.on_vblank();
+            Ok(())
+        }
+
+        fn reset_buffers(&mut self) {
+            self.swapchain.reset_buffers();
+        }
+
+        fn surface(&self) -> &DrmSurface {
+            &self.drm
+        }
+
+        fn vrr_supported(&self, conn: connector::Handle) -> Result<VrrSupport, DrmError> {
+            self.drm.vrr_supported(conn)
+        }
+
+        fn vrr_enabled(&self) -> bool {
+            self.drm.vrr_enabled()
+        }
+
+        fn use_vrr(&self, vrr: bool) -> Result<(), DrmError> {
+            self.drm.use_vrr(vrr)
+        }
+
+        fn effective_tearing_supported(&self) -> bool {
+            self.lifecycle.effective_tearing_supported()
+        }
+
+        fn reset_async_rejection(&mut self) {
+            self.lifecycle.reset_async_rejection();
+        }
+    }
 
     struct ActiveScanout {
-        gbm_surface: ScanoutSurface,
+        gbm_surface: AsyncGbmScanoutSurface,
         buffer_state: ScanoutBufferState,
         connector: connector::Handle,
         connector_name: String,
         crtc: crtc::Handle,
         drm_mode: DrmControlMode,
         vrr_support: VrrSupportState,
-        async_flip_supported: bool,
         last_attempted_vrr: Option<bool>,
     }
 
@@ -947,12 +1567,12 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         fn clear_pending_frame(&mut self) -> Result<(), Self::FrameError> {
             self.gbm_surface
                 .frame_submitted()
-                .map(|_| ())
                 .map_err(|err| err.to_string())
         }
 
         fn reset_swapchain_buffers(&mut self) {
             self.gbm_surface.reset_buffers();
+            self.gbm_surface.reset_async_rejection();
             self.buffer_state.reset();
             self.last_attempted_vrr = None;
         }
@@ -967,12 +1587,19 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         let drm_surface = drm
             .create_surface(selected.crtc, selected.drm_mode, &[selected.connector])
             .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
+        let async_cap = if drm_surface.is_legacy() {
+            DriverCapability::ASyncPageFlip
+        } else {
+            DriverCapability::AtomicASyncPageFlip
+        };
+        let hardware_async_flip_supported =
+            matches!(DrmBasicDevice::get_driver_capability(drm, async_cap), Ok(v) if v != 0);
         let allocator = GbmAllocator::new(
             gbm_device.clone(),
             GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
         );
         let renderer_formats = Bind::<Dmabuf>::supported_formats(renderer).unwrap_or_default();
-        let gbm_surface = GbmBufferedSurface::new(
+        let gbm_surface = AsyncGbmScanoutSurface::new(
             drm_surface,
             allocator,
             &[
@@ -982,6 +1609,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 Fourcc::Xrgb8888,
             ],
             renderer_formats,
+            hardware_async_flip_supported,
         )
         .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
 
@@ -990,13 +1618,6 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             Ok(VrrSupport::RequiresModeset) => VrrSupportState::RequiresModeset,
             Ok(VrrSupport::NotSupported) | Err(_) => VrrSupportState::NotSupported,
         };
-        let async_cap = if gbm_surface.surface().is_legacy() {
-            DriverCapability::ASyncPageFlip
-        } else {
-            DriverCapability::AtomicASyncPageFlip
-        };
-        let async_flip_supported =
-            matches!(DrmBasicDevice::get_driver_capability(drm, async_cap), Ok(v) if v != 0);
 
         Ok(ActiveScanout {
             gbm_surface,
@@ -1006,7 +1627,6 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             crtc: selected.crtc,
             drm_mode: selected.drm_mode,
             vrr_support,
-            async_flip_supported,
             last_attempted_vrr: None,
         })
     }
@@ -1059,7 +1679,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         &initial_scanout.connector_name,
         initial_scanout.vrr_support,
         initial_scanout.gbm_surface.vrr_enabled(),
-        initial_scanout.async_flip_supported,
+        initial_scanout.gbm_surface.effective_tearing_supported(),
     );
 
     if config.enable_xwayland {
@@ -1135,6 +1755,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     Ok(()) => {
                         vrr_changed = true;
                         scanout.last_attempted_vrr = None;
+                        scanout.gbm_surface.reset_async_rejection();
                     }
                     Err(err) => {
                         tracing::warn!(
@@ -1149,7 +1770,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             let actual_vrr = scanout.gbm_surface.vrr_enabled();
             let connector_name = scanout.connector_name.clone();
             let vrr_support = scanout.vrr_support;
-            let async_flip_supported = scanout.async_flip_supported;
+            let async_flip_supported = scanout.gbm_surface.effective_tearing_supported();
 
             self.bootstrap.state.update_output_hardware_caps(
                 connector_name,
@@ -1188,6 +1809,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                         match active.gbm_surface.surface().reset_state() {
                                             Ok(()) => {
                                                 active.last_attempted_vrr = None;
+                                                active.gbm_surface.reset_async_rejection();
                                                 true
                                             }
                                             Err(err) => {
@@ -1314,17 +1936,38 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 .as_ref()
                 .is_some_and(|rects| !rects.is_empty());
             let was_modeset_commit = scanout.gbm_surface.surface().commit_pending();
-            match scanout.gbm_surface.queue_buffer(None, render_damage, ()) {
-                Ok(()) => {
+            let tearing_active = self.bootstrap.state.should_tear_next_frame(
+                self.bootstrap.state.output_display_state().allow_tearing,
+                scanout.gbm_surface.effective_tearing_supported(),
+            );
+            let connector_name = scanout.connector_name.clone();
+            let vrr_support = scanout.vrr_support;
+            let actual_vrr = scanout.gbm_surface.vrr_enabled();
+            match scanout.gbm_surface.queue_buffer_with_tearing(
+                render_damage,
+                tearing_active,
+                &connector_name,
+            ) {
+                Ok(outcome) => {
                     scanout
                         .buffer_state
                         .on_queue_buffer_result(QueueBufferOutcome::Queued);
+                    if outcome.fell_back_to_sync {
+                        self.bootstrap.state.update_output_hardware_caps(
+                            &connector_name,
+                            vrr_support,
+                            actual_vrr,
+                            false,
+                        );
+                    }
                     let _ = self.bootstrap.state.take_needs_redraw();
                     let _ = self.tracker.on_flip_queued();
                     let _ = self.bootstrap.state.confirm_pending_session_lock();
 
                     let elapsed = self.bootstrap.state.start_time.elapsed();
-                    let refresh_interval = Some(self.tracker.vblank_period());
+                    let used_async_flip = outcome.mode_used == FlipMode::Async;
+                    let refresh_interval =
+                        Some(self.tracker.frame_callback_interval(used_async_flip));
                     let output = self.bootstrap.state.output.clone();
                     if self.bootstrap.state.is_session_locked() {
                         if let Some(lock_surface) = self.bootstrap.state.active_lock_surface() {
@@ -2207,5 +2850,272 @@ mod tests {
         assert!(!should_attempt_vrr_update(false, true, Some(false)));
         assert!(!should_attempt_vrr_update(true, true, None));
         assert!(!should_attempt_vrr_update(false, false, Some(true)));
+    }
+
+    #[test]
+    fn select_drm_flip_mode_requires_tearing_no_modeset_and_unlatched_driver() {
+        for tearing_active in [false, true] {
+            for commit_pending in [false, true] {
+                for async_flip_rejected_for_config in [false, true] {
+                    let expected =
+                        if tearing_active && !commit_pending && !async_flip_rejected_for_config {
+                            FlipMode::Async
+                        } else {
+                            FlipMode::Sync
+                        };
+                    assert_eq!(
+                        select_drm_flip_mode(
+                            tearing_active,
+                            commit_pending,
+                            async_flip_rejected_for_config
+                        ),
+                        expected,
+                        "mismatch for tearing_active={tearing_active}, commit_pending={commit_pending}, rejected={async_flip_rejected_for_config}"
+                    );
+                }
+            }
+        }
+
+        // Verify driver EINVAL latch reverts selection to Sync until scanout reconfigure resets it.
+        struct EinvalSubmitter;
+        impl FlipSubmitter<u32> for EinvalSubmitter {
+            type Error = &'static str;
+
+            fn on_submitted(&mut self, _buffer: &u32) {}
+            fn submit_async(&mut self, _buffer: &u32) -> Result<(), Self::Error> {
+                Err("EINVAL")
+            }
+            fn submit_sync(&mut self, _buffer: &u32) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn is_device_inactive(&self, _err: &Self::Error) -> bool {
+                false
+            }
+            fn on_async_rejected(&mut self, _err: &Self::Error) {}
+        }
+
+        let mut lifecycle = AsyncFlipBufferLifecycle::new(0_u32, true);
+        assert_eq!(
+            select_drm_flip_mode(true, false, lifecycle.async_flip_rejected()),
+            FlipMode::Async
+        );
+        let _ = lifecycle.ensure_next_buffer(|| Ok::<_, ()>(1_u32));
+        let outcome = lifecycle
+            .submit_next_buffer(true, false, &mut EinvalSubmitter)
+            .expect("EINVAL async flip must fall back to sync");
+        assert_eq!(outcome.mode_used, FlipMode::Sync);
+        assert!(outcome.fell_back_to_sync);
+        assert!(lifecycle.async_flip_rejected());
+        assert_eq!(
+            select_drm_flip_mode(true, false, lifecycle.async_flip_rejected()),
+            FlipMode::Sync
+        );
+
+        // Scanout reconfigure / modeset resets the latch so Async can be selected again.
+        lifecycle.reset_async_rejection();
+        assert!(!lifecycle.async_flip_rejected());
+        assert_eq!(
+            select_drm_flip_mode(true, false, lifecycle.async_flip_rejected()),
+            FlipMode::Async
+        );
+
+        // FramePacer / DrmScanoutTracker imposes zero VBlank timer delay when ready and hints
+        // Duration::ZERO on async-flipped frames vs vblank_period() on sync frames.
+        let tracker = DrmScanoutTracker::new(120_000, true);
+        assert_eq!(tracker.frame_callback_interval(true), Duration::ZERO);
+        assert_eq!(
+            tracker.frame_callback_interval(false),
+            tracker.vblank_period()
+        );
+        assert_eq!(
+            tracker.next_dispatch_timeout(true, Duration::from_millis(16)),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn async_flip_buffer_lifecycle_retains_in_flight_fb_until_vblank_and_falls_back_on_einval() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        #[derive(Debug)]
+        struct TrackedFb {
+            id: u32,
+            live_count: Rc<Cell<usize>>,
+            dropped_ids: Rc<RefCell<Vec<u32>>>,
+        }
+
+        impl TrackedFb {
+            fn new(
+                id: u32,
+                live_count: &Rc<Cell<usize>>,
+                dropped_ids: &Rc<RefCell<Vec<u32>>>,
+            ) -> Self {
+                live_count.set(live_count.get() + 1);
+                Self {
+                    id,
+                    live_count: Rc::clone(live_count),
+                    dropped_ids: Rc::clone(dropped_ids),
+                }
+            }
+        }
+
+        impl Drop for TrackedFb {
+            fn drop(&mut self) {
+                self.live_count.set(self.live_count.get() - 1);
+                self.dropped_ids.borrow_mut().push(self.id);
+            }
+        }
+
+        #[derive(Default)]
+        struct MockFlipSubmitter {
+            fail_async_with: Option<&'static str>,
+            panic_on_async: bool,
+            panic_on_submit: bool,
+            async_seen: Vec<u32>,
+            sync_seen: Vec<u32>,
+            submitted_seen: Vec<u32>,
+            rejected_warnings: usize,
+        }
+
+        impl FlipSubmitter<TrackedFb> for MockFlipSubmitter {
+            type Error = &'static str;
+
+            fn on_submitted(&mut self, fb: &TrackedFb) {
+                assert!(
+                    !self.panic_on_submit,
+                    "must not submit while flip is pending"
+                );
+                self.submitted_seen.push(fb.id);
+            }
+
+            fn submit_async(&mut self, fb: &TrackedFb) -> Result<(), Self::Error> {
+                assert!(
+                    !self.panic_on_async,
+                    "latched fallback must not retry async flip before reconfigure"
+                );
+                self.async_seen.push(fb.id);
+                if let Some(err) = self.fail_async_with {
+                    Err(err)
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn submit_sync(&mut self, fb: &TrackedFb) -> Result<(), Self::Error> {
+                self.sync_seen.push(fb.id);
+                Ok(())
+            }
+
+            fn is_device_inactive(&self, _err: &Self::Error) -> bool {
+                false
+            }
+
+            fn on_async_rejected(&mut self, _err: &Self::Error) {
+                self.rejected_warnings += 1;
+            }
+        }
+
+        let live_count = Rc::new(Cell::new(0_usize));
+        let dropped_ids = Rc::new(RefCell::new(Vec::<u32>::new()));
+
+        let mut lifecycle =
+            AsyncFlipBufferLifecycle::new(TrackedFb::new(0, &live_count, &dropped_ids), true);
+        assert!(lifecycle.effective_tearing_supported());
+        assert_eq!(live_count.get(), 1);
+
+        // 1. Async -> VBlank -> Sync -> VBlank: retain both current_fb and pending_fb until VBlank.
+        let mut submitter = MockFlipSubmitter::default();
+
+        let _ = lifecycle
+            .ensure_next_buffer(|| Ok::<_, ()>(TrackedFb::new(1, &live_count, &dropped_ids)));
+        assert_eq!(live_count.get(), 2);
+
+        let async_res = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("async flip must succeed");
+        assert_eq!(async_res.mode_used, FlipMode::Async);
+        assert!(!async_res.fell_back_to_sync);
+        assert_eq!(submitter.async_seen, vec![1]);
+        assert!(submitter.sync_seen.is_empty());
+        assert_eq!(submitter.submitted_seen, vec![1]);
+        // Both initial fb(0) and in-flight async fb(1) remain alive until VBlank retires fb(0).
+        assert_eq!(live_count.get(), 2);
+        assert!(dropped_ids.borrow().is_empty());
+
+        // Attempting a second flip while fb(1) is still in flight must fail without taking next_fb.
+        let _ = lifecycle
+            .ensure_next_buffer(|| Ok::<_, ()>(TrackedFb::new(2, &live_count, &dropped_ids)));
+        submitter.panic_on_submit = true;
+        let busy_err = lifecycle.submit_next_buffer(true, false, &mut submitter);
+        submitter.panic_on_submit = false;
+        assert_eq!(busy_err, Err(FlipSubmitError::FlipAlreadyPending));
+        assert_eq!(live_count.get(), 3);
+
+        // VBlank retires fb(0) and promotes fb(1) to current_fb.
+        assert!(lifecycle.on_vblank());
+        assert_eq!(*dropped_ids.borrow(), vec![0]);
+        assert_eq!(live_count.get(), 2);
+
+        // Next frame switches cleanly back to Sync using the already-cached fb(2) (zero double-take).
+        let sync_res = lifecycle
+            .submit_next_buffer(false, false, &mut submitter)
+            .expect("sync flip after async VBlank must succeed");
+        assert_eq!(sync_res.mode_used, FlipMode::Sync);
+        assert!(!sync_res.fell_back_to_sync);
+        assert_eq!(submitter.sync_seen, vec![2]);
+        assert_eq!(submitter.submitted_seen, vec![1, 2]);
+        assert_eq!(live_count.get(), 2);
+
+        assert!(lifecycle.on_vblank());
+        assert_eq!(*dropped_ids.borrow(), vec![0, 1]);
+        assert_eq!(live_count.get(), 1);
+
+        // 2. Async (EINVAL) -> immediate Sync retry on the exact same buffer -> VBlank.
+        let _ = lifecycle
+            .ensure_next_buffer(|| Ok::<_, ()>(TrackedFb::new(3, &live_count, &dropped_ids)));
+        submitter.fail_async_with = Some("EINVAL");
+        let fallback_res = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("EINVAL async flip must retry the same buffer synchronously");
+        submitter.fail_async_with = None;
+        assert_eq!(fallback_res.mode_used, FlipMode::Sync);
+        assert!(fallback_res.fell_back_to_sync);
+        assert_eq!(submitter.rejected_warnings, 1);
+        assert_eq!(submitter.async_seen, vec![1, 3]);
+        assert_eq!(submitter.sync_seen, vec![2, 3]);
+        assert_eq!(submitter.submitted_seen, vec![1, 2, 3]);
+        assert!(lifecycle.async_flip_rejected());
+        assert!(
+            !lifecycle.effective_tearing_supported(),
+            "tearing_supported must become false after EINVAL fallback latch"
+        );
+        // Both fb(2) and retrying fb(3) stay alive until VBlank.
+        assert_eq!(live_count.get(), 2);
+        assert_eq!(*dropped_ids.borrow(), vec![0, 1]);
+
+        assert!(lifecycle.on_vblank());
+        assert_eq!(*dropped_ids.borrow(), vec![0, 1, 2]);
+        assert_eq!(live_count.get(), 1);
+
+        // Subsequent tearing_active frame skips async ioctl completely while latched.
+        let _ = lifecycle
+            .ensure_next_buffer(|| Ok::<_, ()>(TrackedFb::new(4, &live_count, &dropped_ids)));
+        submitter.panic_on_async = true;
+        let latched_res = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("latched sync flip must succeed");
+        submitter.panic_on_async = false;
+        assert_eq!(latched_res.mode_used, FlipMode::Sync);
+        assert!(!latched_res.fell_back_to_sync);
+        assert_eq!(submitter.sync_seen, vec![2, 3, 4]);
+        assert_eq!(submitter.submitted_seen, vec![1, 2, 3, 4]);
+        assert!(lifecycle.on_vblank());
+        assert_eq!(*dropped_ids.borrow(), vec![0, 1, 2, 3]);
+
+        // Dropping the lifecycle releases the final current_fb with zero buffer leaks.
+        drop(lifecycle);
+        assert_eq!(live_count.get(), 0);
+        assert_eq!(*dropped_ids.borrow(), vec![0, 1, 2, 3, 4]);
     }
 }

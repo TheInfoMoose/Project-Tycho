@@ -311,6 +311,19 @@ impl FramePacer {
         Duration::from_nanos(self.vblank_period_ns)
     }
 
+    /// Returns the Wayland frame-callback refresh interval hint for the next presentation.
+    ///
+    /// When an asynchronous (`DRM_MODE_PAGE_FLIP_ASYNC`) tearing flip is active, returns
+    /// [`Duration::ZERO`] so fullscreen `TearingHint::Async` clients submit their next frame
+    /// immediately without VSync throttling; otherwise returns [`Self::vblank_period`].
+    pub const fn frame_callback_interval(&self, tearing_active: bool) -> Duration {
+        if tearing_active {
+            Duration::ZERO
+        } else {
+            self.vblank_period()
+        }
+    }
+
     /// Returns `true` while a page-flip is awaiting its VBlank completion.
     pub const fn pending_vblank(&self) -> bool {
         self.pending_vblank
@@ -420,6 +433,11 @@ mod tests {
         let mut pacer = FramePacer::new(dp1.refresh_mhz);
         assert_eq!(pacer.vblank_period_ns(), 8_333_333);
         assert_eq!(pacer.vblank_period(), Duration::from_nanos(8_333_333));
+        assert_eq!(
+            pacer.frame_callback_interval(false),
+            Duration::from_nanos(8_333_333)
+        );
+        assert_eq!(pacer.frame_callback_interval(true), Duration::ZERO);
         assert_eq!(pacer.decide_commit(), CommitDecision::CommitNow);
         assert_eq!(pacer.mark_commit_scheduled(), 1);
         assert!(pacer.pending_vblank());
