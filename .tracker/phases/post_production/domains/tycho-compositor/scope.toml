@@ -78,6 +78,6 @@ created_at = "2026-12-09T22:05:18Z"
 [[items.tasks]]
 id = "TASK-0183"
 title = "Implement real DRM async pageflip path (PAGE_FLIP_ASYNC / PageFlipFlags::ASYNC with FramePacer bypass & sync fallback) for wp-tearing-control-v1 (BUG-0174)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T23:12:46Z"
