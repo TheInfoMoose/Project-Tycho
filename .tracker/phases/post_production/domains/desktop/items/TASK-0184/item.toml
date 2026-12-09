@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0184"
 type = "task"
 title = "Fix compositor protocol/state gaps (stale floating_drag, live EdgeBond resize, XdgShellHandler::grab, headless frames, import_dmabuf, XWayland sandbox guard) and replace 62.5 Hz IPC polling with calloop FD source + hoisted z-order (BUG-0175, TASK-0167)"
-status = "open"
+status = "pending"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T23:12:46Z"
-updated_at = "2026-12-09T23:12:46Z"
+updated_at = "2026-12-09T23:56:22Z"
 source_ref = "STEP 5Z"
 
 [effort]
