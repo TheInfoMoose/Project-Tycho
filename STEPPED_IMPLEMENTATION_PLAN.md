@@ -27,15 +27,18 @@
 - **D10:** Pin `rio` (`terminal`), base Debian `chromium` (`browser`, Wayland flags + hardening policy; swappable to `ungoogled-chromium` in `NovOS`), and a temporary lightweight `file_manager` slot during Phase 4 while building custom stripped Yazi-inspired Rust TUI `components/tycho-files` (`ratatui` + Kitty Graphics previews, zero Lua/DDS bloat) in Phase 5A.
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
+- **D13:** Separate read-only VPN profile-stem listing from secret access via `org.tycho.network.list-vpn` (`<allow_active>yes</allow_active>`) plus a `--no-elevate` guard on `tycho-control` startup so opening Settings never triggers a `pkexec` root password prompt (`BUG-0183`).
+- **D14:** Rebind the `network_tui` slot to `tycho-control tui --tab network` as the single `ratatui` source of truth for Network/Wi-Fi/VPN/`bluetui` settings (`BUG-0181`, `BUG-0184`).
+- **D15:** Default `removable-media` and `tycho-files` to Debian-native `/media` (`/media/$USER`) while also scanning `/run/media`, preserving per-user mount isolation without `UDISKS_FILESYSTEM_SHARED=1` (`BUG-0190`).
+- **D16:** Stay in `Nebulous stage: post_production` and resolve all 50 confirmed `v1.0.0-rc1` audit findings (`BUG-0164`–`BUG-0197`, `TASK-0163`–`TASK-0178`) across Phases `5C`–`5I` before cutting `v1.0.0-rc2` (never rewriting the `v1.0.0-rc1` tag).
+- **D17:** Set a default PipeWire/WirePlumber idle-suspend timeout (`5s`, `node.pause-on-idle = true`) in base `wireplumber-tycho.conf` for laptop power saving, with an opt-in no-suspend (`0`) gaming/Performance override (`TASK-0175`).
+- **D18:** Run `Carbon` phases (`Phase 5C` and `Phase 5D`) as dedicated whole-phase `Carbon` or standalone `Carbon` sessions (never mixing `Neon` and `Carbon` implementation agents inside the same Orrery phase, since Orrery does not swap implementation agents mid-phase).
 
-**Phase goal (Phase 5B.2):** Eliminate the pre-existing `tycho-greeter-verify.sh` test 5a PID-recording race (`BUG-0163`) that blocked `[USER] 5R` during `scripts/verify-release.sh --check-scripts`, then complete the final operator release gate (`--check-manifest --check-scripts --check-rust` + `NovOS` `amd64`/`arm64` validation) and cut `v1.0.0-rc1` in `post_production` (`FEAT-0006`, `TASK-0003`).
+**Phase goal (Post-RC1 Audit Remediation — Phases 5C–5I):** Resolve all 50 confirmed `v1.0.0-rc1` pre-release audit findings (`BUG-0164`–`BUG-0197`, `TASK-0163`–`TASK-0178`) in `post_production` across compositor core/multi-output protocols, session/shell live wiring, control/files/network/sharing hardening, plumbing integration, and forensically honest packaging/release gates to cut a clean `v1.0.0-rc2` release candidate ready for `v1.0.0` GA.
 
 ### Up Next
 
-| # | Step | Command | Scope | Target Files | Waits on |
-|---|---|---|---|---|---|
-| 1 | **STEP 5S** | `/goal` | Fix `BUG-0163`: eliminate `mock_cli_comp` startup/`SIGTERM` PID-recording race in `components/greeter/bin/tycho-greeter-verify.sh` test 5a via atomic PID write + pre-write startup-delay regression guard and bounded `mock_session_cli` poll loop until `$mock_cli_comp_pid_file` is non-empty (or `--pid` exits) | `components/greeter/bin/tycho-greeter-verify.sh` | — |
-| 2 | **[USER] 5T** | `[USER]` | Operator final DE v1.0 release gate & `v1.0.0-rc1` tag: run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust`, validate `NovOS` `amd64`/`arm64` consumption, and cut `v1.0.0-rc1` after Phase 5B.2 review closes `BUG-0163`, `FEAT-0006`, and `TASK-0003` | `packaging/novos-manifest.toml`, `.tracker/` | `STEP 5S` |
+*(Empty — ready for `phase-plan` for **Phase 5C**.)*
 
 ### Completed
 
@@ -159,11 +162,79 @@
 | 116 | **STEP 5P** | `COMPLETED (2026-12-09)` | Fix `BUG-0160`: add `"fuse.portal"`, `"fuse.gvfsd-fuse"`, and `"nfsd"` to `is_virtual_filesystem` in `components/tycho-files/src/ops.rs` so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into `prioritize_mounts_for_ui`, with unit tests | `components/tycho-files/src/ops.rs` |
 | 117 | **STEP 5Q** | `COMPLETED (2026-12-09)` | Reconcile `docs/baselines/phase0-ram-vram.md` `## 1. Test Matrix` and `## 3. Takeaways & Budget Thresholds` from the committed `2026-12-09` stock COSMIC raw captures, removing stale `TBD`/`Deferred` placeholders while preserving `## 4. Raw Captures` verbatim | `docs/baselines/phase0-ram-vram.md` |
 | 118 | **[USER] 5R** | `COMPLETED (PARTIAL, 2026-12-09)` | Verified `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`; `--check-scripts` blocked on pre-existing `tycho-greeter-verify.sh` race (`BUG-0163`), so final release gate & `v1.0.0-rc1` tag carried to `[USER] 5T` after `STEP 5S` | `packaging/novos-manifest.toml`, `.tracker/` |
+| 119 | **STEP 5S** | `COMPLETED (2026-12-09)` | Fix `BUG-0163`: eliminate `mock_cli_comp` startup/`SIGTERM` PID-recording race in `components/greeter/bin/tycho-greeter-verify.sh` test 5a via atomic PID write and bounded poll loop | `components/greeter/bin/tycho-greeter-verify.sh` |
+| 120 | **[USER] 5T** | `COMPLETED (2026-12-09)` | Cut `v1.0.0-rc1` tag (`aab0a13`) and closed Phase 5B.2 (`BUG-0163`, `FEAT-0006`, `TASK-0003`); subsequent pre-release audit filed 50 confirmed findings (`BUG-0164`–`BUG-0197`, `TASK-0163`–`TASK-0178`) driving Phases 5C–5I toward `v1.0.0-rc2` | `packaging/novos-manifest.toml`, `.tracker/` |
 
 ### Future phases
 
+- **Phase 5C — Compositor Core Usability, Input & DRM/KMS Hardening (`Carbon` dedicated phase / standalone execution — no mid-phase Orrery agent swap per D18; Nebulous stage: `post_production`):**
+  - **Goal:** Eliminate all critical/high single-seat compositor and tiler usability defects — 16:9 zone presets, focus primitives, physical pointer scroll and DRM cursor visibility, full tiling-WM keyboard actions + keybind config, `input-config` runtime wiring, real DRM async pageflip tearing, compositor protocol/state gaps, and 62.5 Hz IPC idle polling (`BUG-0167`, `TASK-0164`, `BUG-0171`, `BUG-0172`, `TASK-0165`, `BUG-0173`, `BUG-0174`, `BUG-0175`, `TASK-0167`; pairs with backlog `BUG-0018`).
+  - **Done looks like:** `tycho-compositor` renders a live cursor on DRM/KMS, scrolls on physical mice/touchpads, executes full keyboard WM workflows from user-configurable keybinds, applies `input-config` keyboard/libinput settings live, issues real DRM async pageflips when tearing is active, tiles 16:9 zone presets cleanly, and sleeps idle via `calloop` FD IPC without 62.5 Hz wakeups.
+  - **Step titles:**
+    1. Fix `tycho-tiler` `6x6` `Standard16x9` `ZonePreset::rects()` (`BUG-0167`, pairs with `BUG-0018`) and add directional/cycle focus primitives (`focus_direction`, `focus_next`), `unbond`, and `Slid`-only settle alignment (`TASK-0164`)
+    2. Wire physical `PointerAxis` scrolling on DRM/KMS & `winit` + relative `PointerMotion` on `winit` (`BUG-0171`) and implement DRM/KMS pointer cursor tracking & rendering (`BUG-0172`)
+    3. Add core tiling-WM keyboard actions (focus cycle/directional, `send_close` + IPC, move-to-workspace, `ApplyZonePreset`, app/launcher/lock/screenshot/media hotkeys) and user keybind config parser (`TASK-0165`)
+    4. Wire `input-config` (`TYCHO_KB_*` repeat delay/rate, `libinput` `TYCHO_POINTER_*`/`TYCHO_TOUCHPAD_*` device config, and runtime IPC reload) in `tycho-compositor` (`BUG-0173`)
+    5. Implement real DRM async pageflip path for `wp-tearing-control-v1` instead of telemetry-only synchronous flips (`BUG-0174`)
+    6. Fix compositor protocol/state gaps (stale `floating_drag`, `EdgeBond` resize wiring, `XdgShellHandler::grab`, headless frame callbacks, `dmabuf_imported` validation, XWayland sandbox test guard) (`BUG-0175`) and replace 62.5 Hz `IpcServer` polling with a `calloop` FD source + hoisted z-order recomputation (`TASK-0167`)
+
+- **Phase 5D — Compositor Multi-Output Runtime, DPMS, IME & Output Management (`Carbon` dedicated phase / standalone execution — no mid-phase Orrery agent swap per D18; Nebulous stage: `post_production`):**
+  - **Goal:** Upgrade `tycho-compositor` from single-output `"tycho-0"` to full multi-output DRM/runtime management with `/etc/tycho/outputs.toml` auto-load, and implement the DPMS, IME, and output-management Wayland protocols required by `lock-idle`, `input-config`, and `display-wallpaper` (`TASK-0166`; pairs with backlog `BUG-0082`).
+  - **Done looks like:** Multiple physical monitors arrange and hotplug cleanly from auto-loaded `/etc/tycho/outputs.toml`, `zwlr_output_power_management_v1` toggles display power for `lock-idle`, `zwp_text_input_v3` bridges IME clients, and `zwlr_output_manager_v1` exposes runtime output configuration.
+  - **Step titles:**
+    1. Auto-load `/etc/tycho/outputs.toml` and wire multi-output DRM/KMS + `Space` runtime honoring `arrange_outputs()` and per-connector hotplug/disconnect profiles (`TASK-0166`, pairs with `BUG-0082`)
+    2. Implement `zwlr_output_power_management_v1` (DPMS) in `tycho-compositor` (`TASK-0166`)
+    3. Implement `zwp_text_input_v3` (Wayland IME) in `tycho-compositor` (`TASK-0166`)
+    4. Implement `zwlr_output_manager_v1` (`wlr-output-management`) in `tycho-compositor` (`TASK-0166`)
+
+- **Phase 5E — Session Autostart, Slot Parity & Shell Chrome Part 1 (`tui-suite`, `bar`, `launcher`, `session-entry`) (`Neon High` / `Neon Medium`; Nebulous stage: `post_production`):**
+  - **Goal:** Fix live wire/autostart/slot failures in `tui-suite`, `bar`, `launcher`, and `session-entry` so a freshly booted session starts all shell & plumbing services, switches workspaces cleanly, launches every default slot, and provides `--dmenu` for `clipboard` (`BUG-0164`, `BUG-0165`, `TASK-0163`, `BUG-0166`, `BUG-0168`, `BUG-0169`, `BUG-0170`, `BUG-0176`, `TASK-0168`; pairs with backlog `BUG-0116`, `BUG-0129`, `BUG-0130`, `BUG-0137`, `BUG-0140`).
+  - **Done looks like:** `/etc/tycho/slots.toml` matches all 17 `tycho-control` slots, `tycho-bar` clicks switch workspaces against real `GeometryCommits` JSON across all monitors with event-driven SNI updates and `tycho-bar.service`, `tycho-launcher` supports `--dmenu` + `/etc/tycho/launcher.toml` without arrow-key traps or launch silence, and `tycho-session` autostarts the full desktop with `--xwayland`, `--outputs-config`, `/etc/tycho/startup.toml`, and signal-safe teardown.
+  - **Step titles:**
+    1. Align `tui-suite` `/etc/tycho/slots.toml` to all 17 `tycho-control` default slots (fixing `bar` `"Apps"` exit `2`) and make `--in-terminal` exec flag configurable (`BUG-0166`, pairs with `BUG-0116`)
+    2. Fix `bar` `SwitchWorkspace` `GeometryCommits` IPC deserialization & real compositor mock (`BUG-0164`), add `systemd/tycho-bar.service` + `/etc/tycho/bar.toml` auto-load (`TASK-0163`), and harden SNI (`IconPixmap`, `NewIcon`/`NewStatus`, `SecondaryActivate`/`ContextMenu`, hide `Passive`), multi-monitor layer-shell windows, and event-driven polling (`BUG-0165`)
+    3. Harden `launcher` with `--dmenu` mode, `/etc/tycho/launcher.toml`, capture-phase arrow fix, visible launch error feedback, `.desktop` `TryExec`/escapes/`[Desktop Action]`, empty-state/bare `>` hint/frecency (`BUG-0176`), and deferred `.desktop` scan + incremental list updates + `Layer::Overlay` review (`TASK-0168`)
+    4. Wire `session-entry` full `tycho-session.target` autostart, `tycho.desktop --xwayland`, `--outputs-config /etc/tycho/outputs.toml`, default `/etc/tycho/startup.toml` (`BUG-0168`), startup workspace-map sync + `SIGTERM`/`SIGHUP`/`SIGINT` teardown (`BUG-0169`), and `nebulous.component.toml` Rust-crate metadata fix (`BUG-0170`)
+
+- **Phase 5F — Shell Chrome Part 2 (`notifications`, `osd`, `power-session`) & Live Event Wiring (`Neon High` / `Neon Medium`; Nebulous stage: `post_production`):**
+  - **Goal:** Ship systemd/D-Bus activation for `notifications` and `osd`, wire live hardware-key/volume/brightness/media/power-profile/NumLock events end-to-end from `power-session` into `tycho-osd`, eliminate 4 Hz / 40 Hz idle spin timers, and protect destructive power actions (`TASK-0169`, `BUG-0177`, `TASK-0170`, `BUG-0178`, `BUG-0179`, `BUG-0180`; pairs with backlog `BUG-0069`, `BUG-0131`, `BUG-0141`).
+  - **Done looks like:** `tycho-notifications` and `tycho-osd` auto-start cleanly in `tycho-session.target` with zero idle polling, `power-session` invokes `tycho-lock` by default, confirms suspend/reboot/poweroff, transmits `--key` OSD events to `tycho-osd.sock`, and switches `platform_profile` cleanly via privileged rule/helper.
+  - **Step titles:**
+    1. Add `systemd/tycho-notifications.service` + `org.freedesktop.Notifications` D-Bus activation (`TASK-0169`) and fix `connect_destroy`, `replaces_id` history dedupe, `--notify-test` leading-hyphen handling, `image-data`/`image-path`, `--history` CLI/drawer, and idle 4 Hz polling (`BUG-0177`)
+    2. Add `systemd/tycho-osd.service` + wire live volume/brightness/media/power-profile/NumLock event sources (`TASK-0170`) and fix `main_loop.quit()`, event-driven wakeups (removing 40 Hz polling in GTK 4 & Rust backends), and `rust-ui` lowercase/icon rendering (`BUG-0178`)
+    3. Fix `power-session` default `tycho-lock`, destructive action confirmation, `--key` -> `tycho-osd.sock` transmission (`BUG-0179`), privileged/udev `platform_profile` writes, default config auto-load, and dead key arms (`BUG-0180`)
+
+- **Phase 5G — Settings (`tycho-control`), File Manager (`tycho-files`), Network & Sharing Hardening (`Neon High` / `Neon Medium`; Nebulous stage: `post_production`):**
+  - **Goal:** Eliminate the critical `pkexec` root-prompt-on-startup defect in `network`/`tycho-control`, wire full interactive settings controls and off-thread refreshes across both `tycho-control` UIs, make `tycho-files` open regular files and expose full daily-driver ops asynchronously, and make `sharing` Samba/VNC/SSH/FTP management work end-to-end (`BUG-0183`, `BUG-0184`, `BUG-0181`, `TASK-0171`, `TASK-0172`, `BUG-0182`, `TASK-0173`, `BUG-0185`, `TASK-0174`; pairs with backlog `BUG-0092`, `BUG-0093`, `BUG-0095`, `BUG-0113`–`BUG-0115`, `BUG-0150`, `BUG-0156`).
+  - **Done looks like:** Opening `tycho-control` never prompts for a root password, TUI and GTK 4 Settings cover all 7 domains without blocking the UI thread, `tycho-files` opens files via MIME/xdg-open with async previews and full mount/trash/file operations, and `sharing` configures active Samba/VNC/SSH/FTP daemons cleanly.
+  - **Step titles:**
+    1. Fix `network` unprivileged VPN listing (`BUG-0183` — eliminate `pkexec` prompt on `tycho-control` startup), graceful `networkctl` degradation, `reload-networkd` wiring, and `network_tui` alignment (`BUG-0184`, pairs with `BUG-0092`)
+    2. Fix `tycho-control` `/etc/tycho/sharing.toml` fallback and `network_tui` slot binding (`BUG-0181`), parallelize `ControlBackend::snapshot()` & move blocking TUI calls off the event thread (`TASK-0172`), and wire dead backend methods + full Display/Input/Network/Sharing/Slots controls in `tui.rs` (`TASK-0171`)
+    3. Wire full Display/Input/Network/Sharing/Slots controls, GUI Refresh, `CliCommand::Gui` `backend` forwarding, and `org.tycho.Control.desktop` in `tycho-control` (`TASK-0171`, pairs with `BUG-0113`–`BUG-0115`)
+    4. Fix `tycho-files` `Enter`/`l`/`Right` file opening (`xdg-open`/MIME), wire `mount_device`/`unmount_device`/`restore_trashed_item`, add `tycho-files.desktop` (`BUG-0182`), move `refresh_preview` off the UI thread, and add `mkdir`/`touch`/archive-extract/sort-dir/`R`/path-jump/`?` help overlay (`TASK-0173`, pairs with `BUG-0150`, `BUG-0156`)
+    5. Fix `sharing` `/etc/samba/smb.conf` include + `smbd` reload and add `wayvnc.service` unit + lifecycle (`BUG-0185`), wire `sshd`/`vsftpd` daemon config generation, add `smbpasswd` helper, and parallelize `snapshot()` (`TASK-0174`, pairs with `BUG-0093`, `BUG-0095`)
+
+- **Phase 5H — Plumbing Integration Hardening (`Neon High` / `Neon Medium`; Nebulous stage: `post_production`):**
+  - **Goal:** Wire all 11 session/plumbing components cleanly onto the completed compositor protocols, `launcher --dmenu`, `tycho-files.desktop`, and Debian defaults (`BUG-0186`, `BUG-0187`, `BUG-0188`, `BUG-0189`, `BUG-0190`, `BUG-0191`, `BUG-0192`, `BUG-0193`, `BUG-0194`, `TASK-0175`, `TASK-0176`; pairs with backlog `BUG-0064`).
+  - **Done looks like:** Default `outputs.toml` has no hardcoded `DP-1 5120x1440` hardware stanza and live wallpaper tracks per-output hotplug; MIME defaults open `tycho-files.desktop` without breaking `libadwaita`; `clipboard pick`, `lock-idle` dark theme + DPMS + `Meta+L`, `screenshot-capture` window IPC + `Print` + toast, `removable-media` Debian `/media/$USER` mounts, `audio-media` socket ordering + sink switching + idle-suspend policy, `keyring-secrets`/`input-config`/`portals-polkit` supervision, and `greeter` ReGreet styling all work out-of-the-box.
+  - **Step titles:**
+    1. Fix `display-wallpaper` default `outputs.toml` & live per-output/hotplug watcher (`BUG-0186`) and `desktop-compat` `tycho-files.desktop` MIME defaults, `TYCHO_XWAYLAND_*` wiring, & `GTK_THEME` override (`BUG-0187`)
+    2. Fix `input-config` `GTK_IM_MODULE` / `zwp_text_input_v3` alignment + supervised `fcitx5` service (`BUG-0188`), `clipboard` default `tycho-launcher --dmenu` picker + `--primary` watcher (`BUG-0189`), and `removable-media` + `tycho-files` Debian `/media/$USER` mount-root alignment (`BUG-0190`)
+    3. Fix `lock-idle` dark `swaylock` theme + DPMS hooks + `Meta+L` (`BUG-0191`, pairs with `BUG-0064`) and `screenshot-capture` compositor window geometry IPC + sub-second filename collision guard + `Print` hotkey & toast (`BUG-0192`)
+    4. Fix `audio-media` `pipewire.socket` ordering, sink/source/profile switching in `tycho-audio-ctl`, and WirePlumber idle-suspend policy (`TASK-0175`), plus `keyring-secrets` supervision (`BUG-0193`), `portals-polkit` agent failure/package alignment (`BUG-0194`), and `greeter` ReGreet theme/CSS & socket scan review (`TASK-0176`)
+
+- **Phase 5I — Hardened Release Gate, NovOS Packaging, Metadata Reconciliation & `v1.0.0-rc2` Cut (`Neon High` / `Neon Medium` + `[USER]`; Nebulous stage: `post_production`):**
+  - **Goal:** Eliminate the false-green release gate and incomplete `NovOS` packaging manifest, reconcile post-RC1 metadata/script drift, complete live hardware verification (`amd64` + `arm64`), and cut a clean `v1.0.0-rc2` release candidate (`BUG-0196`, `BUG-0195`, `BUG-0197`, `TASK-0178`, `TASK-0177`; pairs with backlog `BUG-0161`, `BUG-0162`).
+  - **Stage transition / Release milestone (`v1.0.0-rc2` -> `v1.0.0` GA, remaining in `post_production`):** Exit criteria: (1) all 50 confirmed RC1 audit items closed; (2) hardened `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` passes across all 13 Rust crates including `release_features = ["drm-kms", "xwayland"]` and `optional_features = ["rust-ui"]`, plus strict manifest, systemd `Wants=`/`WantedBy=`, and `slots.toml` parity checks; (3) `rktb --path . audit --strict` passes with zero errors, zero warnings, and zero stale `placeholder` flags; (4) `[USER]` live hardware baselines (`tycho-compositor` idle RAM/VRAM <= 150 MiB, DRM VRR/tearing, `arm64`) recorded in `docs/baselines/` and `NovOS` image consumption verified.
+  - **Done looks like:** `v1.0.0-rc2` is tagged on a forensically verified tree with zero false-green gates, complete Debian/`NovOS` runtime deps and systemd unit enablement symlinks, and live hardware baseline proof.
+  - **Step titles:**
+    1. Complete `packaging/novos-manifest.toml` (`libdrm-dev`/`libdrm2`, `default_features = false`, `dbus-user-session`, full runtime packages for 11 integrated/slot components, `wants_symlinks` for `tycho-session.target.wants/`, and shell daemon units/configs/`.desktop` entries) (`BUG-0196`)
+    2. Harden `scripts/verify-release.sh` to build/test `release_features` & `optional_features`, validate `package`/`binaries[].name`/duplicate targets/systemd wiring/cross-component `slots.toml` parity, and fix relative `--manifest` & single-quoted TOML parsing (`BUG-0195`, pairs with `BUG-0161`, `BUG-0162`)
+    3. Fix `scripts/measure-baseline.sh` `RETURN` trap & `scripts/phased-step.sh` `~/.local/bin/neb` fallback (`BUG-0197`), and reconcile post-RC metadata drift (clear 16 stale `.rocket/components/*.toml` `placeholder` flags, sync `.tracker/project.toml` registry, update `README.md` caveats) (`TASK-0178`)
+    4. `[USER]` Capture live hardware baselines (`tycho-compositor` idle RAM/VRAM <= 150 MiB, DRM VRR/tearing, `arm64`) in `docs/baselines/` (`TASK-0177`), run full hardened `scripts/verify-release.sh --check-manifest --check-scripts --check-rust`, verify `NovOS` `amd64`/`arm64` consumption, and cut `v1.0.0-rc2`
+
 - **Phase 6 — Post-Stable Late Queue: Custom Terminal, Custom Browser & Optional Modules (`Carbon` / Future; Nebulous stage: `production`):**
-  - **Stage transition (`post_production -> production`):** Re-open `production` only after Phase 5B DE v1.0 is established, tagged, and stable.
+  - **Stage transition (`post_production -> production`):** Re-open `production` only after Phase 5I cuts `v1.0.0-rc2` / `v1.0.0` GA and the core DE is established and stable on hardware.
   - **Goal:** Build custom replacements for the `terminal` and `browser` slots plus optional out-of-core modules without destabilizing the core DE.
   - **Done looks like:** Custom `alacritty_terminal`-based terminal with native Kitty Graphics Protocol, custom lightweight browser, and optional modules (VRAM/LLM governor, game hub) swap cleanly via `tycho-control` slots.
   - **Step titles:**
@@ -173,7 +244,15 @@
 
 ### Open Questions
 
-*(None active — all Phase 1–6 architectural questions resolved.)*
+*(None active — all Phase 1–6 architectural and RC1 -> RC2 remediation decisions D1–D18 resolved.)*
+
+- **Resolved in Post-RC1 Project Plan (D13–D18):**
+  - VPN listing (`BUG-0183`): `org.tycho.network.list-vpn` (`allow_active = yes`) + `--no-elevate` startup guard (`D13`).
+  - `network_tui` slot (`BUG-0181`/`BUG-0184`): rebind to `tycho-control tui --tab network` (`D14`).
+  - Removable media mount root (`BUG-0190`): default Debian `/media` (`/media/$USER`) while scanning both `/media` and `/run/media` (`D15`).
+  - RC2 scope & stage: stay in `post_production` across Phases `5C`–`5I` covering all 50 confirmed audit items toward `v1.0.0-rc2` (`D16`).
+  - WirePlumber idle-suspend (`TASK-0175`): `5s` default suspend timeout with opt-in `0` gaming/Performance override (`D17`).
+  - `Carbon` phase isolation: Phases `5C` and `5D` run as dedicated whole-phase `Carbon` / standalone `Carbon` runs without mid-phase Orrery implementation-agent swaps (`D18`).
 
 - **Resolved in Phase 1–3C Planning:**
   - `tycho-tiler` ↔ `tycho-compositor` boundary: direct pure-Rust library crate dependency (`path = "../tycho-tiler"`, zero root Cargo workspace); `CLAUDE.md` retired into self-contained `AGENTS.md`.
