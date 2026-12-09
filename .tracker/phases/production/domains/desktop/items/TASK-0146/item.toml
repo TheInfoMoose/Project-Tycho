@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0146"
 type = "task"
 title = "Switch default file_manager slot from temporary yazi to tycho-files across tycho-control, tui-suite, and launcher while preserving slots.toml/user.d/ user overrides (D10)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T03:30:20Z"
-updated_at = "2026-12-09T03:30:20Z"
+updated_at = "2026-12-09T03:52:45Z"
 source_ref = "STEP 5C"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0146@2026-12-09T03:50:44Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "eee9bb8"
+summary = "STEP 5C: Switch Default `file_manager` Slot to `tycho-files` Across `tycho-control`, `tui-suite`, and `launcher` (phased check PASS)"

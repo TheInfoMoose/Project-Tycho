@@ -477,7 +477,7 @@ created_at = "2026-12-09T03:30:20Z"
 [[items.tasks]]
 id = "TASK-0146"
 title = "Switch default file_manager slot from temporary yazi to tycho-files across tycho-control, tui-suite, and launcher while preserving slots.toml/user.d/ user overrides (D10)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T03:30:20Z"
 
