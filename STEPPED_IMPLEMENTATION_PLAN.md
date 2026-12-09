@@ -28,17 +28,16 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 5A):** Build the custom stripped Yazi-inspired pure-Rust TUI file manager (`components/tycho-files` — async indexing, Miller columns, copy/move/trash/bulk-rename, archive inspection, `udisks2` mounts, keyboard+mouse parity, and Kitty Graphics previews with zero Lua/DDS bloat), switch the default `file_manager` slot from `yazi` to `tycho-files` across `tycho-control`/`tui-suite`/`launcher`, and deliver an offline-verifiable pure-Rust Wayland UI prototype (`--features rust-ui` via `smithay-client-toolkit` + `tiny-skia` on `components/osd`) plus comparative toolkit evaluation (`docs/baselines/phase5a-rust-ui-eval.md`) without regressing GTK 4 defaults.
+**Phase goal (Phase 5A.1):** Resolve all Phase 5A review defects across `components/tycho-files` (`BUG-0142`–`BUG-0147`, `TASK-0150` — relative path resolution, `ConfirmDelete` snapshot & modal mouse isolation, `IndexWorker` generation filtering, non-blocking directory/FIFO preview & bounded tar inspection, post-layout Kitty Graphics dimension sync, and removable-only eject + virtual-mount filtering) and `components/osd` (`BUG-0148`, `TASK-0150` — `rust-ui` `value_label` horizontal budget), and restage deferred `STEP 5E` as `STEP 5I` (`TASK-0148`, `TASK-0149`) with the fixed `--benchmark-frames` grep gate so Phase 5A completes cleanly before advancing to `post_production`.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5A** | `/boost` | Implement standalone `components/tycho-files` async filesystem core (`FilesConfig`, `tokio::fs` concurrent directory & 3-column Miller indexer, generation-cancelled `IndexWorker`, recursive copy/move with conflict policies, FreeDesktop.org Trash + restore, cycle-safe two-phase bulk rename, `.tar`/`.tar.gz`/`.zip` archive inspection, and `/proc/mounts` `udisks2` mount discovery + `tycho-removable-media-ctl` runner) (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,fs_core,ops}.rs}` | — |
-| 2 | **STEP 5B** | `/boost` | Implement `components/tycho-files` preview engine (Kitty Graphics Protocol APC encoder + `rio` capability detection), `ratatui` 3-column Miller TUI with full keyboard & mouse parity + `60x18` narrow fallback, `tycho-files` CLI (`--chooser-file`, `--list-json`, `--inspect`, `--dry-run`), and README (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,preview,tui,main}.rs,README.md}` | `STEP 5A` |
-| 3 | **STEP 5C** | `/goal` | Switch default `file_manager` slot from temporary `yazi` to `tycho-files` across `tycho-control`, `tui-suite`, and `launcher` while preserving `slots.toml`/`user.d/` user overrides (`D10`) | `components/tycho-control/{src/slots.rs,README.md}`, `components/tui-suite/{config/slots.toml,bin/tycho-tui-suite-verify.sh,README.md}`, `components/launcher/src/{lib,spotlight}.rs` | `STEP 5B` |
-| 4 | **STEP 5D** | `/boost` | Add opt-in pure-Rust Wayland `zwlr_layer_shell_v1` + `tiny-skia` SHM renderer prototype (`--features rust-ui`, `--backend <gtk4\|rust>`, `--benchmark-frames <N>`) to `components/osd` while keeping `default = ["gtk4-ui"]` zero-regression (`D2`) | `components/osd/{Cargo.toml,Cargo.lock,src/{lib,rust_ui,main}.rs}` | — |
-| 5 | **STEP 5E** | `/goal` | Run empirical offline measurements (`gtk4-ui` vs. `rust-ui` binary size, `ldd` deps, `--dry-run` `VmHWM`, `--benchmark-frames` latency), author `docs/baselines/phase5a-rust-ui-eval.md` evaluating GTK 4 vs. `sctk`+`tiny-skia` vs. `iced`/`egui`/`xilem` across shell slots, and update `components/osd/README.md` (`D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` | `STEP 5D` |
+| 1 | **STEP 5F** | `/goal` | Harden `components/tycho-files` core & preview: add `resolve_start_dir` + normalize relative paths in `index_miller_columns` (`BUG-0142`), stop `inspect_tar_reader` after `max_entries + 1` & guard `build_preview` against non-regular special files/FIFOs (`BUG-0145`), and add `is_virtual_filesystem` + `prioritize_mounts_for_ui` (`BUG-0147`) (`TASK-0150`) | `components/tycho-files/src/{fs_core,ops,preview}.rs` | — |
+| 2 | **STEP 5G** | `/boost` | Harden `components/tycho-files` TUI & CLI: resolve relative starting paths in `main.rs`/`run_tui`/`FilesApp::new` (`BUG-0142`), snapshot `ConfirmDelete { targets }` + block modal mouse events (`BUG-0143`), filter stale `IndexWorker` generations (`BUG-0144`), eliminate sync directory preview fallback (`BUG-0145`), sync Kitty Graphics preview dims after layout/resize (`BUG-0146`), filter/prioritize mounts & refuse fixed-mount eject (`BUG-0147`), and add full regression tests (`TASK-0150`) | `components/tycho-files/src/{tui,main}.rs` | `STEP 5F` |
+| 3 | **STEP 5H** | `/goal` | Fix `components/osd` pure-Rust `render_osd_pill_argb8888` `value_label` horizontal budget so short titles yield unused space (rendering `Media` `"play-pause"` unclipped at `240px`/`260px`) and add pixel-column non-clipping regression tests (`BUG-0148`, `TASK-0150`) | `components/osd/src/rust_ui.rs` | — |
+| 4 | **STEP 5I** | `/goal` | Restage deferred `STEP 5E`: run empirical offline measurements (`gtk4-ui` vs. `rust-ui` binary size, `ldd` deps, `--dry-run` `VmHWM`, `--benchmark-frames` latency), author `docs/baselines/phase5a-rust-ui-eval.md`, and update `components/osd/README.md` with fixed `--` grep gate (`TASK-0148`, `TASK-0149`, `D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` | `STEP 5H` |
 
 ### Completed
 
@@ -145,6 +144,10 @@
 | 99 | **STEP 4AA** | `COMPLETED (2026-12-08)` | Harden `components/launcher`: sync `list_box` row selection with `AppMenuState`/Spotlight index & auto-scroll viewport on `Up`/`Down` (`BUG-0122`), let focused category/footer `gtk4::Button` handle `Return` in App Menu (`BUG-0123`), and load absolute file-path `.desktop` `Icon=` via `from_file` (`BUG-0124`) (`FEAT-0011`, `TASK-0004`) | `components/launcher/src/ui.rs` |
 | 100 | **STEP 4AB** | `COMPLETED (2026-12-08)` | Harden `components/notifications`: separate `MAX_CONTROL_RESPONSE_BYTES` (512 KiB) for 50-entry `ControlRequest::History` (`BUG-0125`), wrap multi-action buttons in `gtk4::FlowBox` within `320px` (`BUG-0126`), render `app_icon` to match `"icon-static"` (`BUG-0127`), and fix `--notify-test` flag greediness + add binary CLI tests (`BUG-0128`) (`FEAT-0013`) | `components/notifications/src/{lib,ui,main}.rs` |
 | 101 | **STEP 4AC** | `COMPLETED (2026-12-08)` | Harden `components/osd`: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (`BUG-0119`) and add binary CLI parser tests + `--send`/`--once` conflict rejection (`BUG-0128`) (`FEAT-0014`) | `components/osd/src/{ui,main}.rs` |
+| 102 | **STEP 5A** | `COMPLETED (2026-12-08)` | Implement standalone `components/tycho-files` async filesystem core (`FilesConfig`, `tokio::fs` concurrent directory & 3-column Miller indexer, generation-cancelled `IndexWorker`, recursive copy/move with conflict policies, FreeDesktop.org Trash + restore, cycle-safe two-phase bulk rename, `.tar`/`.tar.gz`/`.zip` archive inspection, and `/proc/mounts` `udisks2` mount discovery + `tycho-removable-media-ctl` runner) (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,fs_core,ops}.rs}` |
+| 103 | **STEP 5B** | `COMPLETED (2026-12-08)` | Implement `components/tycho-files` preview engine (Kitty Graphics Protocol APC encoder + `rio` capability detection), `ratatui` 3-column Miller TUI with full keyboard & mouse parity + `60x18` narrow fallback, `tycho-files` CLI (`--chooser-file`, `--list-json`, `--inspect`, `--dry-run`), and README (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,preview,tui,main}.rs,README.md}` |
+| 104 | **STEP 5C** | `COMPLETED (2026-12-08)` | Switch default `file_manager` slot from temporary `yazi` to `tycho-files` across `tycho-control`, `tui-suite`, and `launcher` while preserving `slots.toml`/`user.d/` user overrides (`D10`) | `components/tycho-control/{src/slots.rs,README.md}`, `components/tui-suite/{config/slots.toml,bin/tycho-tui-suite-verify.sh,README.md}`, `components/launcher/src/{lib,spotlight}.rs` |
+| 105 | **STEP 5D** | `COMPLETED (2026-12-08)` | Add opt-in pure-Rust Wayland `zwlr_layer_shell_v1` + `tiny-skia` SHM renderer prototype (`--features rust-ui`, `--backend <gtk4\|rust>`, `--benchmark-frames <N>`) to `components/osd` while keeping `default = ["gtk4-ui"]` zero-regression (`D2`) | `components/osd/{Cargo.toml,Cargo.lock,src/{lib,rust_ui,main}.rs}` |
 
 ### Future phases
 
@@ -7429,6 +7432,266 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && test -f docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Scope & Methodology' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Empirical Measurements' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Toolkit Evaluation Matrix' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Per-Slot Recommendation' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'iced' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'egui' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'xilem' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'rust-ui' components/osd/README.md && grep -qE '--benchmark-frames' components/osd/README.md && grep -qE 'phase5a-rust-ui-eval\.md' components/osd/README.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 5F: Harden `tycho-files` Path Resolution, Bounded Tar Inspection, Special-File Guard & Mount Filtering
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5F: Add `resolve_start_dir` + relative-path normalization in `index_miller_columns` (`BUG-0142`), stop `inspect_tar_reader` after `max_entries + 1` & guard `build_preview` against non-regular special files/FIFOs (`BUG-0145`), and add `is_virtual_filesystem` + `prioritize_mounts_for_ui` (`BUG-0147`, `TASK-0150`) in `components/tycho-files`.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/src/fs_core.rs
+  - components/tycho-files/src/ops.rs
+  - components/tycho-files/src/preview.rs
+READ_ONLY_REFS:
+  - components/tycho-files/src/lib.rs:1-85 (FilesConfig, FilesError, SortKey, module re-exports)
+  - components/tycho-files/Cargo.toml:1-31 (crate dependencies — do not add new deps)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/tui.rs`, `src/main.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/tycho-files/src/fs_core.rs && test -f components/tycho-files/src/ops.rs && test -f components/tycho-files/src/preview.rs
+
+[MUTATION_SPEC]
+Goal: Guarantee `tycho-files` library primitives resolve relative paths to clean absolute paths with valid parents, never hang on huge `.tar`/`.tar.gz` archives or Unix FIFOs/sockets/devices during preview, and provide clean UI-ready mount filtering/prioritization without breaking existing `/proc/mounts` parser callers.
+
+Contract & Behavior:
+  1. `components/tycho-files/src/fs_core.rs` (`BUG-0142`):
+     - Add `pub fn resolve_start_dir(path: &Path) -> Result<PathBuf, FilesError>`:
+       - If `path` is relative, joins it onto `std::env::current_dir()?`; otherwise starts from `path`.
+       - Lexically normalizes `.` (`Component::CurDir`) and `..` (`Component::ParentDir`) components without dereferencing symlinks or failing on root (`/`), always returning a clean absolute `PathBuf` (e.g., `"."` -> `current_dir()`, `"subdir"` -> `current_dir().join("subdir")`, `"/tmp/a/../b"` -> `"/tmp/b"`).
+     - Update `index_miller_columns(current_dir, selected_path, query)` to normalize `current_dir` via `resolve_start_dir(current_dir)?` before computing `parent_dir` and indexing `current`, so callers passing `Path::new(".")` or a single-component relative path receive an absolute `current.dir` and populated `parent: Some(DirListing)` whenever `current_dir != "/"`.
+  2. `components/tycho-files/src/ops.rs` (`BUG-0145`, `BUG-0147`):
+     - Update `inspect_tar_reader`: when `entries.len() == max_entries` and another entry is read from the tar stream, increment `total_entries` once, set `truncated = true`, and `break` immediately instead of reading/decompressing remaining archive entries to EOF. (Non-truncated archives still report exact `total_entries`; truncated tar archives report `total_entries == max_entries + 1` and `truncated == true`.)
+     - Add `pub fn is_virtual_filesystem(fs_type: &str) -> bool`: returns `true` for Linux pseudo/virtual filesystem types (`proc`, `sysfs`, `tmpfs`, `devtmpfs`, `devpts`, `cgroup`, `cgroup2`, `pstore`, `securityfs`, `debugfs`, `tracefs`, `configfs`, `fusectl`, `mqueue`, `hugetlbfs`, `autofs`, `efivarfs`, `bpf`, `ramfs`, `rpc_pipefs`, `nsfs`, `overlay`, `squashfs`, `binfmt_misc`, `selinuxfs`), case-insensitively; returns `false` for real/network/FUSE storage filesystems (`ext4`, `btrfs`, `xfs`, `vfat`, `exfat`, `ntfs`, `ntfs3`, `iso9660`, `udf`, `nfs`, `nfs4`, `cifs`, `smb3`, `fuseblk`, `fuse.sshfs`).
+     - Add `pub fn prioritize_mounts_for_ui(mounts: Vec<MountEntry>) -> Vec<MountEntry>`:
+       - Retains every mount where `mount.removable` is `true`, plus non-virtual mounts whose `device.starts_with("/dev/")` or `mount_point == Path::new("/")`.
+       - Sorts retained mounts with `removable` first (`true` before `false`), then `mount_point` ascending, then `device` ascending.
+       - Leaves `parse_proc_mounts` behavior unchanged so raw `/proc/mounts` callers continue receiving all parsed lines.
+  3. `components/tycho-files/src/preview.rs` (`BUG-0145`):
+     - In `build_preview`, immediately after `if meta.is_dir()` and strictly *before* `is_archive_path`, `is_image_path`, and `File::open`, guard `if !meta.is_file()`:
+       - Return `PreviewContent::Binary { size: meta.len(), summary }` describing the special non-regular file (e.g., `"Special file (FIFO)"`, `"Special file (socket)"`, `"Special file (device)"`, or `"Special file (non-regular)"` using `std::os::unix::fs::FileTypeExt` under `#[cfg(unix)]`) without ever opening or reading the path.
+
+Must still work:
+  - All existing `fs_core`, `ops`, and `preview` tests pass unchanged (`tycho_files_async_indexing_miller_and_worker_supersede`, `tycho_files_copy_move_trash_bulk_rename_and_archives`, `tycho_files_kitty_graphics_and_preview_classification`), including exact 3-entry tar/tar.gz/zip checks and `parse_proc_mounts` octal-escape decoding.
+  - `components/tycho-files` keeps zero Wayland, Smithay, GTK, Lua, or DDS dependencies.
+
+Drops: Exact full-archive `total_entries` count on truncated `.tar`/`.tar.gz` streams beyond `max_entries + 1` (`inspect_tar_reader` now stops immediately on the first entry past `max_entries` so large compressed archives cannot freeze the TUI; non-truncated tar archives and `.zip` archives still report exact `total_entries`).
+
+Tests:
+  - `tycho_files_resolve_start_dir_and_miller_relative_path` (`components/tycho-files/src/fs_core.rs`): resolves `"."` and lexical `"a/../b"` paths to absolute `PathBuf`s via `resolve_start_dir`, and calls `index_miller_columns(Path::new("."), None, &FilterQuery::default())` verifying `snapshot.current.dir.is_absolute()` and `snapshot.parent.is_some()` (when cwd is not `"/"`) -> assertions pass.
+  - `tycho_files_tar_early_stop_and_mount_prioritization` (`components/tycho-files/src/ops.rs`): writes a 12-entry synthetic `.tar.gz` archive, calls `inspect_archive(&tgz, 2)` and asserts `entries.len() == 2`, `truncated == true`, and `total_entries == 3` (proving early stop before scanning entries 4..12); passes mixed `/proc/mounts` entries (`proc`, `sysfs`, `tmpfs`, `cgroup2`, fixed `/dev/nvme0n1p2 -> /`, and removable `/dev/sdb1 -> /run/media/testuser/USB`) through `parse_proc_mounts` + `prioritize_mounts_for_ui` and asserts virtual filesystems are excluded and the removable mount is ordered at index `0` ahead of `/` -> assertions pass.
+  - `tycho_files_preview_rejects_fifo_special_file_without_blocking` (`components/tycho-files/src/preview.rs`, `#[cfg(unix)]`): creates real named pipes `pipe.png`, `pipe.tar`, and `pipe.txt` via `/usr/bin/mkfifo` in a `tempdir`, invokes `build_preview` on all three with `kitty_enabled = true`, and asserts each returns `PreviewContent::Binary` containing `"Special file"` immediately without blocking -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub fn resolve_start_dir' components/tycho-files/src/fs_core.rs && grep -qE 'pub fn prioritize_mounts_for_ui' components/tycho-files/src/ops.rs && grep -qE 'fn tycho_files_resolve_start_dir_and_miller_relative_path' components/tycho-files/src/fs_core.rs && grep -qE 'fn tycho_files_tar_early_stop_and_mount_prioritization' components/tycho-files/src/ops.rs && grep -qE 'fn tycho_files_preview_rejects_fifo_special_file_without_blocking' components/tycho-files/src/preview.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5G: Harden `tycho-files` TUI & CLI (Relative Launch, Modal Safety, Async Gen Filter, Kitty Resize & Mounts Guard)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5G: Wire `resolve_start_dir` across `tycho-files` CLI/TUI (`BUG-0142`), snapshot `ConfirmDelete { targets }` & block modal mouse events (`BUG-0143`), filter stale `IndexWorker` generations (`BUG-0144`), eliminate sync directory preview fallback (`BUG-0145`), sync Kitty Graphics preview dims after layout/resize (`BUG-0146`), filter mounts & block fixed-mount eject (`BUG-0147`), and add regression tests (`TASK-0150`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/src/tui.rs
+  - components/tycho-files/src/main.rs
+READ_ONLY_REFS:
+  - components/tycho-files/src/fs_core.rs:1-290 (resolve_start_dir, index_directory, index_miller_columns, IndexWorker)
+  - components/tycho-files/src/ops.rs:900-975 (parse_proc_mounts, discover_mounts, is_virtual_filesystem, prioritize_mounts_for_ui)
+  - components/tycho-files/src/preview.rs:1-120,390-480 (PreviewContent, build_preview, clear_kitty_graphics_sequence)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/fs_core.rs`, `src/ops.rs`, `src/preview.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn resolve_start_dir' components/tycho-files/src/fs_core.rs && grep -qE 'pub fn prioritize_mounts_for_ui' components/tycho-files/src/ops.rs
+
+[MUTATION_SPEC]
+Goal: Eliminate all high- and medium-severity `tycho-files` TUI/CLI runtime defects so default launch (`tycho-files`), destructive delete confirmation, async directory navigation, directory/image previews in `rio`, and the `udisks2` Mounts drawer behave safely and deterministically.
+
+Contract & Behavior:
+  1. `components/tycho-files/src/main.rs` (`BUG-0142`, `BUG-0147`):
+     - Keep `CliArgs::default().path == PathBuf::from(".")` (pure CLI parser).
+     - In `run_cli`, resolve `let start_dir = resolve_start_dir(&args.path)?;` before `--list-json`, `--dry-run`, and `run_tui`, so `--list-json` and `--dry-run` always report an absolute `listing_dir` (never `"."`) and `run_tui` receives an absolute starting directory.
+     - In `--dry-run`, pass discovered mounts through `prioritize_mounts_for_ui` so `mounts_discovered` reflects the filtered UI mount count instead of 70+ kernel pseudo-filesystems.
+  2. `components/tycho-files/src/tui.rs`:
+     - Relative path safety (`BUG-0142`):
+       - Resolve `start_dir = resolve_start_dir(&start_dir)?` at the start of `run_tui`, and normalize `current_dir` via `resolve_start_dir(&current_dir).unwrap_or(current_dir)` in `FilesApp::new` whenever `!current_dir.is_absolute()`, ensuring `Parent` column rendering and `h`/`Left` parent navigation work on default launch.
+     - Modal delete snapshot & mouse isolation (`BUG-0143`):
+       - Change `InputMode::ConfirmDelete` to `InputMode::ConfirmDelete { targets: Vec<PathBuf> }`.
+       - On `KeyCode::Char('D')` in `handle_normal_key`: snapshot `let targets = self.active_targets();`, store them in `InputMode::ConfirmDelete { targets }`, and show count (plus target basename when `len == 1`) in `status_message`.
+       - On `KeyCode::Char('y') | KeyCode::Char('Y')` in `handle_confirm_delete_key`: extract `targets` from `std::mem::replace(&mut self.mode, InputMode::Normal)` and enqueue `PendingAction::DeletePermanent { paths: targets }` — never re-compute `self.active_targets()`.
+       - In `handle_mouse_event`:
+         - If `matches!(self.mode, InputMode::ConfirmDelete { .. } | InputMode::Rename { .. } | InputMode::Filter)`, return immediately without mutating state.
+         - If `self.mode == InputMode::Mounts`, process mouse events strictly inside `self.last_regions.mounts` and unconditionally `return` afterward so clicks/scrolls outside the overlay never fall through to `current`/`parent` panes.
+     - `IndexWorker` generation filtering (`BUG-0144`):
+       - Track `latest_index_gen: u64` on `FilesApp` (initialized to `0`).
+       - Add `pub fn record_index_request(&mut self, generation: u64)` (updates `self.latest_index_gen = generation`) and `pub fn accept_index_result(&mut self, generation: u64, result: Result<MillerSnapshot, FilesError>) -> bool` (if `generation < self.latest_index_gen`, drops the stale result and returns `false` without mutating `current_dir`, `snapshot`, or `status_message`; otherwise applies `Ok(snapshot)` via `self.apply_snapshot(snapshot)` or sets `Index error: {err}` and returns `true`).
+       - In `run_tui`, store `let gen = worker.request(...); app.record_index_request(gen);` on every reindex request and route every `worker.try_recv()` tuple `(gen, result)` through `app.accept_index_result(gen, result)`.
+     - Non-blocking directory previews & truncated archive display (`BUG-0145`):
+       - In `refresh_preview()`, when `entry.is_dir` is `true`: if `self.snapshot.preview_dir` matches `entry.path`, populate `PreviewContent::Directory(preview_dir.entries.clone())`; otherwise do NOT call synchronous `build_preview` — set `self.preview = PreviewContent::Empty` and `self.needs_reindex = true` so `IndexWorker` delivers the sorted directory preview asynchronously. Also set `self.needs_reindex = true` on right-click selection in `handle_mouse_event` when `entry.is_dir` or index changed.
+       - In `render_preview_pane` for `PreviewContent::Archive(summary)`: when `summary.truncated` is `true`, display `"{}+ entries"` (`summary.entries.len()`) so truncated tar counts are clearly marked as lower bounds.
+     - Post-layout Kitty Graphics dimension sync (`BUG-0146`):
+       - Track `last_preview_dims: Option<(u16, u16)>` on `FilesApp` (updated whenever `refresh_preview` builds a preview from `self.last_regions.preview`).
+       - Add `pub fn sync_preview_to_layout(&mut self) -> bool`: compares current inner preview dims `self.last_regions.preview.map(|r| (r.width.saturating_sub(2), r.height.saturating_sub(2)))` against `self.last_preview_dims`; when they differ and `self.kitty_enabled` with `matches!(self.preview, PreviewContent::Image { .. })` (and `cols > 0 && rows > 0`), re-invokes `self.refresh_preview()` so `kitty_sequence` encodes the exact post-layout `c=<cols>,r=<rows>`, returning `true`.
+       - In `run_tui`: call `app.sync_preview_to_layout()` immediately *after* `terminal.draw(|frame| draw_files_app(frame, &mut app))?` and *before* `sync_kitty_preview(&app, &mut last_kitty_drawn)?`; on `Event::Resize(_, _)`, clear `last_kitty_drawn = None` and do not call `app.refresh_preview()` before the next `terminal.draw`.
+     - Mounts prioritization & fixed-mount eject guard (`BUG-0147`):
+       - Pass `mounts` through `prioritize_mounts_for_ui` inside `FilesApp::new` and after post-eject `discover_mounts` refresh in `execute_pending_action`.
+       - In `handle_mounts_key` on `KeyCode::Char('e')`: if `!mount.removable`, do NOT queue `PendingAction::EjectMount`; instead set `self.status_message = format!("Cannot eject fixed mount: {}", mount.mount_point.display())`. Queue `PendingAction::EjectMount` only when `mount.removable` is `true`.
+
+Must still work:
+  - Existing `tycho_files_tui_miller_narrow_keyboard_and_mouse_parity` (`120x36` wide 3-column layout, `60x18` narrow layout with 90-char filename, keyboard + mouse parity) and `tycho_files_cli_parses_flags_and_rejects_conflicts` pass unchanged.
+  - `tycho-files --dry-run` exits `0` and prints valid JSON with an absolute `listing_dir` starting with `"/"`.
+
+Drops: none
+
+Tests:
+  - `tycho_files_tui_modal_safety_stale_gen_kitty_resize_and_mounts_guard` (`components/tycho-files/src/tui.rs`): exercises all 6 fixes through real `FilesApp` + `draw_files_app` (`TestBackend`) entry points:
+    1. Relative `"."` init resolves `app.current_dir.is_absolute()` and pressing `h` navigates to `parent`.
+    2. Pressing `D` on entry 0 creates `InputMode::ConfirmDelete { targets }` holding entry 0; sending mouse clicks/scrolls inside `current` during `ConfirmDelete`, `Rename`, `Filter`, and outside `mounts` during `Mounts` leaves `selected_index` unchanged; mutating `app.selected_index` (or applying a reordered snapshot) before pressing `y` still queues `PendingAction::DeletePermanent` with entry 0's path.
+    3. Calling `app.record_index_request(2)` then `app.accept_index_result(1, Ok(stale_snapshot))` returns `false` and leaves `app.current_dir` untouched, whereas `accept_index_result(2, Ok(fresh_snapshot))` returns `true` and updates `app.current_dir`.
+    4. Moving selection onto a directory absent from `snapshot.preview_dir` sets `app.preview == PreviewContent::Empty` and `app.take_needs_reindex() == true` without reading the directory synchronously.
+    5. Selecting a real synthetic PNG with `kitty_enabled = true`, rendering at `120x36` then calling `sync_preview_to_layout()`, and resizing to `160x48` then calling `sync_preview_to_layout()` updates `kitty_sequence` `c=<inner_w>,r=<inner_h>` to match `app.last_regions.preview` at both sizes.
+    6. Constructing `FilesApp` with mixed `proc`/`tmpfs`/fixed `/`/removable `/run/media/testuser/USB` mounts retains only removable + fixed (removable at index 0), pressing `e` on the fixed mount refuses with `"Cannot eject fixed mount"` and queues `None`, and pressing `e` on the removable mount queues `PendingAction::EjectMount`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -- --dry-run | grep -qE '"listing_dir": "/') && grep -qE 'ConfirmDelete\s*\{' components/tycho-files/src/tui.rs && grep -qE 'pub fn accept_index_result' components/tycho-files/src/tui.rs && grep -qE 'pub fn sync_preview_to_layout' components/tycho-files/src/tui.rs && grep -qE 'fn tycho_files_tui_modal_safety_stale_gen_kitty_resize_and_mounts_guard' components/tycho-files/src/tui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5H: Fix Pure-Rust OSD `value_label` Horizontal Budget & Pixel-Bounds Regression Tests
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5H: Fix `render_osd_pill_argb8888` in `components/osd/src/rust_ui.rs` so short titles yield unused horizontal width to `value_label` (`BUG-0148`) and add pixel-column non-clipping regression tests for narrow `240px`/`260px` pills (`TASK-0150`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/src/rust_ui.rs
+READ_ONLY_REFS:
+  - components/osd/src/ui.rs:1-130 (OsdPresentation, present_osd_event, OSD_CSS)
+  - components/osd/src/lib.rs:1-140 (OsdConfig, OsdEvent, MIN_OSD_WIDTH_PX)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `src/ui.rs`, `src/main.rs`, `README.md`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/osd/src/rust_ui.rs && grep -qE 'pub fn render_osd_pill_argb8888' components/osd/src/rust_ui.rs
+
+[MUTATION_SPEC]
+Goal: Prevent premature horizontal clipping of `value_label` (such as `OsdEvent::Media { action: "play-pause" }` or 20-char labels at `240px`/`260px`) in the pure-Rust `tiny-skia` OSD pill renderer while guaranteeing title and value never overlap or exceed pill padding.
+
+Contract & Behavior:
+  1. `components/osd/src/rust_ui.rs` (`BUG-0148`):
+     - In `render_osd_pill_argb8888`, replace the fixed `max_value_w = usable_w / 2` cap with dynamic remaining-width budgeting:
+       - Compute `title_w = text_width_px(&presentation.title, scale)`.
+       - Compute `reserved_title_w = title_w.min(usable_w / 2)`.
+       - Compute `max_value_w = usable_w.saturating_sub(reserved_title_w.saturating_add(min_gap))`.
+       - Keep `value_start_x = inner_right.saturating_sub(value_w.min(max_value_w))` and `title_max_x = value_start_x.saturating_sub(min_gap).max(inner_left)`.
+     - Behavior invariants:
+       - When `title` is short (e.g., `"Media"`, `58px` at `scale = 2`), `"PLAY-PAUSE"` (`118px` at `scale = 2`) renders completely unclipped at both `240x64` and `260x64` with `>= 12px` separation from `"MEDIA"`.
+       - When `scale = 1` with a 20-char `Media` value (`119px`) at `240x64`, all 20 characters including trailing `"..."` fit inside `max_value_w` (`177px`) without clipping.
+       - When both `title` and `value_label` are very long, `title` is capped at `title_max_x` (`<= inner_left + usable_w / 2`), `value_label` stays strictly inside `[value_start_x, inner_right]`, and a gap of at least `min_gap` (`6 * scale`) separates them with zero overlap.
+     - Keep `#[cfg(not(feature = "rust-ui"))]` stubs untouched so all 4 feature combinations compile cleanly with `-D warnings`.
+
+Must still work:
+  - Existing `osd_rust_ui_renders_narrow_long_text_alert_and_benchmark` and all default `gtk4-ui`, `--no-default-features`, `--no-default-features --features rust-ui`, and `--all-features` builds and tests pass unchanged.
+
+Drops: none
+
+Tests:
+  - `osd_rust_ui_media_play_pause_and_long_value_bounds` (`components/osd/src/rust_ui.rs`, `#[cfg(all(test, feature = "rust-ui"))]`):
+    - Renders `present_osd_event(&OsdEvent::Media { action: "play-pause".into() }, 240)` at `240x64` and `present_osd_event(..., 260)` at `260x64` via `render_osd_pill_argb8888`, scans pixel columns in the `BGRA` buffer for `title_rgb` and `value_rgb`, and asserts:
+      - `value_label` (`"PLAY-PAUSE"`, `118px` wide at `scale = 2`, right-aligned to `width - PAD_X`) has foreground pixels spanning from its first glyph column (`'P'`) through its last glyph column (`'E'`), proving zero right-side clipping.
+      - The horizontal gap between the rightmost `title` foreground pixel and the leftmost `value_label` foreground pixel is `>= 12px`, and all text pixels lie strictly inside `[PAD_X, width - PAD_X)`.
+    - Renders a long `Media` action (`"track-with-very-long-title-name"`, producing a 20-char `"..."`-truncated label) at `240x64`, asserting foreground pixels cover the full `text_width_px(&pres.value_label, 1)` span including the trailing `"..."` dots without clipping.
+    - Renders a presentation where both `title` and `value_label` exceed 25 chars at `240x64`, asserting `>= 6px` separation and zero out-of-padding text pixels -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo clippy --no-default-features --features rust-ui --all-targets -- -D warnings && cargo clippy --all-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo test --no-default-features --features rust-ui && cargo test --all-features) && grep -qE 'fn osd_rust_ui_media_play_pause_and_long_value_bounds' components/osd/src/rust_ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5I: Benchmark Pure-Rust UI Prototype & Author Phase 5A Toolkit Evaluation Report (Restaged STEP 5E)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5I: Measure `tycho-osd` (`gtk4-ui` vs. `rust-ui` release binary size, `ldd` shared-library footprint, cold `--dry-run` `VmHWM`, and `--benchmark-frames` rasterization latency), write the Phase 5A pure-Rust UI evaluation report (`docs/baselines/phase5a-rust-ui-eval.md`), and update `components/osd/README.md` (restaged `STEP 5E`, `TASK-0148`, `TASK-0149`, `D2`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - docs/baselines/phase5a-rust-ui-eval.md (NEW)
+  - components/osd/README.md
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:16,24,125,172 (D2 GTK 4 first + Phase 5 pure-Rust UI evaluation criteria)
+  - docs/baselines/phase0-ram-vram.md:1-80 (baseline report style and formatting conventions)
+  - components/osd/Cargo.toml:1-35 (gtk4-ui and rust-ui feature definitions)
+  - components/osd/src/rust_ui.rs:1-120 (RustUiBenchmarkReport and sctk + tiny-skia implementation)
+  - components/osd/README.md:1-61 (existing CLI and verification docs)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify any Rust source files, `Cargo.toml`/`Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/osd/src/rust_ui.rs && grep -qE 'rust-ui\s*=' components/osd/Cargo.toml && grep -qE 'fn osd_rust_ui_media_play_pause_and_long_value_bounds' components/osd/src/rust_ui.rs
+
+[MUTATION_SPEC]
+Goal: Produce a concrete, evidence-backed Phase 5A pure-Rust UI evaluation report comparing the measured `gtk4-ui` and `rust-ui` (`sctk` + `tiny-skia`) `tycho-osd` builds alongside an architectural assessment of `iced`, `egui`, and `xilem` across Project-Tycho's shell slots so Phase 5B/6 UI decisions rest on real measurements.
+
+Contract & Behavior:
+  1. Offline empirical measurements (executed during this step against `components/osd`; record actual observed output with zero fabricated metrics):
+     - Build `tycho-osd` in `--release` twice:
+       - Default `gtk4-ui`: `cargo build --release` (target binary size, `ldd` dynamic library count & key GTK/GLib/Cairo/Pango libs, `--dry-run` `VmHWM` peak RSS).
+       - Opt-in `rust-ui`: `cargo build --release --no-default-features --features rust-ui` (target binary size, `ldd` dynamic library count, `--dry-run` `VmHWM` peak RSS, and `--benchmark-frames 200` JSON rasterization timing at `240x64` and `320x64`).
+     - Clearly note in the report that live Wayland surface/GPU VRAM comparison under a running `tycho-compositor` session requires interactive hardware/VM verification in Phase 5B (`TASK-0022`).
+  2. `docs/baselines/phase5a-rust-ui-eval.md` (NEW):
+     - Include structured sections:
+       - `## Scope & Methodology`: host architecture (`uname -m`), Rust toolchain version, exact commands run, and offline vs. live Wayland boundary.
+       - `## Empirical Measurements (tycho-osd: gtk4-ui vs. rust-ui)`: Markdown comparison table of measured binary size (bytes / MiB), `ldd` linked shared-library count, cold `--dry-run` peak RSS (`VmHWM`), and `rust-ui` per-frame software rasterization latency (`avg_us_per_frame` from `--benchmark-frames 200`).
+       - `## Toolkit Evaluation Matrix (GTK 4 vs. sctk+tiny-skia vs. iced vs. egui vs. xilem)`: concrete engineering comparison covering Wayland `zwlr_layer_shell_v1` maturity, idle RAM/VRAM & GPU context cost (`wgpu`/EGL vs. SHM), font/HiDPI/IME/accessibility ergonomics, dependency/offline-cache footprint (explicitly noting `iced`/`egui`/`xilem` were not pre-cached offline while `sctk` + `tiny-skia` built offline with zero C UI deps), and borrow-checker / maintenance risk per `docs/DE_ARCHITECTURE.md` §8.2.
+       - `## Per-Slot Recommendation (Phase 5B / Phase 6)`: explicit go/no-go recommendation for `osd`, `bar`, `launcher`, `notifications`, and `tycho-control` (retaining GTK 4 as the default interactive shell toolkit while keeping `rust-ui` as an opt-in low-footprint backend for non-interactive `osd` pending live hardware verification, and documenting concrete triggers that would justify revisiting `iced`/`xilem` post-v1.0).
+  3. `components/osd/README.md`:
+     - Document `--features rust-ui`, `--backend <gtk4|rust>`, `--benchmark-frames <N>`, the expanded build/verification gate commands (`--no-default-features --features rust-ui` and `--all-features`), and a link to `docs/baselines/phase5a-rust-ui-eval.md`.
+
+Must still work:
+  - `components/osd` builds and passes all tests unchanged across default, `--no-default-features`, `--no-default-features --features rust-ui`, and `--all-features`.
+  - Zero fabricated metrics and zero sensitive host identifiers (do not include real hostnames, usernames, IPs, or home paths in the report).
+
+Drops: none
+
+Tests:
+  - `eval_report_sections_and_osd_readme_check`: verify `docs/baselines/phase5a-rust-ui-eval.md` exists and contains all 4 required section headings (`## Scope & Methodology`, `## Empirical Measurements`, `## Toolkit Evaluation Matrix`, `## Per-Slot Recommendation`), mentions `gtk4-ui`, `rust-ui`, `iced`, `egui`, and `xilem`, and verify `components/osd/README.md` documents `--features rust-ui`, `--backend`, `--benchmark-frames`, and `phase5a-rust-ui-eval.md` -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && test -f docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Scope & Methodology' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Empirical Measurements' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Toolkit Evaluation Matrix' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Per-Slot Recommendation' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'iced' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'egui' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'xilem' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'rust-ui' components/osd/README.md && grep -qE -- '--benchmark-frames' components/osd/README.md && grep -qE 'phase5a-rust-ui-eval\.md' components/osd/README.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

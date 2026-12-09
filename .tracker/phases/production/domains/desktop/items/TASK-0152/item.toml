@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0152"
+type = "task"
+title = "Harden components/tycho-files TUI & CLI: resolve relative starting paths in main.rs/run_tui/FilesApp::new (BUG-0142), snapshot ConfirmDelete { targets } + block modal mouse events (BUG-0143), filter stale IndexWorker generations (BUG-0144), eliminate sync directory preview fallback (BUG-0145), sync Kitty Graphics preview dims after layout/resize (BUG-0146), filter/prioritize mounts & refuse fixed-mount eject (BUG-0147), and add full regression tests (TASK-0150)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-09T04:26:25Z"
+updated_at = "2026-12-09T04:26:25Z"
+source_ref = "STEP 5G"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

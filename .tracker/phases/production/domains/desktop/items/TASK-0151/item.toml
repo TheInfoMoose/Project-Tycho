@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0151"
+type = "task"
+title = "Harden components/tycho-files core & preview: add resolve_start_dir + normalize relative paths in index_miller_columns (BUG-0142), stop inspect_tar_reader after max_entries + 1 & guard build_preview against non-regular special files/FIFOs (BUG-0145), and add is_virtual_filesystem + prioritize_mounts_for_ui (BUG-0147) (TASK-0150)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-09T04:26:25Z"
+updated_at = "2026-12-09T04:26:25Z"
+source_ref = "STEP 5F"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

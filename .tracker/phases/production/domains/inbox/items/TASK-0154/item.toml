@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0154"
+type = "task"
+title = "Restage deferred STEP 5E: run empirical offline measurements (gtk4-ui vs. rust-ui binary size, ldd deps, --dry-run VmHWM, --benchmark-frames latency), author docs/baselines/phase5a-rust-ui-eval.md, and update components/osd/README.md with fixed -- grep gate (TASK-0148, TASK-0149, D2)"
+status = "open"
+severity = "medium"
+scope_ref = "inbox"
+created_at = "2026-12-09T04:26:25Z"
+updated_at = "2026-12-09T04:26:25Z"
+source_ref = "STEP 5I"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
