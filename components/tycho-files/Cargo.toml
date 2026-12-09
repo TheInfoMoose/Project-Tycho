@@ -1,0 +1,23 @@
+[package]
+name = "tycho-files"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone pure-Rust async filesystem core and TUI file manager for Project-Tycho"
+
+[lib]
+name = "tycho_files"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+chrono = "0.4"
+percent-encoding = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "sync", "time", "macros", "io-util"] }
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+tempfile = "3"
