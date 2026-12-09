@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0144"
 type = "task"
 title = "Implement standalone components/tycho-files async filesystem core (FilesConfig, tokio::fs concurrent directory & 3-column Miller indexer, generation-cancelled IndexWorker, recursive copy/move with conflict policies, FreeDesktop.org Trash + restore, cycle-safe two-phase bulk rename, .tar/.tar.gz/.zip archive inspection, and /proc/mounts udisks2 mount discovery + tycho-removable-media-ctl runner) (D10)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T03:30:20Z"
-updated_at = "2026-12-09T03:30:20Z"
+updated_at = "2026-12-09T03:42:46Z"
 source_ref = "STEP 5A"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 5
 iteration_count = 1
+last_timer_session = "TASK-0144@2026-12-09T03:37:33Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "81bc15d"
+summary = "STEP 5A: Implement Standalone `components/tycho-files` Async Filesystem Core (phased check PASS)"
