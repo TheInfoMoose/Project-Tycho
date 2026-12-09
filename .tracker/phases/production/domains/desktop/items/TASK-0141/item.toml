@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0141"
 type = "task"
 title = 'Harden components/notifications: separate MAX_CONTROL_RESPONSE_BYTES (512 KiB) for 50-entry ControlRequest::History (BUG-0125), wrap multi-action buttons in gtk4::FlowBox within 320px (BUG-0126), render app_icon to match "icon-static" (BUG-0127), and fix --notify-test flag greediness + add binary CLI tests (BUG-0128) (closes FEAT-0013)'
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T02:18:26Z"
-updated_at = "2026-12-09T02:18:26Z"
+updated_at = "2026-12-09T02:34:36Z"
 source_ref = "STEP 4AB"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0141@2026-12-09T02:31:51Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "32f03ae"
+summary = "STEP 4AB: Harden `components/notifications` History Framing, Wrapping Actions, `app_icon`, and CLI Parser (phased check PASS)"
