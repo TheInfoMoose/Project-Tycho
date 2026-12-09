@@ -20,7 +20,7 @@ Usage: tycho-tui-suite-verify.sh --self-test | --help
 
 Runs offline validation of the Project-Tycho tui-suite component:
   - Required files, executable bits, bash -n, and zero-eval/zero-python/hygiene checks
-  - slots.toml pinned Phase 4 defaults (rio, chromium, yazi, btop, bluetui, wiremix,
+  - slots.toml pinned defaults (rio, chromium, tycho-files, btop, bluetui, wiremix,
     lazygit, nvim) and tycho-control SlotRegistry TOML compatibility
   - chromium-flags.conf Wayland/PipeWire/keyring flags and chromium-policy.json
     JSON validity and hardening defaults
@@ -121,7 +121,7 @@ assert_slot_entry() {
 
 assert_slot_entry "terminal" "rio" "app"
 assert_slot_entry "browser" "chromium" "app"
-assert_slot_entry "file_manager" "yazi" "app"
+assert_slot_entry "file_manager" "tycho-files" "app"
 assert_slot_entry "system_monitor" "btop" "tui_suite"
 assert_slot_entry "bluetooth" "bluetui" "tui_suite"
 assert_slot_entry "mixer" "wiremix" "tui_suite"

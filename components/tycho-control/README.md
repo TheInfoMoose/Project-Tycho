@@ -24,7 +24,7 @@ Standalone declarative slot registry, `user.d/`-preserving configuration compile
 | :--- | :--- | :--- |
 | `shell` | `bar`, `launcher`, `notifications`, `osd`, `display_wallpaper` | `tycho-bar`, `tycho-launcher`, `tycho-notifications`, `tycho-osd`, `tycho-wallpaper-daemon` |
 | `session` | `greeter`, `power_menu`, `lock` | `regreet`, `tycho-power-session --menu`, `tycho-lock` |
-| `app` | `terminal`, `browser`, `file_manager` | `rio`, `chromium`, `yazi` (temporary Phase 4 slot until `tycho-files`) |
+| `app` | `terminal`, `browser`, `file_manager` | `rio`, `chromium`, `tycho-files` |
 | `tui_suite` | `system_monitor`, `bluetooth`, `mixer`, `network_tui`, `git_tui`, `editor` | `btop`, `bluetui`, `wiremix`, `tycho-network-ctl`, `lazygit`, `nvim` |
 
 ## `user.d/` Preservation & Atomic Compilation

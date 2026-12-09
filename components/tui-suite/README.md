@@ -9,7 +9,7 @@ All slots conform to the `tycho-control` `SlotRegistry` TOML contract (`version 
 |---|---|---|---|
 | `terminal` | `app` | `rio` | GPU-accelerated Rust terminal emulator (Kitty Graphics + Sixel, D10) |
 | `browser` | `app` | `chromium` | Debian Wayland browser with hardening policy (swappable to `ungoogled-chromium` in `NovOS`, D10) |
-| `file_manager` | `app` | `yazi` | Temporary Phase 4 file manager slot (superseded by `tycho-files` in Phase 5A, D10) |
+| `file_manager` | `app` | `tycho-files` | Custom pure-Rust TUI file manager with Miller columns and Kitty Graphics previews (D10) |
 | `system_monitor` | `tui_suite` | `btop` | System resource monitor TUI (D9) |
 | `bluetooth` | `tui_suite` | `bluetui` | Bluetooth management TUI over `bluez` (D7) |
 | `mixer` | `tui_suite` | `wiremix` | PipeWire/WirePlumber audio mixer TUI |

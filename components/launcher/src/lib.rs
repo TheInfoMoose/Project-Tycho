@@ -130,7 +130,7 @@ impl Default for LoadedSlots {
         let defaults: [(&str, &str, &[&str]); 9] = [
             ("terminal", "rio", &[]),
             ("browser", "chromium", &[]),
-            ("file_manager", "yazi", &[]),
+            ("file_manager", "tycho-files", &[]),
             ("system_monitor", "btop", &[]),
             ("bluetooth", "bluetui", &[]),
             ("mixer", "wiremix", &[]),

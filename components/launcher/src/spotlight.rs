@@ -143,7 +143,7 @@ pub fn builtin_actions(slots: &LoadedSlots) -> Vec<SpotlightItem> {
     let terminal = slot_or_default(slots, "terminal", "rio");
     let control = slot_or_default(slots, "control", "tycho-control");
     let browser = slot_or_default(slots, "browser", "chromium");
-    let file_manager = slot_or_default(slots, "file_manager", "yazi");
+    let file_manager = slot_or_default(slots, "file_manager", "tycho-files");
     let system_monitor = slot_or_default(slots, "system_monitor", "btop");
     let bluetooth = slot_or_default(slots, "bluetooth", "bluetui");
     let power_menu = slot_or_default(slots, "power_menu", "tycho-power-session");
@@ -439,5 +439,54 @@ mod tests {
         assert_eq!(default_results[2].kind(), SpotlightKind::Action);
         assert_eq!(default_results[3].kind(), SpotlightKind::Action);
         assert_eq!(default_results[4].kind(), SpotlightKind::Action);
+    }
+
+    #[test]
+    fn spotlight_file_manager_defaults_to_tycho_files_and_honors_override() {
+        let default_actions = builtin_actions(&LoadedSlots::default());
+        let default_fm = default_actions
+            .iter()
+            .find_map(|item| match item {
+                SpotlightItem::Action(action) if action.name == "File Manager" => Some(action),
+                _ => None,
+            })
+            .expect("File Manager builtin action");
+        assert_eq!(default_fm.program, "rio");
+        assert_eq!(default_fm.args, vec!["-e", "tycho-files"]);
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after UNIX_EPOCH")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-launcher-fm-override-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+        std::fs::write(
+            temp_dir.join("slots.toml"),
+            r#"
+version = 1
+
+[slots.file_manager]
+command = "lf"
+args = []
+"#,
+        )
+        .expect("write temp slots.toml");
+
+        let overridden_slots = crate::load_slots_from_dirs(Some(&temp_dir), None);
+        let overridden_actions = builtin_actions(&overridden_slots);
+        let overridden_fm = overridden_actions
+            .iter()
+            .find_map(|item| match item {
+                SpotlightItem::Action(action) if action.name == "File Manager" => Some(action),
+                _ => None,
+            })
+            .expect("File Manager builtin action with override");
+        assert_eq!(overridden_fm.program, "rio");
+        assert_eq!(overridden_fm.args, vec!["-e", "lf"]);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

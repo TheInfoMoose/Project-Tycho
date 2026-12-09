@@ -118,9 +118,9 @@ impl Default for SlotRegistry {
             (
                 "file_manager",
                 SlotCategory::App,
-                "yazi",
+                "tycho-files",
                 &[][..],
-                "Temporary Phase 4 file manager slot (replaced by tycho-files in Phase 5A)",
+                "Custom pure-Rust TUI file manager with Kitty Graphics previews (D10)",
             ),
             // TuiSuite
             (
@@ -367,7 +367,7 @@ mod tests {
         );
         assert_eq!(
             defaults.get("file_manager").map(|s| s.command.as_str()),
-            Some("yazi")
+            Some("tycho-files")
         );
         assert_eq!(
             defaults.get("system_monitor").map(|s| s.command.as_str()),

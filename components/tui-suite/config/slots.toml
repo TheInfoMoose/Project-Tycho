@@ -25,9 +25,9 @@ description = "Default Debian Wayland web browser (swappable to ungoogled-chromi
 [slots.file_manager]
 id = "file_manager"
 category = "app"
-command = "yazi"
+command = "tycho-files"
 args = []
-description = "Temporary Phase 4 file manager slot (superseded by tycho-files in Phase 5A, D10)"
+description = "Custom pure-Rust TUI file manager with Miller columns and Kitty Graphics previews (D10)"
 
 [slots.system_monitor]
 id = "system_monitor"
