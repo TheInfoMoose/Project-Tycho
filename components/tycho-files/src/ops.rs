@@ -967,6 +967,9 @@ pub fn is_virtual_filesystem(fs_type: &str) -> bool {
             | "squashfs"
             | "binfmt_misc"
             | "selinuxfs"
+            | "fuse.portal"
+            | "fuse.gvfsd-fuse"
+            | "nfsd"
     )
 }
 
@@ -1382,6 +1385,58 @@ hostshare /mnt/host virtiofs rw,relatime 0 0
         assert!(!mount_points.contains(&Path::new("/proc")));
         assert!(!mount_points.contains(&Path::new("/run")));
         assert!(!mount_points.contains(&Path::new("/var/lib/containers/overlay")));
+
+        assert_eq!(
+            mount_points,
+            vec![
+                Path::new("/run/media/testuser/USB"),
+                Path::new("/"),
+                Path::new("/home"),
+                Path::new("/mnt/host"),
+                Path::new("/mnt/nas"),
+                Path::new("/mnt/nfs"),
+                Path::new("/mnt/sshfs"),
+            ]
+        );
+        assert!(ui_mounts[0].removable);
+        assert!(ui_mounts[1..].iter().all(|m| !m.removable));
+        assert_eq!(ui_mounts[1].fs_type, "overlay");
+    }
+
+    #[test]
+    fn tycho_files_virtual_fs_excludes_portal_gvfs_and_nfsd() {
+        assert!(is_virtual_filesystem("fuse.portal"));
+        assert!(is_virtual_filesystem("FUSE.PORTAL"));
+        assert!(is_virtual_filesystem("fuse.gvfsd-fuse"));
+        assert!(is_virtual_filesystem("nfsd"));
+
+        assert!(!is_virtual_filesystem("fuse.sshfs"));
+        assert!(!is_virtual_filesystem("nfs"));
+        assert!(!is_virtual_filesystem("nfs4"));
+        assert!(!is_virtual_filesystem("cifs"));
+        assert!(!is_virtual_filesystem("zfs"));
+        assert!(!is_virtual_filesystem("virtiofs"));
+
+        let proc_mounts = "\
+portal /run/user/1000/doc fuse.portal rw,nosuid,nodev,relatime 0 0
+gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw,nosuid,nodev,relatime 0 0
+nfsd /proc/fs/nfsd nfsd rw,relatime 0 0
+/dev/sdb1 /run/media/testuser/USB exfat rw,nosuid,nodev 0 0
+overlay / overlay rw,relatime 0 0
+//192.0.2.10/share /mnt/nas cifs rw,relatime 0 0
+192.0.2.10:/export/media /mnt/nfs nfs4 rw,relatime 0 0
+testuser@example.com:/data /mnt/sshfs fuse.sshfs rw,nosuid,nodev 0 0
+tank/home /home zfs rw,xattr,noacl 0 0
+hostshare /mnt/host virtiofs rw,relatime 0 0
+";
+        let parsed = parse_proc_mounts(proc_mounts, Path::new("/run/media"));
+        assert_eq!(parsed.len(), 10);
+
+        let ui_mounts = prioritize_mounts_for_ui(parsed);
+        let mount_points: Vec<&Path> = ui_mounts.iter().map(|m| m.mount_point.as_path()).collect();
+        assert!(!mount_points.contains(&Path::new("/run/user/1000/doc")));
+        assert!(!mount_points.contains(&Path::new("/run/user/1000/gvfs")));
+        assert!(!mount_points.contains(&Path::new("/proc/fs/nfsd")));
 
         assert_eq!(
             mount_points,
