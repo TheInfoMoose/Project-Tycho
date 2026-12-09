@@ -64,7 +64,7 @@ created_at = "2026-12-06T14:32:52Z"
 [[items.tasks]]
 id = "TASK-0155"
 title = "Fix Phase 5A.1 tycho-files regressions: propagate preview_error on MillerSnapshot to stop unreadable-directory infinite IndexWorker reindex loops & restore PreviewContent::Error (BUG-0154), and retain network (cifs/nfs/fuse.sshfs), zfs/virtiofs, and overlay / mounts in prioritize_mounts_for_ui (BUG-0155)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T05:03:20Z"
 
