@@ -39,3 +39,52 @@ title = "Research: Per-tile scaling & font sizing approach without foot IPC resi
 status = "open"
 severity = "low"
 created_at = "2026-11-24T03:08:44Z"
+
+[[items.tasks]]
+id = "TASK-0034"
+title = "Reconcile .rocket/components/*.md cards to D1-D6 (remove 5 orphaned, add 5 new, update 11 stale)"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:50:47Z"
+
+[[items.tasks]]
+id = "TASK-0035"
+title = "Extend measure-baseline.sh --self-test for multi-section append, compositor RSS, and meminfo errors"
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T03:51:11Z"
+
+[[items.tasks]]
+id = "TASK-0045"
+title = "Replace hardcoded /srv/devshare/Project-Tycho path in README.md with relative ."
+status = "pending"
+severity = "low"
+created_at = "2026-12-06T14:32:52Z"
+
+[[items.tasks]]
+id = "TASK-0155"
+title = "Fix Phase 5A.1 tycho-files regressions: propagate preview_error on MillerSnapshot to stop unreadable-directory infinite IndexWorker reindex loops & restore PreviewContent::Error (BUG-0154), and retain network (cifs/nfs/fuse.sshfs), zfs/virtiofs, and overlay / mounts in prioritize_mounts_for_ui (BUG-0155)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T05:03:20Z"
+
+[[items.tasks]]
+id = "TASK-0156"
+title = "Reconcile .rocket/components/*.md cards to active D1–D12 architecture: remove 5 orphaned retired cards, populate 8 empty cards, and update all 17 active cards with zero retired/placeholder references (TASK-0034)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T05:03:20Z"
+
+[[items.tasks]]
+id = "TASK-0157"
+title = "Harden scripts/measure-baseline.sh with malformed/missing --meminfo validation & expanded --self-test (TASK-0035), replace hardcoded /srv/devshare/Project-Tycho in README.md (TASK-0045), and document v1.0 components + resolved TASK-0023/TASK-0024 decisions"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T05:03:20Z"
+
+[[items.tasks]]
+id = "TASK-0158"
+title = "Add declarative NovOS amd64+arm64 release manifest (packaging/novos-manifest.toml covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python scripts/verify-release.sh release gate (FEAT-0006, TASK-0003, D5)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T05:03:20Z"

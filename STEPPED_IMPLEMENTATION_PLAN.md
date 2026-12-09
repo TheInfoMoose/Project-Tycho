@@ -3,7 +3,7 @@
 ## Step Execution Roadmap
 
 **Workflow:** phased
-**Nebulous stage:** `production`
+**Nebulous stage:** `post_production`
 **Base gate:** `rktb --path . audit --strict`
 **Per-component Rust CI gates (required in `[POST_GATE]` for every step that modifies Rust code under `components/<id>/`):** `(cd components/<id> && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)`
 **Forbidden paths:** `docs/DE_ARCHITECTURE.md:TILER_SPEC.md:TUI_DESKTOP_SUMMARY.md:STEPPED_IMPLEMENTATION_PLAN.md:.orrery/*:.phased/*`
@@ -28,16 +28,17 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 5A.1):** Resolve all Phase 5A review defects across `components/tycho-files` (`BUG-0142`–`BUG-0147`, `TASK-0150` — relative path resolution, `ConfirmDelete` snapshot & modal mouse isolation, `IndexWorker` generation filtering, non-blocking directory/FIFO preview & bounded tar inspection, post-layout Kitty Graphics dimension sync, and removable-only eject + virtual-mount filtering) and `components/osd` (`BUG-0148`, `TASK-0150` — `rust-ui` `value_label` horizontal budget), and restage deferred `STEP 5E` as `STEP 5I` (`TASK-0148`, `TASK-0149`) with the fixed `--benchmark-frames` grep gate so Phase 5A completes cleanly before advancing to `post_production`.
+**Phase goal (Phase 5B):** Stabilize Project-Tycho for DE v1.0 release (`v1.0.0-rc1`) in `post_production`: resolve both Phase 5A.1 `tycho-files` regressions (`BUG-0154` unreadable-directory infinite reindex loop & lost `PreviewContent::Error`, `BUG-0155` network/ZFS/virtiofs/`overlay`-root mount filtering), reconcile all `.rocket/components/*.md` cards to active D1–D12 architecture (`TASK-0034`), harden `scripts/measure-baseline.sh` and update `README.md` (`TASK-0035`, `TASK-0045`, `TASK-0023`, `TASK-0024`), add the declarative `NovOS` `amd64`+`arm64` release manifest and zero-Python release verification harness (`FEAT-0006`, `TASK-0003`, `D5`), and complete operator hardware RAM/VRAM + VRR sign-off and `rktb push` (`TASK-0022`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5F** | `/goal` | Harden `components/tycho-files` core & preview: add `resolve_start_dir` + normalize relative paths in `index_miller_columns` (`BUG-0142`), stop `inspect_tar_reader` after `max_entries + 1` & guard `build_preview` against non-regular special files/FIFOs (`BUG-0145`), and add `is_virtual_filesystem` + `prioritize_mounts_for_ui` (`BUG-0147`) (`TASK-0150`) | `components/tycho-files/src/{fs_core,ops,preview}.rs` | — |
-| 2 | **STEP 5G** | `/boost` | Harden `components/tycho-files` TUI & CLI: resolve relative starting paths in `main.rs`/`run_tui`/`FilesApp::new` (`BUG-0142`), snapshot `ConfirmDelete { targets }` + block modal mouse events (`BUG-0143`), filter stale `IndexWorker` generations (`BUG-0144`), eliminate sync directory preview fallback (`BUG-0145`), sync Kitty Graphics preview dims after layout/resize (`BUG-0146`), filter/prioritize mounts & refuse fixed-mount eject (`BUG-0147`), and add full regression tests (`TASK-0150`) | `components/tycho-files/src/{tui,main}.rs` | `STEP 5F` |
-| 3 | **STEP 5H** | `/goal` | Fix `components/osd` pure-Rust `render_osd_pill_argb8888` `value_label` horizontal budget so short titles yield unused space (rendering `Media` `"play-pause"` unclipped at `240px`/`260px`) and add pixel-column non-clipping regression tests (`BUG-0148`, `TASK-0150`) | `components/osd/src/rust_ui.rs` | — |
-| 4 | **STEP 5I** | `/goal` | Restage deferred `STEP 5E`: run empirical offline measurements (`gtk4-ui` vs. `rust-ui` binary size, `ldd` deps, `--dry-run` `VmHWM`, `--benchmark-frames` latency), author `docs/baselines/phase5a-rust-ui-eval.md`, and update `components/osd/README.md` with fixed `--` grep gate (`TASK-0148`, `TASK-0149`, `D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` | `STEP 5H` |
+| 1 | **STEP 5J** | `/goal` | Fix Phase 5A.1 `tycho-files` regressions: propagate `preview_error` on `MillerSnapshot` to stop unreadable-directory infinite `IndexWorker` reindex loops & restore `PreviewContent::Error` (`BUG-0154`), and retain network (`cifs`/`nfs`/`fuse.sshfs`), `zfs`/`virtiofs`, and `overlay` `/` mounts in `prioritize_mounts_for_ui` (`BUG-0155`) | `components/tycho-files/src/{fs_core,tui,ops}.rs` | — |
+| 2 | **STEP 5K** | `/goal` | Reconcile `.rocket/components/*.md` cards to active D1–D12 architecture: remove 5 orphaned retired cards, populate 8 empty cards, and update all 17 active cards with zero retired/placeholder references (`TASK-0034`) | `.rocket/components/*.md` | — |
+| 3 | **STEP 5L** | `/goal` | Harden `scripts/measure-baseline.sh` with malformed/missing `--meminfo` validation & expanded `--self-test` (`TASK-0035`), replace hardcoded `/srv/devshare/Project-Tycho` in `README.md` (`TASK-0045`), and document v1.0 components + resolved `TASK-0023`/`TASK-0024` decisions | `scripts/measure-baseline.sh`, `README.md` | — |
+| 4 | **STEP 5M** | `/goal` | Add declarative `NovOS` `amd64`+`arm64` release manifest (`packaging/novos-manifest.toml` covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python `scripts/verify-release.sh` release gate (`FEAT-0006`, `TASK-0003`, `D5`) | `packaging/novos-manifest.toml`, `scripts/verify-release.sh` | `STEP 5L` |
+| 5 | **[USER] 5N** | `[USER]` | Operator v1.0 release & hardware verification: run `rktb --path . push`, execute `scripts/verify-release.sh --check-manifest --check-scripts --check-rust`, capture hardware RAM/VRAM + DRM/KMS VRR baseline (`TASK-0022`), validate `NovOS` `amd64`/`arm64` build consumption, and cut `v1.0.0-rc1` tag | `docs/baselines/phase0-ram-vram.md`, `.rocket/components/*.toml`, `.tracker/` | `STEP 5J`, `STEP 5K`, `STEP 5M` |
 
 ### Completed
 
@@ -148,16 +149,12 @@
 | 103 | **STEP 5B** | `COMPLETED (2026-12-08)` | Implement `components/tycho-files` preview engine (Kitty Graphics Protocol APC encoder + `rio` capability detection), `ratatui` 3-column Miller TUI with full keyboard & mouse parity + `60x18` narrow fallback, `tycho-files` CLI (`--chooser-file`, `--list-json`, `--inspect`, `--dry-run`), and README (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,preview,tui,main}.rs,README.md}` |
 | 104 | **STEP 5C** | `COMPLETED (2026-12-08)` | Switch default `file_manager` slot from temporary `yazi` to `tycho-files` across `tycho-control`, `tui-suite`, and `launcher` while preserving `slots.toml`/`user.d/` user overrides (`D10`) | `components/tycho-control/{src/slots.rs,README.md}`, `components/tui-suite/{config/slots.toml,bin/tycho-tui-suite-verify.sh,README.md}`, `components/launcher/src/{lib,spotlight}.rs` |
 | 105 | **STEP 5D** | `COMPLETED (2026-12-08)` | Add opt-in pure-Rust Wayland `zwlr_layer_shell_v1` + `tiny-skia` SHM renderer prototype (`--features rust-ui`, `--backend <gtk4\|rust>`, `--benchmark-frames <N>`) to `components/osd` while keeping `default = ["gtk4-ui"]` zero-regression (`D2`) | `components/osd/{Cargo.toml,Cargo.lock,src/{lib,rust_ui,main}.rs}` |
+| 106 | **STEP 5F** | `COMPLETED (2026-12-08)` | Harden `components/tycho-files` core & preview: `resolve_start_dir`, normalized `index_miller_columns`, bounded `inspect_tar_reader`, non-regular special-file/FIFO preview guard, and `is_virtual_filesystem`/`prioritize_mounts_for_ui` (`BUG-0142`, `BUG-0145`, `BUG-0147`, `TASK-0150`) | `components/tycho-files/src/{fs_core,ops,preview}.rs` |
+| 107 | **STEP 5G** | `COMPLETED (2026-12-08)` | Harden `components/tycho-files` TUI & CLI: relative starting path resolution, `ConfirmDelete { targets }` snapshot & modal mouse isolation, `IndexWorker` generation filter, async-only directory preview, Kitty Graphics resize sync, and removable-only eject (`BUG-0142`–`BUG-0147`, `TASK-0150`) | `components/tycho-files/src/{tui,main}.rs` |
+| 108 | **STEP 5H** | `COMPLETED (2026-12-08)` | Fix `components/osd` pure-Rust `render_osd_pill_argb8888` `value_label` horizontal budget so short titles yield unused space and add pixel-column non-clipping regression tests (`BUG-0148`, `TASK-0150`) | `components/osd/src/rust_ui.rs` |
+| 109 | **STEP 5I** | `COMPLETED (2026-12-08)` | Restage deferred `STEP 5E`: run empirical offline measurements (`gtk4-ui` vs. `rust-ui`), author `docs/baselines/phase5a-rust-ui-eval.md`, and update `components/osd/README.md` (`TASK-0148`, `TASK-0149`, `D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` |
 
 ### Future phases
-
-- **Phase 5B — DE v1.0 Stabilization, Baseline Verification & `NovOS` Integration (`Neon High` / `[USER]`; Nebulous stage: `post_production`):**
-  - **Stage transition (`production -> post_production`):** Execute when Phases 3D–5A are feature-complete and ready to cut the stable DE milestone (`v0.1.0` / `v1.0.0-rc1` tag), moving remaining polish/packaging/verification items into `post_production`.
-  - **Goal:** Complete hardware RAM/VRAM + gaming VRR verification (`TASK-0022`), reconcile remaining `.rocket/` Markdown cards and doc backlog (`TASK-0034`, `TASK-0035`, `TASK-0045`), and validate declarative `NovOS` `amd64` + `arm64` consumption.
-  - **Done looks like:** Tagged stable DE release, verified `amd64`/`arm64` `NovOS` manifests, zero `rktb audit --strict` errors or `HierarchyDrift` warnings, and documented idle/gaming RAM/VRAM metrics.
-  - **Step titles:**
-    1. Reconcile `.rocket/components/*.md` cards (`TASK-0034`) and close remaining repo doc/baseline harness tasks (`TASK-0035`, `TASK-0045`)
-    2. Validate declarative `NovOS` packaging (`amd64` + `arm64`) and complete hardware RAM/VRAM + VRR/gaming verification (`TASK-0022`) `[USER]`
 
 - **Phase 6 — Post-Stable Late Queue: Custom Terminal, Custom Browser & Optional Modules (`Carbon` / Future; Nebulous stage: `production`):**
   - **Stage transition (`post_production -> production`):** Re-open `production` only after Phase 5B DE v1.0 is established, tagged, and stable.
@@ -7696,3 +7693,278 @@ rktb --path . audit --strict && test -f docs/baselines/phase5a-rust-ui-eval.md &
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
 ```
+
+
+---
+
+### STEP 5J: Fix `tycho-files` Unreadable-Directory Reindex Loop and Network/Root Mount Filtering
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5J: Propagate directory preview errors through `MillerSnapshot` to stop the infinite `IndexWorker` reindex loop and restore `PreviewContent::Error` (`BUG-0154`), and retain network (`cifs`/`nfs`/`fuse.sshfs`), non-`/dev/` (`zfs`/`virtiofs`), and `overlay`-backed `/` mounts in `prioritize_mounts_for_ui` (`BUG-0155`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/src/fs_core.rs
+  - components/tycho-files/src/tui.rs
+  - components/tycho-files/src/ops.rs
+READ_ONLY_REFS:
+  - components/tycho-files/src/preview.rs:155-170 (PreviewContent::Error directory error wording)
+  - components/tycho-files/src/lib.rs:1-40 (public re-exports of MillerSnapshot and prioritize_mounts_for_ui)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `main.rs`, `preview.rs`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn prioritize_mounts_for_ui' components/tycho-files/src/ops.rs && grep -qE 'pub fn accept_index_result' components/tycho-files/src/tui.rs
+
+[MUTATION_SPEC]
+Goal: Selecting an unreadable or vanished directory in `tycho-files` renders `PreviewContent::Error` once without re-arming `needs_reindex` in an endless loop (`BUG-0154`), and the Mounts overlay / `--dry-run` mount summary retains real network (`cifs`/`nfs`/`fuse.sshfs`), `zfs`/`virtiofs`, and `overlay`-backed `/` mounts while continuing to exclude non-root virtual pseudo-filesystems (`BUG-0155`).
+
+Contract & Behavior:
+  1. `components/tycho-files/src/fs_core.rs`:
+     - Extend `pub struct MillerSnapshot` with `#[serde(default)] pub preview_error: Option<(PathBuf, String)>` (preserving backwards-compatible deserialization when omitted).
+     - In `index_miller_columns(current_dir, selected_path, query)`:
+       - When `selected_path` is `None`, return `preview_dir: None, preview_error: None`.
+       - When `selected_path` is `Some(sel)`:
+         - Call `tokio::fs::metadata(sel).await`. If `Err(err)`, return `preview_dir: None, preview_error: Some((sel.to_path_buf(), format!("cannot read directory: {err}")))`.
+         - If `Ok(meta)` and `!meta.is_dir()`, return `preview_dir: None, preview_error: None`.
+         - If `Ok(meta)` and `meta.is_dir()`, call `index_directory(sel, &context_query).await`: on `Ok(listing)` return `preview_dir: Some(listing), preview_error: None`; on `Err(err)` return `preview_dir: None, preview_error: Some((sel.to_path_buf(), format!("cannot read directory: {err}")))`.
+     - Preserve `resolve_start_dir`, `index_directory`, and `IndexWorker` generation semantics unchanged.
+  2. `components/tycho-files/src/tui.rs`:
+     - In `FilesApp::refresh_preview()` for `entry.is_dir == true`:
+       - If `self.snapshot.preview_dir` matches `preview_dir.dir == entry.path`, set `self.preview = PreviewContent::Directory(preview_dir.entries.clone())` and return without setting `self.needs_reindex`.
+       - Else if `self.snapshot.preview_error` matches `(err_path, msg)` where `err_path == &entry.path`, set `self.preview = PreviewContent::Error(msg.clone())` and return without setting `self.needs_reindex = true`.
+       - Else (neither `preview_dir` nor `preview_error` matches `entry.path`), set `self.preview = PreviewContent::Empty` and `self.needs_reindex = true`.
+     - Update all `MillerSnapshot` struct literals in `tui.rs` (`run_tui` fallback and tests) to initialize `preview_error: None`.
+  3. `components/tycho-files/src/ops.rs`:
+     - Update `prioritize_mounts_for_ui(mounts: Vec<MountEntry>) -> Vec<MountEntry>` to retain every mount satisfying `mount.removable || mount.mount_point == Path::new("/") || !is_virtual_filesystem(&mount.fs_type)` (removing the `/dev/` device-prefix restriction for non-virtual filesystems and permitting `overlay` or other virtual fs types when mounted at `/`).
+     - Keep deterministic ordering: `removable` descending (`true` before `false`), then `mount_point` ascending, then `device` ascending.
+
+Must still work:
+  - Selecting a readable directory still populates `PreviewContent::Directory` asynchronously via `IndexWorker` without synchronous `std::fs::read_dir` fallback.
+  - Selecting a regular file still calls `build_preview` and leaves `MillerSnapshot.preview_error == None`.
+  - `ConfirmDelete { targets }` modal safety, `IndexWorker` generation filtering, and Kitty Graphics resize sync remain green.
+  - Non-root virtual filesystems (`proc`, `sysfs`, `tmpfs`, `cgroup2`, non-root `overlay`, `squashfs`) remain excluded from `prioritize_mounts_for_ui`, and removable mounts still sort first.
+
+Drops: none
+
+Tests:
+  - `tycho_files_unreadable_dir_preview_error_no_reindex_loop` (`components/tycho-files/src/tui.rs`): build a `FilesApp` selecting a directory entry (`locked_dir`), deliver a `MillerSnapshot` with `preview_dir: None` and `preview_error: Some((locked_dir, "cannot read directory: permission denied"))` via `accept_index_result`, and assert `matches!(app.preview, PreviewContent::Error(ref m) if m.contains("cannot read directory"))`, `!app.take_needs_reindex()`, and `TestBackend` render contains `"cannot read directory"`. Also invoke real `index_miller_columns` with a vanished `selected_path` (and on Unix non-root where `chmod 0o000` denies `read_dir`, a real `chmod 0o000` subdirectory restored to `0o755` afterward) -> verify `snapshot.preview_dir.is_none()`, `snapshot.preview_error` matches `(target, msg)` containing `"cannot read directory"`, and applying that snapshot to `FilesApp` produces `PreviewContent::Error` with `!app.take_needs_reindex()`.
+  - `tycho_files_prioritize_mounts_retains_network_zfs_and_overlay_root` (`components/tycho-files/src/ops.rs`): parse synthetic `/proc/mounts` lines containing `proc` (`/proc`), `tmpfs` (`/run`), non-root `overlay` (`/var/lib/containers/overlay`), root `overlay` (`/`), removable `/dev/sdb1` `exfat` (`/run/media/testuser/USB`), `//192.0.2.10/share` `cifs` (`/mnt/nas`), `192.0.2.10:/export/media` `nfs4` (`/mnt/nfs`), `testuser@example.com:/data` `fuse.sshfs` (`/mnt/sshfs`), `tank/home` `zfs` (`/home`), and `hostshare` `virtiofs` (`/mnt/host`) via `parse_proc_mounts` + `prioritize_mounts_for_ui` -> assert `proc`, `tmpfs`, and non-root `overlay` are excluded, removable USB sorts first, and all 6 remaining mounts (`/`, `/home`, `/mnt/host`, `/mnt/nas`, `/mnt/nfs`, `/mnt/sshfs`) are retained in deterministic order.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub preview_error:' components/tycho-files/src/fs_core.rs && grep -qE 'fn tycho_files_unreadable_dir_preview_error_no_reindex_loop' components/tycho-files/src/tui.rs && grep -qE 'fn tycho_files_prioritize_mounts_retains_network_zfs_and_overlay_root' components/tycho-files/src/ops.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5K: Reconcile `.rocket/components/*.md` Cards to Active D1–D12 Architecture (`TASK-0034`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5K: Remove the 5 orphaned retired `.rocket/components/*.md` cards, populate the 8 empty active `.md` cards, and reconcile all 17 existing active `.md` cards to match `.rocket/components/*.toml`, `.rocket/project.toml`, and `docs/DE_ARCHITECTURE.md` (`TASK-0034`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - .rocket/components/*.md
+READ_ONLY_REFS:
+  - .rocket/project.toml:1-427 (active connections and `desktop` `contains` hierarchy)
+  - .rocket/components/*.toml (authoritative metadata for all 25 active nodes)
+  - docs/DE_ARCHITECTURE.md:21-92 (Decisions D1–D12 and Modular Component Catalog)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `.rocket/project.toml`, `.rocket/components/*.toml`, `.tracker/*`, `docs/DE_ARCHITECTURE.md`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+rktb --path . audit --strict
+
+[MUTATION_SPEC]
+Goal: Every one of the 25 active `.rocket/components/<id>.toml` blueprints has a matching non-empty `.rocket/components/<id>.md` specification card describing the implemented D1–D12 architecture, with all 5 orphaned retired `.md` files removed (`TASK-0034`).
+
+Contract & Behavior:
+  1. Delete the 5 orphaned retired Markdown files that have no `.toml` counterpart:
+     - `.rocket/components/cosmic-adapter.md`
+     - `.rocket/components/osd-notifications.md`
+     - `.rocket/components/panel-host.md`
+     - `.rocket/components/river-adapter.md`
+     - `.rocket/components/system-tray.md`
+  2. Populate the 8 currently empty (0-byte) active Markdown cards:
+     - `audio-media.md`, `greeter.md`, `network.md`, `notifications.md`, `osd.md`, `sharing.md`, `tycho-compositor.md`, `tycho-files.md`
+  3. Update all 17 existing active Markdown cards to match the implemented D1–D12 architecture and `.rocket/project.toml` edges:
+     - `desktop.md`, `tycho-tiler.md`, `tycho-control.md`, `bar.md`, `launcher.md`, `power-session.md`, `session-entry.md`, `portals-polkit.md`, `lock-idle.md`, `keyring-secrets.md`, `clipboard.md`, `display-wallpaper.md`, `input-config.md`, `desktop-compat.md`, `screenshot-capture.md`, `removable-media.md`, `tui-suite.md`
+  4. Card format & hygiene across all 25 active `.rocket/components/*.md` files:
+     - Begin with `# <Name> (\`<id>\`)` (or `# Desktop` for `desktop.md`), followed by concise `## Scope` and `## Connections` sections aligned with `.rocket/components/<id>.toml` and `.rocket/project.toml` (including noting `desktop` parent containment for the 24 children, key binaries/configs/protocols, and D1–D12 decisions).
+     - Describe only the active architecture: zero `Placeholder` stubs and zero occurrences of retired identifiers (`river-adapter`, `cosmic-adapter`, `panel-host`, `osd-notifications`, `system-tray`, `Spike S1`, `Spike S4`).
+     - Zero sensitive host paths, usernames, IPs, or emails.
+
+Must still work:
+  - `rktb --path . audit --strict` exits `0` with zero `[ERROR]` findings and zero `[WARN] HierarchyDrift` warnings.
+  - All 25 `.rocket/components/*.toml` files and `.rocket/project.toml` remain byte-for-byte unchanged.
+
+Drops: none
+
+Tests:
+  - `rocket_md_bijection_and_hygiene_check` (verified in `POST_GATE`): assert the 5 retired `.md` files do not exist, every `.rocket/components/*.toml` has a non-empty matching `.md`, total `.toml` and `.md` counts both equal `25`, zero retired/placeholder tokens appear across `.rocket/components/*.md`, and `rktb --path . audit --strict` exits `0` with zero `HierarchyDrift` warnings -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && ! rktb --path . audit --strict 2>&1 | grep -q 'HierarchyDrift' && bash -c 'set -euo pipefail; for f in cosmic-adapter osd-notifications panel-host river-adapter system-tray; do test ! -e ".rocket/components/${f}.md"; done; count=0; for t in .rocket/components/*.toml; do md="${t%.toml}.md"; test -s "$md"; count=$((count+1)); done; md_count=$(ls -1 .rocket/components/*.md | wc -l); test "$count" -eq 25 && test "$md_count" -eq 25' && ! grep -qiE 'river-adapter|cosmic-adapter|panel-host|osd-notifications|system-tray|Spike S1|Spike S4|\bPlaceholder\b' .rocket/components/*.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5L: Harden `measure-baseline.sh` Validation & Self-Tests and Update `README.md` (`TASK-0035`, `TASK-0045`, `TASK-0023`, `TASK-0024`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5L: Validate malformed/missing `--meminfo` and expand `--self-test` in `scripts/measure-baseline.sh` (`TASK-0035`), remove the hardcoded `/srv/devshare/Project-Tycho` path in `README.md` (`TASK-0045`), and document the complete v1.0 component set plus resolved `TASK-0023`/`TASK-0024` decisions.
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - scripts/measure-baseline.sh
+  - README.md
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:21-85 (D1–D12 decisions and active 24 functional components)
+  - docs/baselines/phase5a-rust-ui-eval.md:1-60 (Phase 5A pure-Rust UI evaluation summary)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `docs/baselines/phase0-ram-vram.md`, `docs/DE_ARCHITECTURE.md`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+bash -n scripts/measure-baseline.sh && scripts/measure-baseline.sh --self-test
+
+[MUTATION_SPEC]
+Goal: `scripts/measure-baseline.sh` rejects missing or malformed `--meminfo` files cleanly without touching `--out` and verifies `N/A` bullet output in `--self-test` (`TASK-0035`), while `README.md` uses relative repository paths (`TASK-0045`) and accurately reflects the v1.0 component catalog and resolved `TASK-0023`/`TASK-0024` research questions.
+
+Contract & Behavior:
+  1. `scripts/measure-baseline.sh`:
+     - In `capture_report()`: check that `$meminfo_path` actually contains valid numeric `MemTotal:` (`> 0`) and `MemAvailable:` (`>= 0`) entries rather than silently defaulting missing keys to `0`. If either field is missing or non-numeric (or `MemTotal <= 0`), print a diagnostic to `stderr` (`Error: malformed meminfo file (missing MemTotal or MemAvailable): <path>`) and return `1` before producing output or creating/appending `--out`.
+     - Preserve all existing CLI flags, output Markdown layout, zero-Python invariant, and existing Tests 1–9.
+     - Extend `run_self_test()` with:
+       - In Test 2 (missing VRAM fallback): additionally assert the bullet line `- **VRAM Used:** N/A MiB` appears in stdout.
+       - Test 10: missing/unreadable `--meminfo` exits non-zero and does not create `--out`.
+       - Test 11: malformed `--meminfo` (file lacking `MemTotal:`/`MemAvailable:`) exits non-zero and does not create `--out`.
+       - Update the final summary line to `PASS: measure-baseline.sh --self-test (11/11 checks passed)`.
+  2. `README.md`:
+     - Replace `rktb --path /srv/devshare/Project-Tycho audit --strict` with `rktb --path . audit --strict` (`TASK-0045`; zero `/srv/devshare` paths remaining in `README.md`).
+     - Update `## Core Architecture` to cover all 24 active functional components including Phase 3E VRR/`wp-tearing-control-v1`, Phase 4A replaceable `network` and `sharing`, Phase 4B dual `tycho-control` UIs (`ratatui` Control Deck + GTK 4 settings app), pinned `tui-suite` slots (`rio`, Debian `chromium`, `btop`, `bluetui`), Phase 5A custom `tycho-files` (`file_manager` slot) and pure-Rust UI evaluation (`docs/baselines/phase5a-rust-ui-eval.md`), and declarative `NovOS` consumption (`packaging/novos-manifest.toml`).
+     - Add a concise `## Resolved Architecture Research` subsection summarizing:
+       - `TASK-0023` (Network & Audio backend compatibility): `components/network` isolates Debian `systemd-networkd` + `iwd` behind a swappable `NetworkBackend` trait (avoiding `NetworkManager`/`iwd` conflicts), and `components/audio-media` standardizes on `PipeWire` + `WirePlumber` 0.5 with `tycho-audio-ctl`.
+       - `TASK-0024` (Per-tile scaling & terminal font sizing): `tycho-compositor` provides per-output HiDPI and `wp_fractional_scale_v1` scaling with `rio` pinned as the v1.0 `terminal` slot (dropping `foot` IPC resize workarounds); a custom `alacritty_terminal`-based terminal is queued for Phase 6.
+
+Must still work:
+  - `scripts/measure-baseline.sh` with valid `--meminfo` / `--vram-file` / `--ps-file` / `--out` produces identical Markdown capture tables and preserves multi-section append order.
+  - Zero `python` / `python3` invocations in `scripts/measure-baseline.sh`.
+
+Drops: none
+
+Tests:
+  - `measure_baseline_self_test` (`scripts/measure-baseline.sh --self-test`): runs all 11 deterministic checks including missing VRAM `- **VRAM Used:** N/A MiB` bullet, multi-section append, compositor/shell RSS extraction, missing `--meminfo` non-zero exit + untouched `--out`, and malformed `--meminfo` non-zero exit + untouched `--out` -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && bash -n scripts/measure-baseline.sh && scripts/measure-baseline.sh --self-test && ! grep -q '/srv/devshare' README.md && grep -qE 'rktb --path \. audit --strict' README.md && grep -qE 'TASK-0023' README.md && grep -qE 'TASK-0024' README.md && ! grep -qE '^[[:space:]]*[^#]*\bpython3?\b' scripts/measure-baseline.sh
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5M: Add Declarative `NovOS` Release Manifest (`amd64` + `arm64`) & Zero-Python Release Verification Harness (`FEAT-0006`, `TASK-0003`, `D5`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5M: Create the declarative `NovOS` `amd64`+`arm64` release manifest (`packaging/novos-manifest.toml`) enumerating all 13 Rust crates, 14 binaries, install assets, and 12 verification scripts, plus the zero-Python `scripts/verify-release.sh` release verification harness (`FEAT-0006`, `TASK-0003`, `D5`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - packaging/novos-manifest.toml (NEW)
+  - scripts/verify-release.sh (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:54-135 (24 functional components and system/crate dependency matrix)
+  - components/*/Cargo.toml (13 independent Rust packages and 14 binary targets)
+  - components/*/bin/*-verify.sh (12 component self-test verification scripts)
+  - scripts/measure-baseline.sh:1-25 (zero-Python POSIX/Bash script conventions)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Never create a root `Cargo.toml`. Do not modify any `components/*`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+scripts/measure-baseline.sh --self-test
+
+[MUTATION_SPEC]
+Goal: Provide a single declarative, machine-verifiable `NovOS` consumption manifest (`packaging/novos-manifest.toml`) targeting `amd64` and `arm64` alongside an offline zero-Python verification harness (`scripts/verify-release.sh`) that proves manifest integrity, architecture audit cleanliness, and component self-test coverage ahead of cutting v1.0 (`FEAT-0006`, `TASK-0003`, `D5`).
+
+Contract & Behavior:
+  1. `packaging/novos-manifest.toml` (NEW):
+     - Top-level keys: `schema_version = 1`, `project = "Project-Tycho"`, `target_release = "v1.0.0-rc1"`, `architectures = ["amd64", "arm64"]`, `excluded_subsystems = ["cups", "sane"]`.
+     - `[[rust_crates]]` entries for all **13** independent Rust packages under `components/<id>/Cargo.toml`:
+       - `tycho-tiler` (`kind = "lib"`, `binaries = []`, linked directly by `tycho-compositor`)
+       - `tycho-compositor` (`tycho-compositor` -> `/usr/bin/tycho-compositor`, `release_features = ["drm-kms", "xwayland"]`)
+       - `session-entry` (`tycho-session` -> `/usr/bin/tycho-session`)
+       - `audio-media` (`tycho-audio-ctl` -> `/usr/bin/tycho-audio-ctl`)
+       - `power-session` (`tycho-power-session` -> `/usr/bin/tycho-power-session`, `release_features = ["gtk4-ui"]`)
+       - `network` (`tycho-network-ctl` -> `/usr/bin/tycho-network-ctl`, `tycho-network-helper` -> `/usr/libexec/tycho-network-helper`)
+       - `sharing` (`tycho-sharing-ctl` -> `/usr/bin/tycho-sharing-ctl`, `tycho-sharing-helper` -> `/usr/libexec/tycho-sharing-helper`)
+       - `tycho-control` (`tycho-control` -> `/usr/bin/tycho-control`, `release_features = ["gtk4-ui"]`)
+       - `bar` (`tycho-bar` -> `/usr/bin/tycho-bar`, `release_features = ["gtk4-ui"]`)
+       - `launcher` (`tycho-launcher` -> `/usr/bin/tycho-launcher`, `release_features = ["gtk4-ui"]`)
+       - `notifications` (`tycho-notifications` -> `/usr/bin/tycho-notifications`, `release_features = ["gtk4-ui"]`)
+       - `osd` (`tycho-osd` -> `/usr/bin/tycho-osd`, `release_features = ["gtk4-ui"]`, `optional_features = ["rust-ui"]`)
+       - `tycho-files` (`tycho-files` -> `/usr/bin/tycho-files`)
+       Each entry includes `id`, `manifest_path = "components/<id>/Cargo.toml"`, `package`, `kind`, `binaries` (array of `{ name, install_path }`), `release_features`, `debian_build_deps`, and `debian_runtime_deps`.
+     - `[[install_files]]` entries declaring every runtime script (`components/*/bin/*` excluding `*-verify.sh`), systemd unit (`components/*/systemd/*`), Wayland session desktop file (`components/session-entry/wayland-sessions/tycho.desktop`), Polkit policy XML (`components/*/polkit/*.policy`), PAM config (`components/*/pam/*`), and config template (`components/*/config/*`) with exact repo-relative `source`, system `target`, and octal `mode` (`"0755"` or `"0644"`).
+     - `[[verify_scripts]]` entries declaring all **12** component `components/*/bin/*-verify.sh` scripts plus `scripts/measure-baseline.sh` with repo-relative `source` and `args = ["--self-test"]`.
+     - `[slots]` documenting pinned default slots (`terminal = "rio"`, `browser = "chromium"`, `browser_novos_override = "ungoogled-chromium"`, `system_monitor = "btop"`, `bluetooth = "bluetui"`, `file_manager = "tycho-files"`).
+     - Strictly repo-relative paths and zero sensitive host identifiers.
+  2. `scripts/verify-release.sh` (NEW, executable `0755`, `#!/usr/bin/env bash`, `set -euo pipefail`, zero `eval`, zero Python invocations):
+     - Supported CLI options:
+       - `--manifest <path>`: manifest path to validate (defaults to `packaging/novos-manifest.toml`).
+       - `--check-manifest`: validates `schema_version = 1`, `architectures` includes both `"amd64"` and `"arm64"`, every `manifest_path = "..."` and `source = "..."` path is strictly relative (no leading `/` and no `..` path segment) and exists in the repo, every `components/*/Cargo.toml` in the repo is declared in `[[rust_crates]]`, and every `components/*/bin/*-verify.sh` in the repo is declared in `[[verify_scripts]]`.
+       - `--check-scripts`: runs `rktb --path . audit --strict` (failing if exit != 0 or output contains `HierarchyDrift`), `scripts/measure-baseline.sh --self-test`, and every `components/*/bin/*-verify.sh --self-test` declared in the manifest.
+       - `--check-rust`: iterates every `manifest_path` in `[[rust_crates]]` and runs `(cd <crate_dir> && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace)` (used by operator full release gate `[USER] 5N`, not invoked by `--self-test`).
+       - `--self-test`: runs deterministic synthetic tests in a temporary directory proving:
+         1. A manifest with a missing `source` file fails `--check-manifest` (non-zero).
+         2. A manifest omitting `"arm64"` fails `--check-manifest` (non-zero).
+         3. A manifest containing an absolute `/etc/...` or `..` traversal `source` path fails `--check-manifest` (non-zero).
+         4. Live repository `--check-manifest` and `--check-scripts` both pass (`0`).
+       - `-h` / `--help` prints usage and exits `0`; unknown flags exit `2`.
+     - Default invocation with no flags prints usage to stderr and exits `2`.
+
+Must still work:
+  - Zero root `Cargo.toml` workspace exists.
+  - All 12 component `*-verify.sh` scripts and `scripts/measure-baseline.sh --self-test` pass cleanly when invoked from `scripts/verify-release.sh --check-scripts`.
+
+Drops: none
+
+Tests:
+  - `verify_release_self_test` (`scripts/verify-release.sh --self-test`): exercises synthetic manifest rejection cases (missing source, missing `arm64`, absolute/traversal path) plus live repo `--check-manifest` (all 13 crates, all install files, all 12 component verify scripts) and `--check-scripts` (`rktb audit --strict` + zero `HierarchyDrift` + `measure-baseline.sh --self-test` + all 12 component `*-verify.sh --self-test`) -> exits `0`.
+
+[POST_GATE]
+rktb --path . audit --strict && test ! -e Cargo.toml && bash -n scripts/verify-release.sh && test -x scripts/verify-release.sh && scripts/verify-release.sh --self-test && grep -qE 'architectures = \["amd64", "arm64"\]' packaging/novos-manifest.toml && ! grep -qE '^[[:space:]]*[^#]*\bpython3?\b' scripts/verify-release.sh
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### [USER] 5N: Operator Hardware Baseline, `rktb push`, Full Rust Release Gate & v1.0 Tag (`TASK-0022`, `FEAT-0006`, `TASK-0003`)
+
+- **Owner:** Operator (requires hardware session for RAM/VRAM + DRM/KMS VRR verification, `rktb push` tracker sync, full cross-crate Rust release build, and git release tagging).
+- **Waits on:** `STEP 5J`, `STEP 5K`, `STEP 5M`.
+- **Actions:**
+  1. Run `rktb --path . push` to sync the 3 unpushed local features (`network`, `sharing`, `tycho-files`) into `.tracker/` and confirm `rktb --path . audit --strict` emits zero errors and zero warnings.
+  2. Run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` (and verify `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`).
+  3. Capture hardware RAM/VRAM + DRM/KMS VRR/tearing baseline measurements (`scripts/measure-baseline.sh --label <profile> --out docs/baselines/phase0-ram-vram.md`) and validate `packaging/novos-manifest.toml` against `NovOS` `amd64` + `arm64` build consumption (`TASK-0022`).
+  4. After Phase 5B `phase-review` passes and closes `FEAT-0006`, `TASK-0003`, `TASK-0022`, `TASK-0023`, `TASK-0024`, cut the annotated release tag (`git tag -a v1.0.0-rc1 -m "Project-Tycho v1.0.0-rc1"`).
