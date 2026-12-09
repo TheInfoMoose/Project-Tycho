@@ -484,6 +484,6 @@ created_at = "2026-12-09T03:30:20Z"
 [[items.tasks]]
 id = "TASK-0147"
 title = 'Add opt-in pure-Rust Wayland zwlr_layer_shell_v1 + tiny-skia SHM renderer prototype (--features rust-ui, --backend <gtk4|rust>, --benchmark-frames <N>) to components/osd while keeping default = ["gtk4-ui"] zero-regression (D2)'
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T03:30:20Z"
