@@ -1,8 +1,9 @@
 # Input & Keymap Configuration (`input-config`)
 
-## Status
-Placeholder — requires investigation on keeping keyboard layout/repeat rate, pointer sensitivity, and optional IME (`fcitx5`) synchronized across `river` (provisional Phase 1) and optional Wayland compositor adapters, coordinated with `tycho-control`.
+## Scope
+Declarative keyboard layout (XKB), repeat rate, `libinput` pointer acceleration/sensitivity, and optional `fcitx5` IME configuration compiled by `tycho-control` and applied via `tycho-compositor` IPC (`components/input-config`, D4, D11). Ships `bin/tycho-input-apply`, `bin/tycho-input-verify.sh`, `config/input.conf`, and `systemd/tycho-input.service`.
 
 ## Connections
-- **Coordinated by:** `tycho-control`
-- **Used by:** `river-adapter`, optional compositor adapters, `session-entry`
+- **Contained by:** `desktop`
+- **Configured by:** `tycho-control` (`slot-contract`)
+- **Data flow to:** `tycho-compositor` (`input-ipc`)

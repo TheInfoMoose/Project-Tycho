@@ -1,9 +1,10 @@
 # Status Bar (`bar`)
 
 ## Scope
-Status bar slot managed via `tycho-control`: starts as an unpinned Phase 1–2 off-the-shelf bar slot, then swaps cleanly to a thin `ratatui` bar rendered via `panel-host` (gated on Spike S4) in Phase 3 with keyboard and mouse parity for workspace switching and launching TUI popovers (`tui-suite`).
+GTK 4 `wlr-layer-shell` panel and status bar (`tycho-bar` in `components/bar`, D2, D4, D9, D11) displaying workspaces via `tycho-compositor` IPC, clock, built-in D-Bus `StatusNotifierItem` (SNI) / `StatusNotifierWatcher` tray (folded directly into `bar` per D4), and quick-access controls for Network/`bluetui`, Audio, Power Profiles, and `btop`. Slot-swappable via `tycho-control`, zero animations, and eligible for Phase 5 pure-Rust UI evaluation.
 
 ## Connections
-- **Configured by:** `tycho-control`
-- **Depends on:** `panel-host` (Phase 3, gated on Spike S4)
-- **Triggers:** `tui-suite`
+- **Contained by:** `desktop`
+- **Depends on:** `tycho-compositor` (`layer-shell-ipc`)
+- **Configured by:** `tycho-control` (`slot-contract`)
+- **Invokes:** `tui-suite`, `network` (`quick-network`)

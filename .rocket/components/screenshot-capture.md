@@ -1,8 +1,9 @@
 # Screenshots & Screen Capture (`screenshot-capture`)
 
-## Status
-Placeholder — requires investigation on Wayland capture tools (`grim`/`slurp`/`satty`, `wf-recorder`/`wl-screenrec`) vs. compositor-native capture across supported Wayland compositors.
+## Scope
+Wayland region, window, and full-screen screenshot capture and screen recording using `zwlr_screencopy_manager_v1` / `ext-image-copy-capture-v1` and `PipeWire` streams over `tycho-compositor` (`components/screenshot-capture`, D4, D5). Ships `bin/tycho-capture`, `bin/tycho-capture-verify.sh`, and `config/screenshot-capture.conf`.
 
 ## Connections
-- **Depends on:** `clipboard`, `portals-polkit`
-- **Used by:** `session-entry`, `launcher`
+- **Contained by:** `desktop`
+- **Depends on:** `tycho-compositor` (`screencopy`), `audio-media` (`pipewire-stream`), `portals-polkit`
+- **Data flow to:** `clipboard`

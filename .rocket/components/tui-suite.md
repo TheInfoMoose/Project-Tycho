@@ -1,15 +1,14 @@
 # Integrated TUI Suite (`tui-suite`)
 
 ## Scope
-Defines **unpinned slot roles and contracts** compiled by `tycho-control` rather than hardcoding specific binaries at the architecture level. Concrete tool selections are finalized per component during Rocket Bench staging (prior candidates listed as non-binding reference examples):
-- `terminal` (e.g., `foot --server`)
-- `file_manager` (e.g., `Yazi`)
-- `audio` (e.g., `wiremix` or `ncpamixer`)
-- `network` & `bluetooth` (e.g., `impala` / `nmtui`, `bluetui`)
-- `monitor` (e.g., `bottom`)
-- `editor` & `git` (e.g., `Neovim` or `Helix`, `Lazygit`)
-- `media` & `browser` (e.g., `mpv`, `Chawan`, `qutebrowser`)
+Replaceable keyboard-first app and TUI companion slot definitions compiled by `tycho-control` (`components/tui-suite`, D2, D9, D10). Ships `config/slots.toml`, `config/chromium-flags.conf`, `config/chromium-policy.json`, `bin/tycho-slot-launch`, and `bin/tycho-tui-suite-verify.sh` with pinned swappable defaults:
+- `terminal`: `rio` (pure Rust, GPU-accelerated, Kitty Graphics + Sixel)
+- `browser`: Debian `chromium` (Wayland flags, PipeWire screencast, `keyring-secrets`, hardening policy; swappable to `ungoogled-chromium` in `NovOS`)
+- `system_monitor`: `btop`
+- `bluetooth`: `bluetui` (`bluez`)
+- `file_manager`: `tycho-files` (swappable via `tycho-control` slot contract)
 
 ## Connections
-- **Configured by:** `tycho-control`
-- **Launched by:** `session-entry`, `bar`, `launcher`
+- **Contained by:** `desktop`
+- **Configured by:** `tycho-control` (`slot-contract`)
+- **Invoked by:** `session-entry` (`startup-slots`), `bar`, `launcher`

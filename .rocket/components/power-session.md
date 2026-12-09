@@ -1,8 +1,9 @@
 # Power Menu & Hardware Keys (`power-session`)
 
-## Status
-Placeholder — requires investigation on coordinating `systemd-logind` session exit/suspend, hardware media/volume/brightness keys (`wpctl`, `brightnessctl`, `playerctl`), and lid-switch behavior across supported Wayland compositor sessions.
+## Scope
+GTK 4 port of `sway-power-menu` (`tycho-power-session` in `components/power-session`, D4, D6, D9) rendered on `gtk4-layer-shell` with zero animations, wired to `systemd-logind`, `tycho-compositor` IPC session exit, and Performance / Balanced / Power-Saver profile switching. Handles hardware volume, brightness, media key, and lid-switch bindings feeding `osd` and `audio-media`.
 
 ## Connections
-- **Feeds:** `osd-notifications`, `lock-idle`
-- **Used by:** `session-entry`, `bar`, `launcher`
+- **Contained by:** `desktop`
+- **Data flow to:** `tycho-compositor` (`session-ipc`), `osd` (`osd-trigger`), `audio-media` (`media-keys`)
+- **Invokes:** `lock-idle`

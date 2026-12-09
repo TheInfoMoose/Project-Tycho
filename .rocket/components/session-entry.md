@@ -1,8 +1,10 @@
 # Session Entry & Terminal (`session-entry`)
 
 ## Scope
-Provides the side-by-side Wayland session entry (`.desktop` / display-manager target), environment initialization, unpinned `terminal` slot daemon managed via `tycho-control`, and startup profile launcher.
+Wayland session manager and startup orchestrator (`tycho-session` in `components/session-entry`, D4) shipping `wayland-sessions/tycho.desktop` and `systemd/tycho-session.target`. Receives PAM handoff from `greeter` (`greetd` + `ReGreet`), launches `tycho-compositor`, `audio-media`, and session plumbing services, propagates `systemd --user` and D-Bus environment variables, compiles `tycho-control` slot configuration, and runs startup profile launchers over `tycho-compositor` IPC.
 
 ## Connections
-- **Depends on:** `river-adapter` (provisional) or optional compositor adapter, `tycho-control`, `portals-polkit`, `lock-idle`, `clipboard`, `display-wallpaper`, `keyring-secrets`
-- **Launches:** `tui-suite`, `bar`, `launcher`, `osd-notifications`
+- **Contained by:** `desktop`
+- **Invoked by:** `greeter` (`pam-wayland-handoff`)
+- **Depends on:** `tycho-compositor` (`wayland-compositor`), `tycho-control` (`slot-config`), `audio-media`, `portals-polkit`, `lock-idle`, `clipboard`, `display-wallpaper`, `keyring-secrets`
+- **Invokes:** `tui-suite` (`startup-slots`)

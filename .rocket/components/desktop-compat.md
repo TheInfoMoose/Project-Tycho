@@ -1,9 +1,8 @@
 # XWayland, Theming & MIME Defaults (`desktop-compat`)
 
-## Status
-Placeholder — requires investigation on XWayland scaling across adaptive multi-aspect HiDPI monitor profiles, cursor/GTK/Qt dark-mode portal settings, font stack for the unpinned `terminal` slot and `ratatui`, and isolated `mimeapps.list` defaults for side-by-side installs.
+## Scope
+Graphical and gaming compatibility layer (`components/desktop-compat`, D4, D10): optional `XWayland` + GLAMOR bridge in `tycho-compositor` with multi-aspect HiDPI scaling for Steam/Proton and legacy X11 apps, unified cursor and GTK/Qt dark-mode portal theming, font stack (`config/60-tycho-fonts.conf`), and `xdg-mime` default handlers (`config/tycho-mimeapps.list` wired to `chromium`, `rio`, and `tycho-files`). Ships `bin/tycho-desktop-compat-init`, `bin/tycho-desktop-compat-verify.sh`, `config/desktop-compat.conf`, and `systemd/tycho-desktop-compat.service`.
 
 ## Connections
-- **Coordinated by:** `tycho-control`
-- **Depends on:** `portals-polkit`
-- **Used by:** `session-entry`, `tui-suite`
+- **Contained by:** `desktop`
+- **Depends on:** `tycho-compositor` (`xwayland-bridge`), `portals-polkit`

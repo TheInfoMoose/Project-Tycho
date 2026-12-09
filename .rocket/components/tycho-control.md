@@ -1,17 +1,9 @@
 # Control Deck & Slot Registry (`tycho-control`)
 
 ## Scope
-Standalone component owning the declarative slot registry (`bar`, `launcher`, `notifications`, `terminal`, `wallpaper`, `greeter`, `tui-suite`), a zero-dotfile `ratatui` settings/Control Deck TUI, and a config compiler that preserves `user.d/` overrides.
-
-## Responsibilities
-- Compile declarative slot selections and settings into target config outputs without overwriting user `user.d/` drop-in overrides.
-- Manage Phase 1–2 unpinned off-the-shelf slot implementations cleanly.
-- Swap in Phase 3 custom `ratatui` / `panel-host` components (`bar`, `launcher`, `osd-notifications`) through the same slot contracts with zero session rewrite.
-
-## Constraints
-- Standalone `Cargo.toml` under `components/tycho-control/` (zero shared workspace coupling).
-- Keyboard and mouse parity in the Control Deck TUI.
+Standalone Rust component (`tycho-control` in `components/tycho-control`, D2, D6, D11) owning the declarative slot registry (`bar`, `launcher`, `notifications`, `osd`, `greeter`, `display-wallpaper`, `tui-suite`, `tycho-files`), a `user.d/`-preserving TOML config compiler, and **dual** settings UIs: the `ratatui` Control Deck TUI and the GTK 4 settings UI (ported from `sway-settings` with zero animations). Exposes Display/VRR, Audio, Power Profiles, Input, Network/VPN/Bluetooth, Sharing/SMB/Firewall, and Slot configuration with keyboard and mouse parity.
 
 ## Connections
-- **Consumed by:** `session-entry`
-- **Coordinates:** `tui-suite`, `bar`, `launcher`, `osd-notifications`, `display-wallpaper`, `input-config`, `desktop-compat`
+- **Contained by:** `desktop`
+- **Consumed by:** `session-entry` (`slot-config`)
+- **Data flow to:** `tycho-compositor` (`compositor-ipc`), `tui-suite` (`slot-contract`), `bar` (`slot-contract`), `launcher` (`slot-contract`), `notifications` (`slot-contract`), `osd` (`slot-contract`), `display-wallpaper` (`slot-contract`), `input-config` (`slot-contract`), `network` (`network-settings`), `sharing` (`sharing-settings`), `tycho-files` (`slot-contract`)
