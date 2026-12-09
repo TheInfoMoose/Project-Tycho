@@ -5,6 +5,8 @@ use thiserror::Error;
 
 pub mod fs_core;
 pub mod ops;
+pub mod preview;
+pub mod tui;
 
 pub use fs_core::{
     index_directory, index_miller_columns, DirListing, FileEntry, FilterQuery, IndexWorker,
