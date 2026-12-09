@@ -17,7 +17,7 @@ use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::keyboard::{
-    xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState,
+    xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState, XkbConfig,
 };
 use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent};
 use smithay::input::touch::{
@@ -60,8 +60,11 @@ use thiserror::Error;
 use tycho_tiler::{Edge, PixelRect, TileId};
 
 use crate::capture::ScreencopyManagerState;
-use crate::input::{CompositorAction, InputRouter, ModifierState, BTN_LEFT};
-use crate::ipc::{IpcError, IpcEvent, IpcServer, OutputDisplayState, TouchAction};
+use crate::input::{CompositorAction, CompositorInputConfig, InputRouter, ModifierState, BTN_LEFT};
+use crate::ipc::{
+    IpcError, IpcEvent, IpcPayload, IpcResponse, IpcServer, OutputDisplayState, TouchAction,
+    IPC_PROTOCOL_VERSION,
+};
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 use crate::output_config::{VrrMode, VrrSupportState};
 use crate::session::SessionLockStatus;
@@ -320,6 +323,8 @@ pub struct TychoCompositorState {
     pub output: Output,
     pub workspaces: WorkspaceSet,
     pub input_router: InputRouter,
+    input_config: CompositorInputConfig,
+    pending_libinput_reapply: bool,
     pub ipc_server: Option<IpcServer>,
     output_display: OutputDisplayState,
     wayland_display: Option<String>,
@@ -356,9 +361,42 @@ impl TychoCompositorState {
         let shm_state = ShmState::new::<Self>(&display_handle, Vec::new());
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
 
+        let input_config = match crate::input::resolve_effective_input_config(None) {
+            Ok(config) => config,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "failed to resolve input.conf / TYCHO_* input settings; falling back to built-in defaults"
+                );
+                CompositorInputConfig::default()
+            }
+        };
+
         let mut seat_state = SeatState::<Self>::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, "tycho-seat-0");
-        let _ = seat.add_keyboard(Default::default(), 200, 25);
+        let xkb_cfg = XkbConfig {
+            rules: &input_config.xkb_rules,
+            model: &input_config.xkb_model,
+            layout: &input_config.xkb_layout,
+            variant: &input_config.xkb_variant,
+            options: input_config.xkb_options.clone(),
+        };
+        if let Err(err) = seat.add_keyboard(
+            xkb_cfg,
+            input_config.kb_repeat_delay_ms,
+            input_config.kb_repeat_rate,
+        ) {
+            tracing::warn!(
+                error = ?err,
+                layout = %input_config.xkb_layout,
+                "failed to compile configured XKB keymap at startup; falling back to default XKB keymap"
+            );
+            let _ = seat.add_keyboard(
+                XkbConfig::default(),
+                input_config.kb_repeat_delay_ms,
+                input_config.kb_repeat_rate,
+            );
+        }
         seat.add_pointer();
         seat.add_touch();
 
@@ -464,6 +502,8 @@ impl TychoCompositorState {
             output,
             workspaces,
             input_router: InputRouter::with_keybinds(keybinds),
+            input_config,
+            pending_libinput_reapply: true,
             ipc_server,
             output_display: OutputDisplayState::default(),
             wayland_display: None,
@@ -496,6 +536,41 @@ impl TychoCompositorState {
             ipc_server.set_wayland_display(display.clone());
         }
         self.wayland_display = Some(display);
+    }
+
+    /// Returns the active [`CompositorInputConfig`] applied to the seat keyboard and `libinput`.
+    pub fn input_config(&self) -> &CompositorInputConfig {
+        &self.input_config
+    }
+
+    /// Consumes and clears the flag indicating `libinput` devices need configuration re-applied.
+    pub fn take_pending_libinput_reapply(&mut self) -> bool {
+        std::mem::replace(&mut self.pending_libinput_reapply, false)
+    }
+
+    /// Applies a validated [`CompositorInputConfig`] to the Smithay seat keyboard (XKB layout +
+    /// repeat info) and marks `libinput` devices for re-application on the next DRM dispatch pass.
+    ///
+    /// If XKB keymap compilation fails, `self.input_config` and the active repeat timing are left
+    /// unmodified.
+    pub fn apply_input_config(&mut self, cfg: CompositorInputConfig) -> Result<(), String> {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return Err("seat has no keyboard".to_string());
+        };
+        let xkb_cfg = XkbConfig {
+            rules: &cfg.xkb_rules,
+            model: &cfg.xkb_model,
+            layout: &cfg.xkb_layout,
+            variant: &cfg.xkb_variant,
+            options: cfg.xkb_options.clone(),
+        };
+        keyboard
+            .set_xkb_config(self, xkb_cfg)
+            .map_err(|err| format!("failed to apply XKB configuration: {err:?}"))?;
+        keyboard.change_repeat_info(cfg.kb_repeat_rate, cfg.kb_repeat_delay_ms);
+        self.input_config = cfg;
+        self.pending_libinput_reapply = true;
+        Ok(())
     }
 
     /// Returns the bound `WAYLAND_DISPLAY` socket name, if set.
@@ -2305,7 +2380,27 @@ impl TychoCompositorState {
             self.output_display.tearing_supported,
             self.output_display.tearing_active,
         );
-        let _ = ipc.poll_once(&mut self.workspaces);
+        let _ = ipc.poll_once_deferred_reload(&mut self.workspaces);
+        let input_reloads = ipc.take_pending_input_reloads();
+        for (client_id, path) in input_reloads {
+            let response = match crate::input::resolve_effective_input_config(
+                path.as_deref().map(std::path::Path::new),
+            )
+            .map_err(|err| err.to_string())
+            .and_then(|cfg| self.apply_input_config(cfg))
+            {
+                Ok(()) => IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Ack,
+                },
+                Err(message) => IpcResponse::Error {
+                    version: IPC_PROTOCOL_VERSION,
+                    code: "invalid_input_config".to_string(),
+                    message,
+                },
+            };
+            ipc.complete_deferred_response(client_id, response);
+        }
         if ipc.exit_requested() {
             self.running = false;
         }
@@ -8107,6 +8202,250 @@ mod tests {
         xdg2.destroy();
         s2.destroy();
         pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reload_input_config_ipc_updates_wl_keyboard_repeat_info_live() {
+        use wayland_client::protocol::{wl_keyboard, wl_registry, wl_seat};
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION,
+        };
+
+        #[derive(Default)]
+        struct RepeatInfoClient {
+            seat: Option<wl_seat::WlSeat>,
+            keyboard: Option<wl_keyboard::WlKeyboard>,
+            repeat_infos: Vec<(i32, i32)>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for RepeatInfoClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    if interface == "wl_seat" {
+                        let bound_ver = version.min(7);
+                        assert!(
+                            bound_ver >= 4,
+                            "wl_seat version must be >= 4 for wl_keyboard::repeat_info"
+                        );
+                        state.seat = Some(registry.bind(name, bound_ver, qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for RepeatInfoClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: wayland_client::WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                        state.keyboard = Some(seat.get_keyboard(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_keyboard::WlKeyboard, ()> for RepeatInfoClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_keyboard::WlKeyboard,
+                event: wl_keyboard::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let wl_keyboard::Event::RepeatInfo { rate, delay } = event {
+                    state.repeat_infos.push((rate, delay));
+                }
+            }
+        }
+
+        let pump = |bootstrap: &mut HeadlessBootstrap,
+                    conn: &Connection,
+                    eq: &mut EventQueue<RepeatInfoClient>,
+                    client: &mut RepeatInfoClient| {
+            for _ in 0..8 {
+                let _ = conn.flush();
+                let _ = bootstrap
+                    .event_loop
+                    .dispatch(Some(Duration::from_millis(5)), &mut bootstrap.state);
+                bootstrap.state.poll_ipc();
+                let _ = bootstrap.state.display_handle.flush_clients();
+                if let Some(guard) = eq.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = eq.dispatch_pending(client);
+            }
+        };
+
+        let send_and_poll =
+            |bootstrap: &mut HeadlessBootstrap, ipc_path: &PathBuf, cmd: IpcCommand| {
+                let path_clone = ipc_path.clone();
+                let handle = std::thread::spawn(move || {
+                    send_ipc_request(
+                        &path_clone,
+                        &IpcRequest {
+                            version: IPC_PROTOCOL_VERSION,
+                            command: cmd,
+                        },
+                    )
+                });
+                for _ in 0..50 {
+                    bootstrap.state.poll_ipc();
+                    if handle.is_finished() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                handle
+                    .join()
+                    .expect("IPC client thread must not panic")
+                    .expect("IPC request must succeed at transport layer")
+            };
+
+        let _env_guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = unique_temp_dir("reload-input-config-ipc");
+        fs::create_dir_all(&dir).expect("failed to create temp dir");
+
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let init_result = init_headless_compositor(
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            ipc_path.clone(),
+        );
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = init_result.expect("init_headless_compositor should succeed");
+
+        let stream = UnixStream::connect(dir.join(&bootstrap.wayland_socket_name))
+            .expect("failed to connect to headless Wayland socket");
+        stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let conn = Connection::from_socket(stream).expect("failed to construct Connection");
+        let mut event_queue: EventQueue<RepeatInfoClient> = conn.new_event_queue();
+        let qh = event_queue.handle();
+        let mut client = RepeatInfoClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(
+            client.keyboard.is_some(),
+            "Wayland client must bind wl_keyboard"
+        );
+        assert!(
+            !client.repeat_infos.is_empty(),
+            "wl_keyboard must receive initial RepeatInfo"
+        );
+
+        // Clear initial libinput reapply flag and recorded RepeatInfo events.
+        let _ = bootstrap.state.take_pending_libinput_reapply();
+        client.repeat_infos.clear();
+
+        // Reload with valid input.conf setting delay = 240, rate = 40.
+        let valid_conf = dir.join("valid-input.conf");
+        fs::write(
+            &valid_conf,
+            "TYCHO_XKB_LAYOUT=\"us\"\nTYCHO_KB_REPEAT_DELAY_MS=\"240\"\nTYCHO_KB_REPEAT_RATE=\"40\"\nTYCHO_POINTER_ACCEL_PROFILE=\"adaptive\"\nTYCHO_POINTER_ACCEL_SPEED=\"-0.25\"\n",
+        )
+        .expect("write valid input.conf");
+
+        let resp = send_and_poll(
+            &mut bootstrap,
+            &ipc_path,
+            IpcCommand::ReloadInputConfig {
+                path: Some(valid_conf.to_string_lossy().into_owned()),
+            },
+        );
+        assert!(
+            matches!(
+                resp,
+                IpcResponse::Ok {
+                    payload: IpcPayload::Ack,
+                    ..
+                }
+            ),
+            "valid ReloadInputConfig must return Ack, got {resp:?}"
+        );
+        assert!(
+            bootstrap.state.take_pending_libinput_reapply(),
+            "valid ReloadInputConfig must mark libinput reapply pending"
+        );
+
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert_eq!(
+            client.repeat_infos.last().copied(),
+            Some((40, 240)),
+            "wl_keyboard must receive live RepeatInfo {{ rate: 40, delay: 240 }}"
+        );
+
+        // Reload with malformed input.conf -> error with code == "invalid_input_config" and preserve (40, 240).
+        client.repeat_infos.clear();
+        let malformed_conf = dir.join("malformed-input.conf");
+        fs::write(
+            &malformed_conf,
+            "TYCHO_KB_REPEAT_DELAY_MS=\"0\"\nTYCHO_POINTER_ACCEL_SPEED=\"1.5\"\n",
+        )
+        .expect("write malformed input.conf");
+
+        let err_resp = send_and_poll(
+            &mut bootstrap,
+            &ipc_path,
+            IpcCommand::ReloadInputConfig {
+                path: Some(malformed_conf.to_string_lossy().into_owned()),
+            },
+        );
+        match err_resp {
+            IpcResponse::Error { code, .. } => {
+                assert_eq!(code, "invalid_input_config");
+            }
+            other => panic!("expected invalid_input_config error, got {other:?}"),
+        }
+        assert_eq!(bootstrap.state.input_config().kb_repeat_rate, 40);
+        assert_eq!(bootstrap.state.input_config().kb_repeat_delay_ms, 240);
+        assert!(
+            !bootstrap.state.take_pending_libinput_reapply(),
+            "failed ReloadInputConfig must not mark libinput reapply pending"
+        );
+
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(
+            client.repeat_infos.is_empty(),
+            "failed ReloadInputConfig must not emit bogus RepeatInfo events"
+        );
+
         drop(bootstrap);
         let _ = fs::remove_dir_all(&dir);
     }

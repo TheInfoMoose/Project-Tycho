@@ -19,6 +19,12 @@ pub const SYSTEM_KEYBINDS_PATH: &str = "/etc/tycho/keybinds.toml";
 /// Optional environment variable overriding the user `keybinds.toml` path.
 pub const KEYBINDS_CONFIG_ENV: &str = "TYCHO_KEYBINDS_CONFIG";
 
+/// System-wide default `input.conf` path.
+pub const SYSTEM_INPUT_CONFIG_PATH: &str = "/etc/tycho/input.conf";
+
+/// Optional environment variable overriding the `input.conf` path.
+pub const INPUT_CONFIG_ENV: &str = "TYCHO_INPUT_CONFIG";
+
 /// High-level compositor actions produced by [`InputRouter`] from unified keyboard input.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CompositorAction {
@@ -444,6 +450,344 @@ fn default_user_keybinds_path() -> Option<PathBuf> {
             .join("tycho")
             .join("keybinds.toml")
     })
+}
+
+/// Pointer acceleration profile matching `libinput` and `components/input-config/config/input.conf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointerAccelProfile {
+    Flat,
+    Adaptive,
+}
+
+/// Errors produced when loading or validating `input.conf` / `TYCHO_*` input settings.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum InputConfigError {
+    #[error("failed to read input config `{path}`: {message}")]
+    Io { path: PathBuf, message: String },
+    #[error("invalid line {line} in input config: `{content}`")]
+    InvalidLine { line: usize, content: String },
+    #[error("invalid value `{value}` for `{key}`: {reason}")]
+    InvalidValue {
+        key: String,
+        value: String,
+        reason: String,
+    },
+}
+
+/// Effective keyboard XKB, repeat timing, and `libinput` pointer/touchpad configuration
+/// parsed from `input.conf` and `TYCHO_*` / `XKB_DEFAULT_*` environment variables.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompositorInputConfig {
+    pub xkb_rules: String,
+    pub xkb_model: String,
+    pub xkb_layout: String,
+    pub xkb_variant: String,
+    pub xkb_options: Option<String>,
+    pub kb_repeat_delay_ms: i32,
+    pub kb_repeat_rate: i32,
+    pub pointer_accel_profile: PointerAccelProfile,
+    pub pointer_accel_speed: f64,
+    pub pointer_natural_scroll: bool,
+    pub touchpad_tap_to_click: bool,
+}
+
+impl Default for CompositorInputConfig {
+    fn default() -> Self {
+        Self {
+            xkb_rules: "evdev".to_string(),
+            xkb_model: "pc105".to_string(),
+            xkb_layout: "us".to_string(),
+            xkb_variant: String::new(),
+            xkb_options: None,
+            kb_repeat_delay_ms: 300,
+            kb_repeat_rate: 30,
+            pointer_accel_profile: PointerAccelProfile::Flat,
+            pointer_accel_speed: 0.0,
+            pointer_natural_scroll: false,
+            touchpad_tap_to_click: true,
+        }
+    }
+}
+
+impl CompositorInputConfig {
+    /// Parses a `KEY=VALUE` `input.conf` document and applies its settings atomically
+    /// onto `self`. If any line or value is invalid, `self` is left unmodified.
+    pub fn parse_input_conf_str(&mut self, contents: &str) -> Result<(), InputConfigError> {
+        let mut candidate = self.clone();
+        for (idx, raw_line) in contents.lines().enumerate() {
+            let line_no = idx + 1;
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((raw_key, raw_val)) = line.split_once('=') else {
+                return Err(InputConfigError::InvalidLine {
+                    line: line_no,
+                    content: trimmed.to_string(),
+                });
+            };
+            let key = raw_key.trim();
+            if key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(InputConfigError::InvalidLine {
+                    line: line_no,
+                    content: trimmed.to_string(),
+                });
+            }
+            let val_trimmed = raw_val.trim_end_matches([' ', '\t']);
+            let value = unquote_input_conf_value(key, val_trimmed)?;
+            candidate.apply_key_value(key, value)?;
+        }
+        *self = candidate;
+        Ok(())
+    }
+
+    fn apply_key_value(&mut self, key: &str, value: &str) -> Result<(), InputConfigError> {
+        match key {
+            "TYCHO_XKB_RULES" | "XKB_DEFAULT_RULES" => {
+                self.xkb_rules = value.to_string();
+            }
+            "TYCHO_XKB_MODEL" | "XKB_DEFAULT_MODEL" => {
+                self.xkb_model = value.to_string();
+            }
+            "TYCHO_XKB_LAYOUT" | "XKB_DEFAULT_LAYOUT" => {
+                if value.trim().is_empty() {
+                    return Err(InputConfigError::InvalidValue {
+                        key: key.to_string(),
+                        value: value.to_string(),
+                        reason: "must be non-empty".to_string(),
+                    });
+                }
+                self.xkb_layout = value.to_string();
+            }
+            "TYCHO_XKB_VARIANT" | "XKB_DEFAULT_VARIANT" => {
+                self.xkb_variant = value.to_string();
+            }
+            "TYCHO_XKB_OPTIONS" | "XKB_DEFAULT_OPTIONS" => {
+                self.xkb_options = if value.is_empty() {
+                    None
+                } else {
+                    Some(value.to_string())
+                };
+            }
+            "TYCHO_KB_REPEAT_DELAY_MS" => {
+                self.kb_repeat_delay_ms = parse_positive_i32(key, value)?;
+            }
+            "TYCHO_KB_REPEAT_RATE" => {
+                self.kb_repeat_rate = parse_positive_i32(key, value)?;
+            }
+            "TYCHO_POINTER_ACCEL_PROFILE" => {
+                self.pointer_accel_profile = match value {
+                    "flat" => PointerAccelProfile::Flat,
+                    "adaptive" => PointerAccelProfile::Adaptive,
+                    _ => {
+                        return Err(InputConfigError::InvalidValue {
+                            key: key.to_string(),
+                            value: value.to_string(),
+                            reason: "expected `flat` or `adaptive`".to_string(),
+                        });
+                    }
+                };
+            }
+            "TYCHO_POINTER_ACCEL_SPEED" => {
+                let speed: f64 = value.parse().map_err(|_| InputConfigError::InvalidValue {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                    reason: "expected finite decimal in [-1.0, 1.0]".to_string(),
+                })?;
+                if !speed.is_finite() || !(-1.0..=1.0).contains(&speed) {
+                    return Err(InputConfigError::InvalidValue {
+                        key: key.to_string(),
+                        value: value.to_string(),
+                        reason: "expected finite decimal in [-1.0, 1.0]".to_string(),
+                    });
+                }
+                self.pointer_accel_speed = speed;
+            }
+            "TYCHO_POINTER_NATURAL_SCROLL" => {
+                self.pointer_natural_scroll = parse_zero_one_bool(key, value)?;
+            }
+            "TYCHO_TOUCHPAD_TAP_TO_CLICK" => {
+                self.touchpad_tap_to_click = parse_zero_one_bool(key, value)?;
+            }
+            _ => {
+                // Ignore unrelated allowlisted/session keys (e.g. TYCHO_IME_*) safely.
+            }
+        }
+        Ok(())
+    }
+}
+
+fn unquote_input_conf_value<'a>(key: &str, raw: &'a str) -> Result<&'a str, InputConfigError> {
+    if let Some(rest) = raw.strip_prefix('"') {
+        if let Some(inner) = rest.strip_suffix('"') {
+            return Ok(inner);
+        }
+        return Err(InputConfigError::InvalidValue {
+            key: key.to_string(),
+            value: raw.to_string(),
+            reason: "unterminated double quote".to_string(),
+        });
+    }
+    if let Some(rest) = raw.strip_prefix('\'') {
+        if let Some(inner) = rest.strip_suffix('\'') {
+            return Ok(inner);
+        }
+        return Err(InputConfigError::InvalidValue {
+            key: key.to_string(),
+            value: raw.to_string(),
+            reason: "unterminated single quote".to_string(),
+        });
+    }
+    Ok(raw)
+}
+
+fn parse_positive_i32(key: &str, value: &str) -> Result<i32, InputConfigError> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(InputConfigError::InvalidValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            reason: "expected positive integer".to_string(),
+        });
+    }
+    let parsed: i32 = value.parse().map_err(|_| InputConfigError::InvalidValue {
+        key: key.to_string(),
+        value: value.to_string(),
+        reason: "expected positive integer".to_string(),
+    })?;
+    if parsed <= 0 {
+        return Err(InputConfigError::InvalidValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            reason: "expected positive integer (> 0)".to_string(),
+        });
+    }
+    Ok(parsed)
+}
+
+fn parse_zero_one_bool(key: &str, value: &str) -> Result<bool, InputConfigError> {
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(InputConfigError::InvalidValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            reason: "expected `0` or `1`".to_string(),
+        }),
+    }
+}
+
+fn default_user_input_conf_path_with<F>(get_env: &F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<std::ffi::OsString>,
+{
+    if let Some(xdg) = get_env("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("tycho").join("input.conf"));
+    }
+    get_env("HOME").filter(|v| !v.is_empty()).map(|home| {
+        PathBuf::from(home)
+            .join(".config")
+            .join("tycho")
+            .join("input.conf")
+    })
+}
+
+/// Resolves the effective [`CompositorInputConfig`] matching `tycho-input-apply` precedence:
+/// 1. Built-in defaults matching `components/input-config/config/input.conf`.
+/// 2. If `explicit_path` is `Some(p)`, loads `p` (returning an error if unreadable or invalid).
+/// 3. Else if `$TYCHO_INPUT_CONFIG` is set and non-empty, loads that file; otherwise layers
+///    `/etc/tycho/input.conf` (if present) then `${XDG_CONFIG_HOME:-~/.config}/tycho/input.conf`
+///    (if present), and finally applies `TYCHO_XKB_*` / `XKB_DEFAULT_*`, `TYCHO_KB_REPEAT_*`,
+///    `TYCHO_POINTER_*`, and `TYCHO_TOUCHPAD_*` environment overrides.
+pub fn resolve_effective_input_config(
+    explicit_path: Option<&Path>,
+) -> Result<CompositorInputConfig, InputConfigError> {
+    resolve_effective_input_config_with(explicit_path, Path::new(SYSTEM_INPUT_CONFIG_PATH), |k| {
+        env::var_os(k)
+    })
+}
+
+fn resolve_effective_input_config_with<F>(
+    explicit_path: Option<&Path>,
+    system_path: &Path,
+    get_env: F,
+) -> Result<CompositorInputConfig, InputConfigError>
+where
+    F: Fn(&str) -> Option<std::ffi::OsString>,
+{
+    let mut cfg = CompositorInputConfig::default();
+
+    if let Some(path) = explicit_path {
+        let contents = fs::read_to_string(path).map_err(|err| InputConfigError::Io {
+            path: path.to_path_buf(),
+            message: err.to_string(),
+        })?;
+        cfg.parse_input_conf_str(&contents)?;
+        return Ok(cfg);
+    }
+
+    if let Some(env_path) = get_env(INPUT_CONFIG_ENV).filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(env_path);
+        let contents = fs::read_to_string(&path).map_err(|err| InputConfigError::Io {
+            path,
+            message: err.to_string(),
+        })?;
+        cfg.parse_input_conf_str(&contents)?;
+    } else {
+        if system_path.exists() {
+            let contents = fs::read_to_string(system_path).map_err(|err| InputConfigError::Io {
+                path: system_path.to_path_buf(),
+                message: err.to_string(),
+            })?;
+            cfg.parse_input_conf_str(&contents)?;
+        }
+        if let Some(user_path) = default_user_input_conf_path_with(&get_env) {
+            if user_path.exists() {
+                let contents =
+                    fs::read_to_string(&user_path).map_err(|err| InputConfigError::Io {
+                        path: user_path,
+                        message: err.to_string(),
+                    })?;
+                cfg.parse_input_conf_str(&contents)?;
+            }
+        }
+    }
+
+    let get_str =
+        |key: &str| -> Option<String> { get_env(key).and_then(|val| val.into_string().ok()) };
+
+    for (primary, fallback) in [
+        ("TYCHO_XKB_RULES", "XKB_DEFAULT_RULES"),
+        ("TYCHO_XKB_MODEL", "XKB_DEFAULT_MODEL"),
+        ("TYCHO_XKB_LAYOUT", "XKB_DEFAULT_LAYOUT"),
+        ("TYCHO_XKB_VARIANT", "XKB_DEFAULT_VARIANT"),
+        ("TYCHO_XKB_OPTIONS", "XKB_DEFAULT_OPTIONS"),
+    ] {
+        if let Some(val) = get_str(primary) {
+            cfg.apply_key_value(primary, &val)?;
+        } else if let Some(val) = get_str(fallback) {
+            cfg.apply_key_value(fallback, &val)?;
+        }
+    }
+
+    for key in [
+        "TYCHO_KB_REPEAT_DELAY_MS",
+        "TYCHO_KB_REPEAT_RATE",
+        "TYCHO_POINTER_ACCEL_PROFILE",
+        "TYCHO_POINTER_ACCEL_SPEED",
+        "TYCHO_POINTER_NATURAL_SCROLL",
+        "TYCHO_TOUCHPAD_TAP_TO_CLICK",
+    ] {
+        if let Some(val) = get_str(key) {
+            cfg.apply_key_value(key, &val)?;
+        }
+    }
+
+    Ok(cfg)
 }
 
 fn spawn_cmd(program: &str, args: &[&str]) -> CompositorAction {
@@ -1219,5 +1563,135 @@ wasd_resize_chords = false
                 .action,
             Some(spawn_cmd("tycho-launcher", &["--spotlight"]))
         );
+    }
+
+    #[test]
+    fn input_conf_parser_honors_precedence_and_rejects_out_of_range_values() {
+        use std::ffi::OsString;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        // 1. Parse quoted and unquoted KEY=VALUE settings.
+        let mut cfg = CompositorInputConfig::default();
+        assert_eq!(cfg.kb_repeat_delay_ms, 300);
+        assert_eq!(cfg.kb_repeat_rate, 30);
+        assert_eq!(cfg.pointer_accel_profile, PointerAccelProfile::Flat);
+        assert_eq!(cfg.pointer_accel_speed, 0.0);
+        assert!(!cfg.pointer_natural_scroll);
+        assert!(cfg.touchpad_tap_to_click);
+
+        let sample = r#"
+# Comment line
+TYCHO_XKB_LAYOUT='de'
+TYCHO_XKB_VARIANT=nodeadkeys
+TYCHO_XKB_OPTIONS="ctrl:nocaps"
+TYCHO_KB_REPEAT_DELAY_MS="220"
+TYCHO_KB_REPEAT_RATE="45"
+TYCHO_POINTER_ACCEL_PROFILE="adaptive"
+TYCHO_POINTER_ACCEL_SPEED="-0.35"
+TYCHO_POINTER_NATURAL_SCROLL="1"
+TYCHO_TOUCHPAD_TAP_TO_CLICK="0"
+TYCHO_IME_ENABLE="1"
+"#;
+        cfg.parse_input_conf_str(sample)
+            .expect("valid input.conf must parse");
+        assert_eq!(cfg.xkb_layout, "de");
+        assert_eq!(cfg.xkb_variant, "nodeadkeys");
+        assert_eq!(cfg.xkb_options.as_deref(), Some("ctrl:nocaps"));
+        assert_eq!(cfg.kb_repeat_delay_ms, 220);
+        assert_eq!(cfg.kb_repeat_rate, 45);
+        assert_eq!(cfg.pointer_accel_profile, PointerAccelProfile::Adaptive);
+        assert!((cfg.pointer_accel_speed - (-0.35)).abs() < 1e-9);
+        assert!(cfg.pointer_natural_scroll);
+        assert!(!cfg.touchpad_tap_to_click);
+
+        // 2. Reject out-of-range / invalid values without mutating existing config.
+        let snapshot = cfg.clone();
+        for invalid in [
+            "TYCHO_POINTER_ACCEL_SPEED=\"1.5\"\n",
+            "TYCHO_KB_REPEAT_DELAY_MS=\"0\"\n",
+            "TYCHO_KB_REPEAT_RATE=\"-10\"\n",
+            "TYCHO_POINTER_ACCEL_PROFILE=\"turbo\"\n",
+            "TYCHO_POINTER_NATURAL_SCROLL=\"yes\"\n",
+            "TYCHO_TOUCHPAD_TAP_TO_CLICK=\"2\"\n",
+            "TYCHO_XKB_LAYOUT=\"\"\n",
+            "NOT_A_VALID_LINE\n",
+        ] {
+            let err = cfg
+                .parse_input_conf_str(invalid)
+                .expect_err("invalid input.conf must be rejected");
+            assert!(
+                matches!(
+                    err,
+                    InputConfigError::InvalidValue { .. } | InputConfigError::InvalidLine { .. }
+                ),
+                "unexpected error for `{invalid}`: {err:?}"
+            );
+            assert_eq!(cfg, snapshot, "failed parse must leave config unchanged");
+        }
+
+        // 3. Verify layering precedence: system -> XDG user -> env overrides, and explicit path.
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let base_dir = env::temp_dir().join(format!(
+            "tycho-input-conf-test-{}-{stamp}",
+            std::process::id()
+        ));
+        let sys_conf = base_dir.join("etc-input.conf");
+        let xdg_dir = base_dir.join("xdg");
+        let user_conf = xdg_dir.join("tycho").join("input.conf");
+        let explicit_conf = base_dir.join("explicit.conf");
+        fs::create_dir_all(user_conf.parent().expect("user_conf parent"))
+            .expect("create test dirs");
+
+        fs::write(
+            &sys_conf,
+            "TYCHO_KB_REPEAT_DELAY_MS=280\nTYCHO_KB_REPEAT_RATE=35\nTYCHO_POINTER_ACCEL_PROFILE=adaptive\n",
+        )
+        .expect("write sys_conf");
+        fs::write(
+            &user_conf,
+            "TYCHO_KB_REPEAT_DELAY_MS=250\nTYCHO_POINTER_NATURAL_SCROLL=1\n",
+        )
+        .expect("write user_conf");
+        fs::write(
+            &explicit_conf,
+            "TYCHO_KB_REPEAT_DELAY_MS=190\nTYCHO_KB_REPEAT_RATE=50\n",
+        )
+        .expect("write explicit_conf");
+
+        // System + XDG user + env overrides (XKB_DEFAULT_LAYOUT overridden by TYCHO_XKB_LAYOUT).
+        let layered = resolve_effective_input_config_with(None, &sys_conf, |k| match k {
+            "XDG_CONFIG_HOME" => Some(xdg_dir.as_os_str().to_os_string()),
+            "XKB_DEFAULT_LAYOUT" => Some(OsString::from("fr")),
+            "TYCHO_XKB_LAYOUT" => Some(OsString::from("gb")),
+            "TYCHO_KB_REPEAT_RATE" => Some(OsString::from("60")),
+            _ => None,
+        })
+        .expect("layered resolution must succeed");
+        assert_eq!(layered.kb_repeat_delay_ms, 250);
+        assert_eq!(layered.kb_repeat_rate, 60);
+        assert_eq!(layered.pointer_accel_profile, PointerAccelProfile::Adaptive);
+        assert!(layered.pointer_natural_scroll);
+        assert_eq!(layered.xkb_layout, "gb");
+
+        // Explicit path ignores ambient env overrides and uses built-in defaults + explicit file.
+        let explicit =
+            resolve_effective_input_config_with(Some(&explicit_conf), &sys_conf, |k| match k {
+                "TYCHO_KB_REPEAT_RATE" => Some(OsString::from("99")),
+                _ => None,
+            })
+            .expect("explicit path resolution must succeed");
+        assert_eq!(explicit.kb_repeat_delay_ms, 190);
+        assert_eq!(explicit.kb_repeat_rate, 50);
+        assert_eq!(explicit.pointer_accel_profile, PointerAccelProfile::Flat);
+
+        // Missing explicit path returns Io error.
+        let missing = resolve_effective_input_config(Some(&base_dir.join("missing.conf")))
+            .expect_err("missing explicit path must error");
+        assert!(matches!(missing, InputConfigError::Io { .. }));
+
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }

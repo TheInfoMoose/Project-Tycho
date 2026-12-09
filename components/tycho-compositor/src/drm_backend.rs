@@ -640,6 +640,35 @@ fn choose_crtc_avoiding_busy<C: Copy + Eq>(
         .next()
 }
 
+/// Applies `TYCHO_POINTER_*` and `TYCHO_TOUCHPAD_*` settings from [`CompositorInputConfig`]
+/// to a single `libinput` device handle when the corresponding capability is supported.
+#[cfg(feature = "drm-kms")]
+pub fn apply_libinput_device_config(
+    device: &mut smithay::reexports::input::Device,
+    cfg: &crate::input::CompositorInputConfig,
+) {
+    use smithay::reexports::input::AccelProfile;
+
+    if device.config_accel_is_available() {
+        let target_profile = match cfg.pointer_accel_profile {
+            crate::input::PointerAccelProfile::Flat => AccelProfile::Flat,
+            crate::input::PointerAccelProfile::Adaptive => AccelProfile::Adaptive,
+        };
+        if device.config_accel_profiles().contains(&target_profile) {
+            let _ = device.config_accel_set_profile(target_profile);
+        }
+        let _ = device.config_accel_set_speed(cfg.pointer_accel_speed.clamp(-1.0, 1.0));
+    }
+
+    if device.config_scroll_has_natural_scroll() {
+        let _ = device.config_scroll_set_natural_scroll_enabled(cfg.pointer_natural_scroll);
+    }
+
+    if device.config_tap_finger_count() > 0 {
+        let _ = device.config_tap_set_enabled(cfg.touchpad_tap_to_click);
+    }
+}
+
 /// Runs the native TTY `DRM/KMS + GBM/EGL + libseat + libinput + udev` compositor backend.
 #[cfg(feature = "drm-kms")]
 pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendError> {
@@ -674,7 +703,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
     };
     use smithay::reexports::drm::{Device as DrmBasicDevice, DriverCapability};
-    use smithay::reexports::input::Libinput;
+    use smithay::reexports::input::{Device as LibinputDevice, Libinput};
     use smithay::reexports::rustix::fs::OFlags;
     use smithay::utils::{DeviceFd, Logical, Size};
 
@@ -1062,6 +1091,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         _egl_display: EGLDisplay,
         gbm_device: GbmDevice<DrmDeviceFd>,
         drm: DrmDevice,
+        libinput_devices: Vec<LibinputDevice>,
         libinput: Libinput,
         tracker: DrmScanoutTracker,
         target_px: Option<(u32, u32)>,
@@ -1471,6 +1501,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
     handle
         .insert_source(libinput_backend, |event, _, runtime| match event {
+            InputEvent::DeviceAdded { mut device } => {
+                apply_libinput_device_config(&mut device, runtime.bootstrap.state.input_config());
+                if !runtime.libinput_devices.contains(&device) {
+                    runtime.libinput_devices.push(device);
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                runtime
+                    .libinput_devices
+                    .retain(|tracked| tracked != &device);
+            }
             InputEvent::Keyboard { event } => {
                 let _ = runtime.bootstrap.state.process_seat_key_input(
                     event.key_code(),
@@ -1558,6 +1599,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         _egl_display: egl_display,
         gbm_device,
         drm: drm_device,
+        libinput_devices: Vec::new(),
         libinput: libinput_context,
         tracker: DrmScanoutTracker::new(chosen_refresh_mhz, true),
         target_px,
@@ -1580,6 +1622,12 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .dispatch(Some(Duration::ZERO), &mut runtime.bootstrap.state)
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime.bootstrap.state.poll_ipc();
+        if runtime.bootstrap.state.take_pending_libinput_reapply() {
+            let input_cfg = runtime.bootstrap.state.input_config().clone();
+            for device in &mut runtime.libinput_devices {
+                apply_libinput_device_config(device, &input_cfg);
+            }
+        }
         runtime.bootstrap.state.cleanup_dead_lock_surfaces();
         runtime.sync_vrr_and_tearing();
 

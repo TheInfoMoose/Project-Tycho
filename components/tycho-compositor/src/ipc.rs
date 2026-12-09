@@ -108,6 +108,9 @@ pub enum IpcCommand {
         output: Option<String>,
         allow_tearing: bool,
     },
+    ReloadInputConfig {
+        path: Option<String>,
+    },
 }
 
 /// Live output VRR/tearing policy and hardware telemetry tracked by [`IpcServer`].
@@ -244,9 +247,21 @@ pub enum IpcError {
 }
 
 struct ClientConn {
+    id: u64,
     stream: UnixStream,
     buf: Vec<u8>,
     write_buf: VecDeque<u8>,
+}
+
+enum LineOutcome {
+    Respond {
+        response: IpcResponse,
+        events: Vec<IpcEvent>,
+        subscribed: bool,
+    },
+    DeferInputReload {
+        path: Option<String>,
+    },
 }
 
 struct SubscriberConn {
@@ -258,6 +273,7 @@ struct SubscriberConn {
 pub struct IpcServer {
     socket_path: PathBuf,
     listener: UnixListener,
+    next_client_id: u64,
     clients: Vec<ClientConn>,
     subscribers: Vec<SubscriberConn>,
     exit_requested: bool,
@@ -268,6 +284,7 @@ pub struct IpcServer {
     focus_window_requested: bool,
     pending_close_windows: Vec<TileId>,
     pending_touch_actions: Vec<TouchAction>,
+    pending_input_reloads: Vec<(u64, Option<String>)>,
     output_display: OutputDisplayState,
 }
 
@@ -309,6 +326,7 @@ impl IpcServer {
         Ok(Self {
             socket_path: path,
             listener,
+            next_client_id: 1,
             clients: Vec::new(),
             subscribers: Vec::new(),
             exit_requested: false,
@@ -319,6 +337,7 @@ impl IpcServer {
             focus_window_requested: false,
             pending_close_windows: Vec::new(),
             pending_touch_actions: Vec::new(),
+            pending_input_reloads: Vec::new(),
             output_display: OutputDisplayState::default(),
         })
     }
@@ -369,6 +388,20 @@ impl IpcServer {
         std::mem::take(&mut self.pending_touch_actions)
     }
 
+    pub(crate) fn take_pending_input_reloads(&mut self) -> Vec<(u64, Option<String>)> {
+        std::mem::take(&mut self.pending_input_reloads)
+    }
+
+    pub(crate) fn complete_deferred_response(&mut self, client_id: u64, response: IpcResponse) {
+        if let Some(pos) = self.clients.iter().position(|c| c.id == client_id) {
+            let client = &mut self.clients[pos];
+            let keep = enqueue_json_line(&mut client.stream, &mut client.write_buf, &response);
+            if !keep {
+                self.clients.remove(pos);
+            }
+        }
+    }
+
     /// Synchronizes live output connector name and VRR/tearing hardware telemetry while
     /// preserving the active `vrr_mode` and `allow_tearing` policy settings.
     pub fn sync_output_hardware_state(
@@ -400,6 +433,21 @@ impl IpcServer {
     /// Accepts pending connections, processes complete client requests against `workspaces`,
     /// broadcasts any generated [`IpcEvent`]s to subscribers, and returns those events.
     pub fn poll_once(&mut self, workspaces: &mut WorkspaceSet) -> Result<Vec<IpcEvent>, IpcError> {
+        self.poll_once_inner(workspaces, false)
+    }
+
+    pub(crate) fn poll_once_deferred_reload(
+        &mut self,
+        workspaces: &mut WorkspaceSet,
+    ) -> Result<Vec<IpcEvent>, IpcError> {
+        self.poll_once_inner(workspaces, true)
+    }
+
+    fn poll_once_inner(
+        &mut self,
+        workspaces: &mut WorkspaceSet,
+        defer_input_reload: bool,
+    ) -> Result<Vec<IpcEvent>, IpcError> {
         self.accept_pending()?;
         self.subscribers
             .retain_mut(|sub| flush_outbound(&mut sub.stream, &mut sub.write_buf));
@@ -415,6 +463,7 @@ impl IpcServer {
 
             let mut keep = true;
             let mut promote_subscriber = false;
+            let mut deferred_reload = false;
             let mut chunk = [0u8; 4096];
 
             loop {
@@ -446,24 +495,35 @@ impl IpcServer {
                                 break;
                             }
 
-                            let (response, mut cmd_events, subscribed) =
-                                self.handle_line(&line, workspaces);
-                            events.append(&mut cmd_events);
-                            if !enqueue_json_line(
-                                &mut client.stream,
-                                &mut client.write_buf,
-                                &response,
-                            ) {
-                                keep = false;
-                                break;
-                            }
-                            if subscribed {
-                                promote_subscriber = true;
-                                break;
+                            match self.handle_line(&line, workspaces, defer_input_reload) {
+                                LineOutcome::Respond {
+                                    response,
+                                    events: mut cmd_events,
+                                    subscribed,
+                                } => {
+                                    events.append(&mut cmd_events);
+                                    if !enqueue_json_line(
+                                        &mut client.stream,
+                                        &mut client.write_buf,
+                                        &response,
+                                    ) {
+                                        keep = false;
+                                        break;
+                                    }
+                                    if subscribed {
+                                        promote_subscriber = true;
+                                        break;
+                                    }
+                                }
+                                LineOutcome::DeferInputReload { path } => {
+                                    self.pending_input_reloads.push((client.id, path));
+                                    deferred_reload = true;
+                                    break;
+                                }
                             }
                         }
 
-                        if !keep || promote_subscriber {
+                        if !keep || promote_subscriber || deferred_reload {
                             break;
                         }
 
@@ -514,7 +574,10 @@ impl IpcServer {
             match self.listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(true)?;
+                    let id = self.next_client_id;
+                    self.next_client_id = self.next_client_id.saturating_add(1);
                     self.clients.push(ClientConn {
+                        id,
                         stream,
                         buf: Vec::new(),
                         write_buf: VecDeque::new(),
@@ -531,25 +594,26 @@ impl IpcServer {
         &mut self,
         line: &[u8],
         workspaces: &mut WorkspaceSet,
-    ) -> (IpcResponse, Vec<IpcEvent>, bool) {
+        defer_input_reload: bool,
+    ) -> LineOutcome {
         let request: IpcRequest = match serde_json::from_slice(line) {
             Ok(req) => req,
             Err(err) => {
-                return (
-                    IpcResponse::Error {
+                return LineOutcome::Respond {
+                    response: IpcResponse::Error {
                         version: IPC_PROTOCOL_VERSION,
                         code: "invalid_request".to_string(),
                         message: err.to_string(),
                     },
-                    Vec::new(),
-                    false,
-                );
+                    events: Vec::new(),
+                    subscribed: false,
+                };
             }
         };
 
         if request.version != IPC_PROTOCOL_VERSION {
-            return (
-                IpcResponse::Error {
+            return LineOutcome::Respond {
+                response: IpcResponse::Error {
                     version: IPC_PROTOCOL_VERSION,
                     code: "unsupported_version".to_string(),
                     message: format!(
@@ -557,9 +621,9 @@ impl IpcServer {
                         request.version, IPC_PROTOCOL_VERSION
                     ),
                 },
-                Vec::new(),
-                false,
-            );
+                events: Vec::new(),
+                subscribed: false,
+            };
         }
 
         if self.locked
@@ -580,21 +644,60 @@ impl IpcServer {
                     | IpcCommand::ExitSession
                     | IpcCommand::SetOutputVrr { .. }
                     | IpcCommand::SetOutputTearing { .. }
+                    | IpcCommand::ReloadInputConfig { .. }
             )
         {
-            return (
-                IpcResponse::Error {
+            return LineOutcome::Respond {
+                response: IpcResponse::Error {
                     version: IPC_PROTOCOL_VERSION,
                     code: "session_locked".to_string(),
                     message: "mutating IPC commands are rejected while the session is locked"
                         .to_string(),
                 },
-                Vec::new(),
-                false,
-            );
+                events: Vec::new(),
+                subscribed: false,
+            };
         }
 
-        match request.command {
+        if let IpcCommand::ReloadInputConfig { path } = request.command {
+            if defer_input_reload {
+                return LineOutcome::DeferInputReload { path };
+            }
+            let response = match crate::input::resolve_effective_input_config(
+                path.as_deref().map(Path::new),
+            ) {
+                Ok(_) => IpcResponse::Ok {
+                    version: IPC_PROTOCOL_VERSION,
+                    payload: IpcPayload::Ack,
+                },
+                Err(err) => IpcResponse::Error {
+                    version: IPC_PROTOCOL_VERSION,
+                    code: "invalid_input_config".to_string(),
+                    message: err.to_string(),
+                },
+            };
+            return LineOutcome::Respond {
+                response,
+                events: Vec::new(),
+                subscribed: false,
+            };
+        }
+
+        let (response, events, subscribed) =
+            self.handle_standard_command(request.command, workspaces);
+        LineOutcome::Respond {
+            response,
+            events,
+            subscribed,
+        }
+    }
+
+    fn handle_standard_command(
+        &mut self,
+        command: IpcCommand,
+        workspaces: &mut WorkspaceSet,
+    ) -> (IpcResponse, Vec<IpcEvent>, bool) {
+        match command {
             IpcCommand::Ping => (
                 IpcResponse::Ok {
                     version: IPC_PROTOCOL_VERSION,
@@ -1037,6 +1140,7 @@ impl IpcServer {
                     false,
                 )
             }
+            IpcCommand::ReloadInputConfig { .. } => unreachable!("handled in handle_line"),
         }
     }
 }

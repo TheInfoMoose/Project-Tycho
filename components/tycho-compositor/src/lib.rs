@@ -20,8 +20,10 @@ pub use drm_backend::{
     run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
 };
 pub use input::{
-    load_effective_keybinds, load_keybinds_file, load_keybinds_from_str, CompositorAction,
+    load_effective_keybinds, load_keybinds_file, load_keybinds_from_str,
+    resolve_effective_input_config, CompositorAction, CompositorInputConfig, InputConfigError,
     InputOutcome, InputRouter, KeybindConfig, KeybindConfigError, ModifierState,
+    PointerAccelProfile,
 };
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
