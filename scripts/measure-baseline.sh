@@ -26,6 +26,12 @@ parse_meminfo_field_kib() {
   awk -v k="${key}:" '$1 == k { print $2; found=1; exit } END { if (!found) print 0 }' "$file"
 }
 
+parse_meminfo_required_kib() {
+  local file="$1"
+  local key="$2"
+  awk -v k="${key}:" '$1 == k && NF >= 2 { print $2; exit }' "$file"
+}
+
 calc_mib_from_kib() {
   local kib="$1"
   awk -v v="$kib" 'BEGIN { if (v < 0) v = 0; printf "%d", int((v + 512) / 1024) }'
@@ -197,8 +203,12 @@ capture_report() {
   timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
   local mem_total_kib mem_avail_kib ram_used_kib ram_used_mib
-  mem_total_kib="$(parse_meminfo_field_kib "$meminfo_path" "MemTotal")"
-  mem_avail_kib="$(parse_meminfo_field_kib "$meminfo_path" "MemAvailable")"
+  mem_total_kib="$(parse_meminfo_required_kib "$meminfo_path" "MemTotal")"
+  mem_avail_kib="$(parse_meminfo_required_kib "$meminfo_path" "MemAvailable")"
+  if [[ ! "$mem_total_kib" =~ ^[0-9]+$ || ! "$mem_avail_kib" =~ ^[0-9]+$ ]] || (( 10#$mem_total_kib <= 0 )); then
+    printf 'Error: malformed meminfo file (missing MemTotal or MemAvailable): %s\n' "$meminfo_path" >&2
+    return 1
+  fi
   ram_used_kib="$(awk -v t="$mem_total_kib" -v a="$mem_avail_kib" 'BEGIN { d = t - a; if (d < 0) d = 0; printf "%.0f", d }')"
   ram_used_mib="$(calc_mib_from_kib "$ram_used_kib")"
 
@@ -288,6 +298,11 @@ EOF
 
   if ! printf '%s\n' "$na_output" | grep -q '| COSMIC (wayland-1) | 2700 | 128 | N/A |'; then
     printf 'FAIL: expected N/A VRAM fallback in Markdown row\n' >&2
+    printf '%s\n' "$na_output" >&2
+    return 1
+  fi
+  if ! printf '%s\n' "$na_output" | grep -qF -- '- **VRAM Used:** N/A MiB'; then
+    printf 'FAIL: expected "- **VRAM Used:** N/A MiB" bullet in output\n' >&2
     printf '%s\n' "$na_output" >&2
     return 1
   fi
@@ -435,7 +450,32 @@ EOF
     return 1
   fi
 
-  printf 'PASS: measure-baseline.sh --self-test (9/9 checks passed)\n'
+  # Test 10: Missing/unreadable --meminfo exits non-zero and does not touch --out
+  if "$SCRIPT_PATH" --label "lean-steam-closed" --meminfo "${tmp_dir}/missing-meminfo" --out "$untouched_file" >/dev/null 2>&1; then
+    printf 'FAIL: missing --meminfo should exit non-zero\n' >&2
+    return 1
+  fi
+  if [[ -e "$untouched_file" ]]; then
+    printf 'FAIL: --out file was created on missing --meminfo error\n' >&2
+    return 1
+  fi
+
+  # Test 11: Malformed --meminfo (lacking MemTotal/MemAvailable) exits non-zero and does not touch --out
+  local malformed_meminfo="${tmp_dir}/malformed-meminfo"
+  cat > "$malformed_meminfo" <<'EOF'
+MemFree:        24000000 kB
+SwapTotal:       8388608 kB
+EOF
+  if "$SCRIPT_PATH" --label "lean-steam-closed" --meminfo "$malformed_meminfo" --out "$untouched_file" >/dev/null 2>&1; then
+    printf 'FAIL: malformed --meminfo should exit non-zero\n' >&2
+    return 1
+  fi
+  if [[ -e "$untouched_file" ]]; then
+    printf 'FAIL: --out file was created on malformed --meminfo error\n' >&2
+    return 1
+  fi
+
+  printf 'PASS: measure-baseline.sh --self-test (11/11 checks passed)\n'
 }
 
 main() {
