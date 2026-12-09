@@ -6,8 +6,8 @@ This report tracks reproducible idle RAM and GPU VRAM measurements comparing a s
 
 | Profile | Arch | Session | RAM Used (MiB) | Swap Used (MiB) | VRAM Used (MiB) | Top Compositor/Shell RSS | Notes |
 |---|---|---|---|---|---|---|---|
-| `cosmic-steam-closed` | TBD | TBD | TBD | TBD | TBD | TBD | Deferred (COSMIC laptop unavailable) |
-| `cosmic-steam-open` | TBD | TBD | TBD | TBD | TBD | TBD | Deferred (COSMIC laptop unavailable) |
+| `cosmic-steam-closed` | `x86_64` | `COSMIC (wayland-1)` | 9483 | 0 | 856 | `cosmic-comp: 356 MiB` | `kernel 7.2.15-76070215-generic`; `2026-12-09T11:54:30Z` active non-idle dev session (`antigravity`, 5× `chrome`, `language_server`, `lamco-rdp-serve`) |
+| `cosmic-steam-open` | `x86_64` | `COSMIC (wayland-1)` | 9655 | 4 | 1192 | `cosmic-comp: 356 MiB` | `kernel 7.2.15-76070215-generic`; `2026-12-09T11:55:15Z` active dev session with `steam` (`488 MiB`) + top `steamwebhelper` (`472`, `373 MiB`) active |
 | `lean-steam-closed` | `x86_64` | `sway (wayland-1)` | 6305 | 216 | 633 | `sway: 148 MiB` | `kernel 7.2.15-76070215-generic`; active dev session (non-idle: `antigravity`, `language_server`, `github-desktop`, `cosmic-term`, `cosmic-files` open) |
 | `lean-steam-open` | `x86_64` | `sway (wayland-1)` | 6820 | 216 | 885 | `sway: 148 MiB` | `kernel 7.2.15-76070215-generic`; `05:02:28Z` raw capture (logged under `--label cosmic-steam-open` while in `sway`) with `steam` + 4 `steamwebhelper` active |
 
@@ -45,9 +45,10 @@ Run captures on a clean boot for each desktop session on the target test host (f
 
 ## 3. Takeaways & Budget Thresholds
 
-- **Measured delta (Stock COSMIC vs. Lean Wayland Tiling):** Pending — stock COSMIC captures (`cosmic-steam-closed`, `cosmic-steam-open`) are deferred while the COSMIC laptop is unavailable. All 5 raw captures on `2026-12-06` ran under `sway (wayland-1)` on an active dev workstation (`05:00:48Z` Steam closed, `05:01:07Z` pre-Steam launch, `05:02:28Z` Steam open).
+- **Measured delta (Stock COSMIC vs. Lean Wayland Tiling):** Under active dev workloads, `cosmic-comp` used **356 MiB** RSS vs. `sway` at **148 MiB** RSS (**+208 MiB** / ~2.4× higher compositor RSS). Both sets of captures (`2026-12-06` `sway` and `2026-12-09` `COSMIC`) ran on non-idle active dev sessions (the COSMIC session also had 5× `chrome` and `lamco-rdp-serve` open), so compositor RSS (`356 MiB` vs. `148 MiB`) is the primary apples-to-apples metric while total session RAM/VRAM reflects active workstation load.
+- **Steam open overhead (RAM & VRAM, `COSMIC` `11:55:15Z` vs. `11:54:30Z`):** **+172 MiB RAM** (`9483 → 9655 MiB`), **+4 MiB swap** (`0 → 4 MiB`), **+336 MiB VRAM** (`856 → 1192 MiB`), **+0 MiB compositor RSS** (`cosmic-comp: 356 MiB`), with `steam` (`488 MiB`) and top `steamwebhelper` (`472`, `373 MiB`) active.
 - **Steam open overhead (RAM & VRAM, `sway` `05:02:28Z` vs. `05:00:48Z`):** **+515 MiB RAM** (`6305 → 6820 MiB`), **+0 MiB swap** (`216 MiB`), **+252 MiB VRAM** (`633 → 885 MiB`), **+0 MiB compositor RSS** (`sway: 148 MiB`). Top Steam processes accounted for `steam` (`442 MiB`) + 4 `steamwebhelper` instances (`452 + 382 + 175 + 171 = 1180 MiB` RSS; note overlapping shared pages make process RSS sum exceed system `MemAvailable` delta).
-- **Phase 1–4 regression budget (`tycho-compositor` + GTK 4 shell chrome):** Use `sway: 148 MiB` RSS (under an active multi-window dev session) as an initial upper ceiling for `tycho-compositor` RSS; target `≤ 150 MiB` compositor RSS under active workloads and re-measure clean-boot idle RAM/VRAM on both `tycho-compositor` and stock COSMIC once the COSMIC laptop is available.
+- **Phase 1–4 regression budget (`tycho-compositor` + GTK 4 shell chrome):** Use `sway: 148 MiB` RSS (under an active multi-window dev session, vs. `cosmic-comp: 356 MiB`) as an initial upper ceiling for `tycho-compositor` RSS; target `≤ 150 MiB` compositor RSS under active workloads and re-measure clean-boot idle RAM/VRAM on both `tycho-compositor` and stock COSMIC during release validation.
 
 ## 4. Raw Captures
 
