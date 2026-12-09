@@ -225,6 +225,94 @@ pub fn bond_touching(windows: &mut [FloatingWindow], a: TileId, b: TileId, group
     true
 }
 
+/// Removes `id` from its coupled edge-bond [`GroupId`] (returning `false` if `id` is
+/// absent or already unbonded), clearing any orphaned singleton survivors and splitting
+/// any remaining disconnected multi-window components into deterministic non-colliding
+/// [`GroupId`]s.
+pub fn unbond(windows: &mut [FloatingWindow], id: TileId) -> bool {
+    let Some(target_idx) = windows.iter().position(|w| w.id == id) else {
+        return false;
+    };
+    let Some(old_group) = windows[target_idx].group else {
+        return false;
+    };
+
+    windows[target_idx].group = None;
+
+    let members: Vec<usize> = windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.group == Some(old_group))
+        .map(|(idx, _)| idx)
+        .collect();
+
+    if members.len() <= 1 {
+        if let Some(&singleton_idx) = members.first() {
+            windows[singleton_idx].group = None;
+        }
+        return true;
+    }
+
+    let mut visited = vec![false; members.len()];
+    let mut components: Vec<Vec<usize>> = Vec::new();
+
+    for start in 0..members.len() {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut queue = VecDeque::from([start]);
+        let mut comp = Vec::new();
+
+        while let Some(curr_pos) = queue.pop_front() {
+            let curr_idx = members[curr_pos];
+            comp.push(curr_idx);
+
+            for next_pos in 0..members.len() {
+                if visited[next_pos] {
+                    continue;
+                }
+                let next_idx = members[next_pos];
+                if rects_share_collinear_seam(windows[curr_idx].rect, windows[next_idx].rect) {
+                    visited[next_pos] = true;
+                    queue.push_back(next_pos);
+                }
+            }
+        }
+
+        components.push(comp);
+    }
+
+    let mut next_group_id = windows
+        .iter()
+        .filter_map(|w| w.group.map(|g| g.0))
+        .max()
+        .unwrap_or(old_group.0)
+        .saturating_add(1);
+    let mut reused_old_group = false;
+
+    for comp in components {
+        if comp.len() <= 1 {
+            for idx in comp {
+                windows[idx].group = None;
+            }
+        } else if !reused_old_group {
+            reused_old_group = true;
+            for idx in comp {
+                windows[idx].group = Some(old_group);
+            }
+        } else {
+            let assigned = GroupId(next_group_id);
+            next_group_id = next_group_id.saturating_add(1);
+            for idx in comp {
+                windows[idx].group = Some(assigned);
+            }
+        }
+    }
+
+    true
+}
+
 fn apply_edge_delta(
     rect: PixelRect,
     edge: Edge,
@@ -566,5 +654,106 @@ mod tests {
         let err = resize_floating_seam(&windows, TileId(2), Edge::Left, 100, (200, 150), screen)
             .unwrap_err();
         assert_eq!(err, LayoutError::Blocked);
+    }
+
+    #[test]
+    fn unbond_clears_target_and_singleton_survivors() {
+        // 1. Unknown or unbonded window returns false.
+        let mut pair = vec![
+            FloatingWindow {
+                id: TileId(1),
+                rect: px(0, 0, 400, 400),
+                group: None,
+            },
+            FloatingWindow {
+                id: TileId(2),
+                rect: px(400, 0, 400, 400),
+                group: None,
+            },
+        ];
+        assert!(!unbond(&mut pair, TileId(99)));
+        assert!(!unbond(&mut pair, TileId(1)));
+
+        // 2. Bond 2 windows -> unbond clears both to None (no orphan singleton GroupId).
+        assert!(bond_touching(&mut pair, TileId(1), TileId(2), GroupId(5)));
+        assert!(unbond(&mut pair, TileId(1)));
+        assert_eq!(pair[0].group, None);
+        assert_eq!(pair[1].group, None);
+
+        // 3. Bond 3 collinear windows A-B-C:
+        //    - unbond middle B clears A, B, and C (no touching multi-window component remains).
+        let mut triple = vec![
+            FloatingWindow {
+                id: TileId(1),
+                rect: px(0, 0, 300, 400),
+                group: None,
+            },
+            FloatingWindow {
+                id: TileId(2),
+                rect: px(300, 0, 300, 400),
+                group: None,
+            },
+            FloatingWindow {
+                id: TileId(3),
+                rect: px(600, 0, 300, 400),
+                group: None,
+            },
+        ];
+        assert!(bond_touching(&mut triple, TileId(1), TileId(2), GroupId(7)));
+        assert!(bond_touching(&mut triple, TileId(2), TileId(3), GroupId(7)));
+
+        let mut split_middle = triple.clone();
+        assert!(unbond(&mut split_middle, TileId(2)));
+        assert_eq!(split_middle[0].group, None);
+        assert_eq!(split_middle[1].group, None);
+        assert_eq!(split_middle[2].group, None);
+
+        //    - unbond end C keeps A-B bonded under GroupId(7).
+        assert!(unbond(&mut triple, TileId(3)));
+        assert_eq!(triple[0].group, Some(GroupId(7)));
+        assert_eq!(triple[1].group, Some(GroupId(7)));
+        assert_eq!(triple[2].group, None);
+
+        // 4. Splitting a 5-window chain A-B-C-D-E on C keeps A-B on GroupId(7) and assigns
+        //    a fresh non-colliding GroupId (above unrelated GroupId(10)) to D-E.
+        let mut five_chain = vec![
+            FloatingWindow {
+                id: TileId(1),
+                rect: px(0, 0, 200, 400),
+                group: Some(GroupId(7)),
+            },
+            FloatingWindow {
+                id: TileId(2),
+                rect: px(200, 0, 200, 400),
+                group: Some(GroupId(7)),
+            },
+            FloatingWindow {
+                id: TileId(3),
+                rect: px(400, 0, 200, 400),
+                group: Some(GroupId(7)),
+            },
+            FloatingWindow {
+                id: TileId(4),
+                rect: px(600, 0, 200, 400),
+                group: Some(GroupId(7)),
+            },
+            FloatingWindow {
+                id: TileId(5),
+                rect: px(800, 0, 200, 400),
+                group: Some(GroupId(7)),
+            },
+            FloatingWindow {
+                id: TileId(6),
+                rect: px(0, 600, 200, 200),
+                group: Some(GroupId(10)),
+            },
+        ];
+        assert!(unbond(&mut five_chain, TileId(3)));
+        assert_eq!(five_chain[0].group, Some(GroupId(7)));
+        assert_eq!(five_chain[1].group, Some(GroupId(7)));
+        assert_eq!(five_chain[2].group, None);
+        assert_eq!(five_chain[3].group, Some(GroupId(11)));
+        assert_eq!(five_chain[4].group, Some(GroupId(11)));
+        assert_eq!(five_chain[5].group, Some(GroupId(10)));
     }
 }

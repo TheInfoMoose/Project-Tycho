@@ -16,7 +16,7 @@ pub use grid::{
 pub use profile::{resolve_startup, StartupPlacement, StartupRule};
 pub use slippery::Layout;
 pub use sticky::{
-    bond_touching, resize_floating_seam, snap, FloatingWindow, SnapMode, SnapTargets,
+    bond_touching, resize_floating_seam, snap, unbond, FloatingWindow, SnapMode, SnapTargets,
 };
 
 #[cfg(test)]

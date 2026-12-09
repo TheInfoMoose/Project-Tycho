@@ -240,7 +240,7 @@ impl AspectProfile {
     }
 }
 
-/// Optional full-height virtual-zone presets for 12×6 lattices.
+/// Optional virtual-zone presets adapted to the active [`AspectProfile`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ZonePreset {
     Cockpit,
@@ -249,64 +249,127 @@ pub enum ZonePreset {
 }
 
 impl ZonePreset {
+    /// Returns the preset rectangles adapted to `profile`.
+    pub fn rects_for_profile(self, profile: AspectProfile) -> Vec<Rect> {
+        match profile {
+            AspectProfile::SuperUltrawide32x9 | AspectProfile::Wide21x9 => match self {
+                Self::Cockpit => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 3,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 3,
+                        y0: 0,
+                        x1: 9,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 9,
+                        y0: 0,
+                        x1: 12,
+                        y1: 6,
+                    },
+                ],
+                Self::TripleEqual => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 4,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 4,
+                        y0: 0,
+                        x1: 8,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 8,
+                        y0: 0,
+                        x1: 12,
+                        y1: 6,
+                    },
+                ],
+                Self::Dual16x9 => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 6,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 6,
+                        y0: 0,
+                        x1: 12,
+                        y1: 6,
+                    },
+                ],
+            },
+            AspectProfile::Standard16x9 => match self {
+                Self::Dual16x9 => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 3,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 3,
+                        y0: 0,
+                        x1: 6,
+                        y1: 6,
+                    },
+                ],
+                Self::TripleEqual => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 2,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 2,
+                        y0: 0,
+                        x1: 4,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 4,
+                        y0: 0,
+                        x1: 6,
+                        y1: 6,
+                    },
+                ],
+                Self::Cockpit => vec![
+                    Rect {
+                        x0: 0,
+                        y0: 0,
+                        x1: 4,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 4,
+                        y0: 3,
+                        x1: 6,
+                        y1: 6,
+                    },
+                    Rect {
+                        x0: 4,
+                        y0: 0,
+                        x1: 6,
+                        y1: 3,
+                    },
+                ],
+            },
+        }
+    }
+
     /// Returns the full-height `12×6` preset rectangles.
     pub fn rects(self) -> Vec<Rect> {
-        match self {
-            Self::Cockpit => vec![
-                Rect {
-                    x0: 0,
-                    y0: 0,
-                    x1: 3,
-                    y1: 6,
-                },
-                Rect {
-                    x0: 3,
-                    y0: 0,
-                    x1: 9,
-                    y1: 6,
-                },
-                Rect {
-                    x0: 9,
-                    y0: 0,
-                    x1: 12,
-                    y1: 6,
-                },
-            ],
-            Self::TripleEqual => vec![
-                Rect {
-                    x0: 0,
-                    y0: 0,
-                    x1: 4,
-                    y1: 6,
-                },
-                Rect {
-                    x0: 4,
-                    y0: 0,
-                    x1: 8,
-                    y1: 6,
-                },
-                Rect {
-                    x0: 8,
-                    y0: 0,
-                    x1: 12,
-                    y1: 6,
-                },
-            ],
-            Self::Dual16x9 => vec![
-                Rect {
-                    x0: 0,
-                    y0: 0,
-                    x1: 6,
-                    y1: 6,
-                },
-                Rect {
-                    x0: 6,
-                    y0: 0,
-                    x1: 12,
-                    y1: 6,
-                },
-            ],
-        }
+        self.rects_for_profile(AspectProfile::SuperUltrawide32x9)
     }
 }
 
@@ -454,5 +517,90 @@ mod tests {
                 Rect::new(6, 0, 12, 6).unwrap(),
             ]
         );
+    }
+
+    #[test]
+    fn zone_presets_standard_16x9_fit_6x6_layout() {
+        use crate::slippery::Layout;
+
+        let profile = AspectProfile::Standard16x9;
+        assert_eq!(
+            ZonePreset::Dual16x9.rects_for_profile(profile),
+            vec![
+                Rect::new(0, 0, 3, 6).unwrap(),
+                Rect::new(3, 0, 6, 6).unwrap(),
+            ]
+        );
+        assert_eq!(
+            ZonePreset::TripleEqual.rects_for_profile(profile),
+            vec![
+                Rect::new(0, 0, 2, 6).unwrap(),
+                Rect::new(2, 0, 4, 6).unwrap(),
+                Rect::new(4, 0, 6, 6).unwrap(),
+            ]
+        );
+        assert_eq!(
+            ZonePreset::Cockpit.rects_for_profile(profile),
+            vec![
+                Rect::new(0, 0, 4, 6).unwrap(),
+                Rect::new(4, 3, 6, 6).unwrap(),
+                Rect::new(4, 0, 6, 3).unwrap(),
+            ]
+        );
+
+        for preset in [
+            ZonePreset::Cockpit,
+            ZonePreset::TripleEqual,
+            ZonePreset::Dual16x9,
+        ] {
+            // 12x6 profiles preserve existing rects().
+            assert_eq!(
+                preset.rects_for_profile(AspectProfile::SuperUltrawide32x9),
+                preset.rects()
+            );
+            assert_eq!(
+                preset.rects_for_profile(AspectProfile::Wide21x9),
+                preset.rects()
+            );
+
+            let rects = preset.rects_for_profile(profile);
+            let tiles: Vec<Tile> = rects
+                .iter()
+                .enumerate()
+                .map(|(idx, &rect)| Tile {
+                    id: TileId((idx + 1) as u64),
+                    rect,
+                    group: None,
+                })
+                .collect();
+
+            let layout = Layout::from_tiles(profile, tiles)
+                .expect("Standard16x9 preset must satisfy 6x6 layout invariants");
+            assert_eq!(layout.tiles().len(), rects.len());
+
+            // Verify exact 1920x1080 pixel coverage with zero overlaps and in-bounds extents.
+            let pixels: Vec<PixelRect> = rects
+                .iter()
+                .map(|&r| lattice_to_pixels(r, profile.cols(), profile.rows(), 0, 0, 1920, 1080))
+                .collect();
+            let mut total_area: u64 = 0;
+            for (i, a) in pixels.iter().enumerate() {
+                assert!(a.x >= 0 && a.y >= 0);
+                assert!(a.width > 0 && a.height > 0);
+                assert!(a.x + a.width as i32 <= 1920);
+                assert!(a.y + a.height as i32 <= 1080);
+                total_area += u64::from(a.width) * u64::from(a.height);
+
+                for b in &pixels[(i + 1)..] {
+                    let overlaps_x = a.x < b.x + b.width as i32 && b.x < a.x + a.width as i32;
+                    let overlaps_y = a.y < b.y + b.height as i32 && b.y < a.y + a.height as i32;
+                    assert!(
+                        !(overlaps_x && overlaps_y),
+                        "pixel rects overlapped for {preset:?}: {a:?} vs {b:?}"
+                    );
+                }
+            }
+            assert_eq!(total_area, 1920 * 1080);
+        }
     }
 }
