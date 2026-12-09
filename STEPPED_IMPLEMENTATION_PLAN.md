@@ -28,18 +28,16 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 4C):** Implement the 4 modular GTK 4 `gtk4-layer-shell` shell chrome crates (`components/bar`, `components/launcher`, `components/notifications`, `components/osd`) bound directly to `tycho-compositor` IPC, `tycho-control` slot/config contracts, `power-session` `OsdEnvelope` JSON, and D-Bus (`org.kde.StatusNotifierWatcher` / `org.freedesktop.Notifications`) with zero animations, feature-gated `gtk4-ui`, and full headless/narrow-width/long-text test coverage (`FEAT-0002`, `TASK-0001`, `FEAT-0011`, `TASK-0004`, `FEAT-0013`, `FEAT-0014`).
+**Phase goal (Phase 4C.1):** Resolve all 12 Phase 4C review findings (`BUG-0117`–`BUG-0128`) across the 4 standalone GTK 4 shell chrome crates (`components/bar`, `components/launcher`, `components/notifications`, `components/osd`) — live SNI host registration, metadata fetch & click activation, dynamic bar width & panic-free clock formatting, launcher mouse/scroll/button focus & absolute icon loading, notification 50-entry history framing, wrapping action rows & `app_icon` rendering, OSD compositor IPC EOF backoff, and binary CLI parser tests — before closing `FEAT-0002`, `TASK-0001`, `FEAT-0011`, `TASK-0004`, `FEAT-0013`, and `FEAT-0014`.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 4T** | `/goal` | Implement standalone `components/bar` core crate (`tycho-bar` lib: `BarConfig`, `BarSnapshot`, `tycho-compositor` IPC + audio/network/power/slot bridge, narrow/long-text formatting, and built-in D-Bus `org.kde.StatusNotifierWatcher` / SNI registry via `zbus`) (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,Cargo.lock,src/lib.rs,src/sni.rs}` | — |
-| 2 | **STEP 4U** | `/boost` | Add `components/bar` GTK 4 `gtk4-layer-shell` exclusive-zone panel UI (workspaces, clock, SNI tray, quick-access Network/`bluetui`/Audio/Power/`btop`/Settings/Power-Menu controls, zero animations, non-blocking refresh), `tycho-bar` CLI (`--status`/`--dry-run`), and README (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | `STEP 4T` |
-| 3 | **STEP 4V** | `/goal` | Implement standalone `components/launcher` core crate (`tycho-launcher` lib: `sway-apps-menu` XDG `.desktop` parser ported to `$XDG_CURRENT_DESKTOP`, layered `slots.toml`/`user.d/` loader, `SpotlightItem` ranked search + `>` Run mode + Tycho-native builtin actions, and hardened `0o600` toggle socket) (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,Cargo.lock,src/lib.rs,src/desktop.rs,src/spotlight.rs}` | — |
-| 4 | **STEP 4W** | `/boost` | Add `components/launcher` GTK 4 `gtk4-layer-shell` App Menu & `--spotlight` UI (zero animations, `KeyboardMode::Exclusive`, `Escape`/`Ctrl+F`/`/`/focus-out/toggle dismissal, deferred post-close launch), `tycho-launcher` CLI (`--spotlight`/`--list-apps`/`--search`/`--dry-run`), and README (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | `STEP 4V` |
-| 5 | **STEP 4X** | `/boost` | Implement standalone `components/notifications` daemon (`tycho-notifications`: D-Bus `org.freedesktop.Notifications` via `zbus`, urgency/replacement/expiration/DND store, `0o600` control socket, zero-animation GTK 4 `gtk4-layer-shell` notification stack, CLI, and README) (`FEAT-0013`) | `components/notifications/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | — |
-| 6 | **STEP 4Y** | `/boost` | Implement standalone `components/osd` transient overlay daemon (`tycho-osd`: `OsdEnvelope` v1 JSON over `0o600` Unix socket + stdin, `tycho-compositor` IPC `CapsLock` subscription, auto-hide state machine, zero-animation GTK 4 `gtk4-layer-shell` `Layer::Overlay` pill, CLI, and README) (`FEAT-0014`) | `components/osd/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` | — |
+| 1 | **STEP 4Z** | `/boost` | Harden `components/bar`: register local `StatusNotifierHost` on watcher start (`BUG-0117`), fetch SNI item D-Bus metadata, wire tray click `Activate`, emit `StatusNotifierItemUnregistered` & keep watcher alive (`BUG-0118`), pass live bar width to `format_bar_summary` & remove duplicate `BT` suffix (`BUG-0120`), and validate/safely format strftime `clock_format` (`BUG-0121`) (closes `FEAT-0002`, `TASK-0001`) | `components/bar/src/{lib,sni,ui}.rs` | — |
+| 2 | **STEP 4AA** | `/goal` | Harden `components/launcher`: sync `list_box` row selection with `AppMenuState`/Spotlight index & auto-scroll viewport on `Up`/`Down` (`BUG-0122`), let focused category/footer `gtk4::Button` handle `Return` in App Menu (`BUG-0123`), and load absolute file-path `.desktop` `Icon=` via `from_file` (`BUG-0124`) (closes `FEAT-0011`, `TASK-0004`) | `components/launcher/src/ui.rs` | — |
+| 3 | **STEP 4AB** | `/boost` | Harden `components/notifications`: separate `MAX_CONTROL_RESPONSE_BYTES` (512 KiB) for 50-entry `ControlRequest::History` (`BUG-0125`), wrap multi-action buttons in `gtk4::FlowBox` within `320px` (`BUG-0126`), render `app_icon` to match `"icon-static"` (`BUG-0127`), and fix `--notify-test` flag greediness + add binary CLI tests (`BUG-0128`) (closes `FEAT-0013`) | `components/notifications/src/{lib,ui,main}.rs` | — |
+| 4 | **STEP 4AC** | `/goal` | Harden `components/osd`: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (`BUG-0119`) and add binary CLI parser tests + `--send`/`--once` conflict rejection (`BUG-0128`) (closes `FEAT-0014`) | `components/osd/src/{ui,main}.rs` | — |
 
 ### Completed
 
@@ -136,6 +134,12 @@
 | 89 | **STEP 4Q** | `COMPLETED (2026-12-08)` | Scrub all 13 inherited `TYCHO_*` input env vars in `SystemControlBackend::apply_input_config` (`BUG-0102`) and harden `tycho-control` CLI `slots set` (`<CMD>` flag rejection, scoped `-h`/`--help` parsing) (`BUG-0110`) | `components/tycho-control/src/{bridge,main}.rs` |
 | 90 | **STEP 4R** | `COMPLETED (2026-12-08)` | Fix `tycho-control` TUI narrow tab bar (`60x18` header row assertion) & row-scoped dispatch/degraded `Power`/tab-switch firewall reset (`BUG-0108`, `BUG-0109`), and fix GTK 4 tearing/Audio/Power labels, `Switch` error sync, non-blocking worker dispatch & exit-code propagation (`BUG-0105`, `BUG-0106`, `BUG-0107`, closes `FEAT-0026`, `TASK-0025`) | `components/tycho-control/src/{tui,gui}.rs` |
 | 91 | **STEP 4S** | `COMPLETED (2026-12-08)` | Fix `tycho-slot-launch` to parse configured `args = [...]` & `[slots.<id>.env]` (`BUG-0103`) and layer `user.d/*.toml` -> user `slots.toml` -> `/etc/tycho/` -> fallback (`BUG-0104`), with `--self-test` & README updates (closes `FEAT-0022`, `TASK-0008`) | `components/tui-suite/{bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` |
+| 92 | **STEP 4T** | `COMPLETED (2026-12-08)` | Implement standalone `components/bar` core crate (`tycho-bar` lib: `BarConfig`, `BarSnapshot`, `tycho-compositor` IPC + audio/network/power/slot bridge, narrow/long-text formatting, and built-in D-Bus `org.kde.StatusNotifierWatcher` / SNI registry via `zbus`) (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,Cargo.lock,src/lib.rs,src/sni.rs}` |
+| 93 | **STEP 4U** | `COMPLETED (2026-12-08)` | Add `components/bar` GTK 4 `gtk4-layer-shell` exclusive-zone panel UI (workspaces, clock, SNI tray, quick-access Network/`bluetui`/Audio/Power/`btop`/Settings/Power-Menu controls, zero animations, non-blocking refresh), `tycho-bar` CLI (`--status`/`--dry-run`), and README (`FEAT-0002`, `TASK-0001`) | `components/bar/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
+| 94 | **STEP 4V** | `COMPLETED (2026-12-08)` | Implement standalone `components/launcher` core crate (`tycho-launcher` lib: `sway-apps-menu` XDG `.desktop` parser ported to `$XDG_CURRENT_DESKTOP`, layered `slots.toml`/`user.d/` loader, `SpotlightItem` ranked search + `>` Run mode + Tycho-native builtin actions, and hardened `0o600` toggle socket) (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,Cargo.lock,src/lib.rs,src/desktop.rs,src/spotlight.rs}` |
+| 95 | **STEP 4W** | `COMPLETED (2026-12-08)` | Add `components/launcher` GTK 4 `gtk4-layer-shell` App Menu & `--spotlight` UI (zero animations, `KeyboardMode::Exclusive`, `Escape`/`Ctrl+F`/`/`/focus-out/toggle dismissal, deferred post-close launch), `tycho-launcher` CLI (`--spotlight`/`--list-apps`/`--search`/`--dry-run`), and README (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
+| 96 | **STEP 4X** | `COMPLETED (2026-12-08)` | Implement standalone `components/notifications` daemon (`tycho-notifications`: D-Bus `org.freedesktop.Notifications` via `zbus`, urgency/replacement/expiration/DND store, `0o600` control socket, zero-animation GTK 4 `gtk4-layer-shell` notification stack, CLI, and README) (`FEAT-0013`) | `components/notifications/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
+| 97 | **STEP 4Y** | `COMPLETED (2026-12-08)` | Implement standalone `components/osd` transient overlay daemon (`tycho-osd`: `OsdEnvelope` v1 JSON over `0o600` Unix socket + stdin, `tycho-compositor` IPC `CapsLock` subscription, auto-hide state machine, zero-animation GTK 4 `gtk4-layer-shell` `Layer::Overlay` pill, CLI, and README) (`FEAT-0014`) | `components/osd/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
 
 ### Future phases
 
@@ -6770,6 +6774,282 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run --once '{"version":1,"event":{"kind":"volume","volume_pct":75,"muted":false}}' >/dev/null) && grep -qE 'fn osd_envelope_wire_compat_caps_lock_dedup_and_expiry' components/osd/src/lib.rs && grep -qE 'fn osd_presentation_narrow_width_long_text_and_socket_round_trip' components/osd/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 4Z: Harden `components/bar` SNI Host/Metadata/Activation, Dynamic Width, and Safe Clock Validation
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 4Z: Harden `components/bar` so `tycho-bar` registers itself as a `StatusNotifierHost`, fetches SNI item D-Bus metadata and wires tray `Activate` clicks + unregister signals without silently dropping the watcher, adapts live UI formatting to actual bar width without duplicating `" BT"`, and rejects invalid strftime `clock_format` strings without panicking (`BUG-0117`, `BUG-0118`, `BUG-0120`, `BUG-0121`; closes `FEAT-0002`, `TASK-0001`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/src/lib.rs
+  - components/bar/src/sni.rs
+  - components/bar/src/ui.rs
+READ_ONLY_REFS:
+  - components/bar/Cargo.toml:1-27 (existing chrono, zbus, gtk4, gtk4-layer-shell deps and features)
+  - components/bar/src/main.rs:146-217 (CLI callers of BarConfig, collect_bar_snapshot, format_bar_dry_run_summary, run_bar_ui)
+  - components/notifications/src/lib.rs:633-655 (zbus blocking Connection::emit_signal pattern)
+  - .rocket/components/bar.toml:1-61 (component boundary and FEAT-0002 / BUG-0117 / BUG-0118 / BUG-0120 / BUG-0121)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/bar/Cargo.toml`, `components/bar/Cargo.lock`, `components/bar/src/main.rs`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Make `tycho-bar`'s built-in SNI tray functional end-to-end with standard D-Bus tray clients, make live GTK 4 panel formatting honor narrow (`<= 800px`) monitor/window widths without duplicate Bluetooth text, and prevent malformed `clock_format` configs from panicking `tycho-bar`.
+
+Contract & Behavior:
+  1. `components/bar/src/sni.rs` (`BUG-0117`, `BUG-0118`):
+     - Add public pure-Rust helpers (available under both default and `--no-default-features`):
+       - `pub fn local_host_service_name(pid: u32) -> String` returning `format!("org.kde.StatusNotifierHost-{pid}")`.
+       - `pub fn parse_sni_status(raw: &str) -> SniStatus` mapping ASCII case-insensitively `"passive"` -> `SniStatus::Passive`, `"needsattention"` | `"needs_attention"` | `"needs-attention"` -> `SniStatus::NeedsAttention`, and any other value -> `SniStatus::Active`.
+       - `SniState::register_local_host(&mut self, pid: u32) -> String`: registers `local_host_service_name(pid)` in `self.hosts` and returns the service name so `is_host_registered()` immediately becomes `true`.
+       - `SniState::apply_fetched_metadata(&mut self, service: &str, object_path: &str, id: Option<&str>, title: Option<&str>, icon_name: Option<&str>, status: Option<&str>) -> bool`: updates an existing item by normalizing trimmed non-empty `id` (preserving existing if empty/None), `title` (falling back to non-empty `id` or existing), `icon_name` (trimmed; empty allowed), and `status` via `parse_sni_status` (preserving existing if `None`).
+       - `SniState::remove_by_owner_keys(&mut self, bus_name: &str) -> Vec<String>`: removes all items owned by `bus_name` (and any matching host entry) and returns the removed `"<service><object_path>"` keys in deterministic sorted order. Preserve existing `SniState::remove_by_owner(&mut self, bus_name: &str) -> usize` semantics.
+       - `pub fn activate_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Result<(), BarError>`: validates non-empty/non-control `service` and `/`-prefixed `object_path` (returning `BarError::Validation` on invalid tokens) and invokes `org.kde.StatusNotifierItem.Activate(x, y)` on the session D-Bus (returning `BarError::Dbus` on bus/call failure).
+     - Live `org.kde.StatusNotifierWatcher` D-Bus behavior in `StatusNotifierWatcherDbus` and `spawn_sni_watcher`:
+       - Before serving on the session bus in `spawn_sni_watcher`, register the local bar host in `state` via `register_local_host(std::process::id())` (and request `local_host_service_name(std::process::id())` on the connection when permitted, degrading cleanly without failing watcher startup if well-known host name acquisition is unavailable), so `IsStatusNotifierHostRegistered` is `true` from startup.
+       - When `register_status_notifier_item` succeeds, schedule an off-handler/non-blocking D-Bus metadata fetch for `(item.service, item.object_path)` (never holding the `SniState` mutex across D-Bus I/O and never blocking the `RegisterStatusNotifierItem` reply, avoiding single-threaded client deadlocks) that queries `org.kde.StatusNotifierItem` properties (`Id`, `Title`, `IconName`, `Status`) and applies them via `SniState::apply_fetched_metadata`.
+       - In `spawn_sni_watcher`'s `NameOwnerChanged` loop: when an owner vanishes (`args.new_owner().is_none()`), call `remove_by_owner_keys(vanished)` and for every removed key emit the `org.kde.StatusNotifierWatcher.StatusNotifierItemUnregistered` D-Bus signal at `/StatusNotifierWatcher` with that key.
+       - If `BlockingDBusProxy::new(&connection)` or `receive_name_owner_changed()` fails in the watcher thread, log a warning to `stderr` and keep `connection` alive on the thread instead of returning early and dropping the owned `org.kde.StatusNotifierWatcher` bus name.
+  2. `components/bar/src/lib.rs` (`BUG-0120`, `BUG-0121`):
+     - In `BarConfig::validate(&self)`: inspect `chrono::format::StrftimeItems::new(&self.clock_format)` and return `Err(BarError::Validation(...))` if any item is `chrono::format::Item::Error` (rejecting malformed specifiers such as `"%Q"` or trailing `"%"`).
+     - Add panic-free clock formatting helpers (available unconditionally):
+       - `pub fn format_clock_at<Tz: chrono::TimeZone>(dt: chrono::DateTime<Tz>, format_str: &str) -> String` where `Tz::Offset: std::fmt::Display`: formats `dt.format(format_str)` via `std::fmt::Write`, falling back to `dt.format("%H:%M")` (never panicking even if called directly with an unvalidated/malformed format string).
+       - `pub fn format_clock_safe(format_str: &str) -> String`: calls `format_clock_at(Local::now(), format_str)`.
+     - Use `format_clock_safe(&config.clock_format)` inside `collect_bar_snapshot` instead of `Local::now().format(...).to_string()`.
+     - Add `pub fn format_bluetooth_label(network: Option<&NetworkIndicator>) -> &'static str` returning `"BT On"` when powered, `"BT Off"` when `Some` and unpowered, and `"BT"` when `None`.
+     - In `format_bar_summary`: omit the duplicate `" BT"` suffix from `BarRenderedLabels.network` (`"Net: --"`, `"Net: Off"`, or `"Net: <truncated_ssid_or_link>"`) because Bluetooth state is displayed by the dedicated `bluetooth_btn` / `format_bluetooth_label`.
+  3. `components/bar/src/ui.rs` (`BUG-0117`, `BUG-0118`, `BUG-0120`, `BUG-0121`):
+     - Add unconditional helper `pub fn resolve_effective_bar_width(allocated_width: i32, monitor_width: Option<i32>) -> u32`: returns `allocated_width as u32` when `allocated_width > 0`, else `monitor_width as u32` when `Some(w)` with `w > 0`, else `WIDE_BAR_WIDTH_PX` (`1920`).
+     - In `run_bar_ui` (`#[cfg(feature = "gtk4-ui")]`):
+       - Replace all direct `Local::now().format(...).to_string()` calls with `format_clock_safe(...)`.
+       - In `apply_snapshot`: compute live bar width via `resolve_effective_bar_width(window.width(), monitor_width)` (reading monitor geometry width from `window.surface()` + `gdk::Display::default().and_then(|d| d.monitor_at_surface(&surface))` when available) instead of hardcoded `WIDE_BAR_WIDTH_PX`, pass that width to `format_bar_summary`, and adjust `focused_label.set_max_width_chars(...)` for narrow (`<= MIN_BAR_WIDTH_PX`) vs wide widths.
+       - Use `format_bluetooth_label(snapshot.network.as_ref())` for `widgets.bluetooth_btn`.
+       - For each SNI tray button: load absolute existing file paths in `item.icon_name` with `gtk4::Image::from_file` (falling back to `gtk4::Image::from_icon_name` for theme names, or truncated title text when empty), and connect `btn.connect_clicked` to call `crate::sni::activate_sni_item(&service, &object_path, 0, 0)` off the GTK main thread via `spawn_worker`, logging warnings on failure.
+
+Must still work:
+  - Existing `tycho-bar` tests (`bar_snapshot_graceful_degradation_and_ipc_round_trip`, `bar_narrow_width_and_long_text_formatting`, `bar_config_validation_rejects_out_of_bounds_values`, `sni_registry_register_dedup_metadata_and_owner_cleanup`, `bar_ui_layout_css_and_dry_run_summary`, `bar_cli_parses_flags_and_rejects_invalid_options`) continue to pass.
+  - `components/bar` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features` with zero warnings and zero animations (`BAR_CSS` retains `transition: none` and `animation: none`).
+  - `tycho-bar --dry-run` exits `0` headlessly.
+
+Drops: none
+
+Tests:
+  - `sni_host_registration_metadata_and_owner_unregistration` (`components/bar/src/sni.rs`): calls `register_local_host(4242)` and verifies `is_host_registered()` is `true` with `"org.kde.StatusNotifierHost-4242"`; registers items, verifies `parse_sni_status` across Passive/Active/NeedsAttention/unknown, applies metadata via `apply_fetched_metadata` (including empty fallback preservation), verifies `remove_by_owner_keys` returns deterministic removed `"<service><object_path>"` keys while preserving unrelated items and local host, and verifies `activate_sni_item` rejects empty/invalid service or non-`/` object paths with `BarError::Validation` -> assertions pass.
+  - `bar_clock_format_validation_and_safe_formatting` (`components/bar/src/lib.rs`): verifies `BarConfig::from_toml_str` rejects invalid strftime strings (`clock_format = "%Q"`, `clock_format = "bad %"`), accepts valid formats (`"%Y-%m-%d %H:%M"`), and verifies `format_clock_at` never panics on `"%Q"` or trailing `"%"` and produces a valid `"HH:MM"` fallback -> assertions pass.
+  - `bar_dynamic_width_and_non_duplicate_network_label` (`components/bar/src/ui.rs`): verifies `resolve_effective_bar_width` precedence (`allocated > 0` -> `monitor > 0` -> `1920`, including `800` narrow width), verifies `format_bar_summary` at `800px` and `1920px` with `bluetooth_powered = true` omits `" BT"` from `labels.network` while `format_bluetooth_label` returns `"BT On"` / `"BT Off"` / `"BT"` -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn sni_host_registration_metadata_and_owner_unregistration' components/bar/src/sni.rs && grep -qE 'fn bar_clock_format_validation_and_safe_formatting' components/bar/src/lib.rs && grep -qE 'fn bar_dynamic_width_and_non_duplicate_network_label' components/bar/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4AA: Harden `components/launcher` Selection Sync, Auto-Scroll, Focused Button Return, and File Icons
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 4AA: Harden `components/launcher/src/ui.rs` so mouse row selection stays synchronized with `Return` activation, `Up`/`Down` scrolls the selected row into view, focused sidebar/footer buttons receive `Return` in App Menu, and absolute file-path `.desktop` `Icon=` entries load via `gtk4::Image::from_file` (`BUG-0122`, `BUG-0123`, `BUG-0124`; closes `FEAT-0011`, `TASK-0004`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/launcher/src/ui.rs
+READ_ONLY_REFS:
+  - components/launcher/Cargo.toml:1-25 (crate dependencies and gtk4-ui feature)
+  - components/launcher/src/desktop.rs:1-80 (DesktopEntry, Category)
+  - components/launcher/src/spotlight.rs:1-80 (SpotlightItem::icon)
+  - .rocket/components/launcher.toml:1-54 (component boundary and FEAT-0011 / BUG-0122 / BUG-0123 / BUG-0124)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/launcher/Cargo.toml`, `components/launcher/Cargo.lock`, `components/launcher/src/{lib,desktop,spotlight,main}.rs`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Fix interactive keyboard/mouse navigation, focus handling, and filesystem icon rendering in both `tycho-launcher` App Menu and `--spotlight` modes.
+
+Contract & Behavior:
+  1. Toolkit-independent helpers in `components/launcher/src/ui.rs` (unconditional, available under both default and `--no-default-features`):
+     - Add `AppMenuState::set_selected_index(&mut self, index: usize, pinned_ids: &[String])`: sets `self.selected_index` to `0` when `filtered_entries(pinned_ids)` is empty, otherwise clamps `index` to `len - 1`.
+     - Add `pub fn handle_app_menu_key(key: LauncherKey, search_focused: bool, button_focused: bool) -> LauncherDisposition`: when `button_focused && key == LauncherKey::Return`, returns `LauncherDisposition::PassThrough` so the focused category or footer `gtk4::Button` handles activation; for all other combinations delegates to `handle_launcher_key(key, search_focused)`. Preserve `handle_launcher_key(key, search_focused)` unchanged.
+     - Add `pub fn compute_scroll_value_for_row(current_value: f64, page_size: f64, upper: f64, row_top: f64, row_height: f64) -> f64`:
+       - Computes `max_scroll = (upper - page_size).max(0.0)`.
+       - If `page_size <= 0.0` or `upper <= page_size`, returns `0.0`.
+       - If the row `[row_top, row_top + row_height]` is already fully inside `[current_value, current_value + page_size]`, returns `current_value.clamp(0.0, max_scroll)`.
+       - If `row_top < current_value`, returns `row_top.clamp(0.0, max_scroll)`.
+       - If `row_top + row_height > current_value + page_size`, returns `(row_top + row_height - page_size).clamp(0.0, max_scroll)`.
+     - Add `#[derive(Debug, Clone, PartialEq, Eq)] pub enum IconSource { FilePath(PathBuf), ThemeName(String) }` and `pub fn resolve_icon_source(icon: &str, fallback: &str) -> IconSource`: trims `icon`; returns `IconSource::ThemeName(fallback.to_owned())` if empty; returns `IconSource::FilePath(PathBuf::from(trimmed))` when `Path::new(trimmed).is_absolute() && Path::new(trimmed).is_file()`; otherwise returns `IconSource::ThemeName(trimmed.to_owned())`.
+  2. GTK 4 wiring in `components/launcher/src/ui.rs` (`#[cfg(feature = "gtk4-ui")]`):
+     - Add private GTK helper `create_icon_widget(icon: &str, fallback: &str, pixel_size: i32) -> gtk4::Image` that builds `gtk4::Image::from_file(&path)` for `IconSource::FilePath(path)` and `gtk4::Image::from_icon_name(&name)` for `IconSource::ThemeName(name)` with `set_pixel_size(pixel_size)`. Use it in both `run_app_menu` (row icons) and `run_spotlight` (result icons).
+     - Add private GTK helper `scroll_row_into_view(scrolled: &gtk4::ScrolledWindow, list_box: &gtk4::ListBox, row: &gtk4::ListBoxRow, index: usize, total_rows: usize)` that updates `scrolled.vadjustment()` via `compute_scroll_value_for_row` using `row.compute_bounds(list_box)` (with proportional `(index / total_rows) * upper` fallback if bounds are not yet realized). Call it whenever `MoveNext` / `MovePrev` changes selection in both `run_app_menu` and `run_spotlight`.
+     - Connect `list_box.connect_row_selected` in `run_app_menu` to call `state_ref.borrow_mut().set_selected_index(idx as usize, &pinned_ref)` when a valid row (`idx >= 0`) is selected, and in `run_spotlight` to update `selected_idx.set(idx as usize)` (clamped to `len - 1` when non-empty) so single-clicking a row and pressing `Return` activates that clicked row.
+     - In `run_app_menu`'s capture-phase `key_controller.connect_key_pressed`: detect whether the window's focused widget is a `gtk4::Button` (or descendant of one, via `GtkWindowExt::focus(&win)`) and dispatch via `handle_app_menu_key(mapped, focused, button_focused)` so `Return` activates focused category sidebar or footer buttons (`Settings`, `Terminal`, `Power`) instead of hijacking `Return` to launch row 0.
+
+Must still work:
+  - Existing `launcher_ui_key_dispatch_long_text_and_dry_run_summary` test and all tests in `components/launcher/src/{lib,desktop,spotlight,main}.rs` continue to pass unchanged.
+  - Zero-animation CSS (`transition: none;` / `animation: none;`), `KeyboardMode::Exclusive`, deferred post-close launch, and `--dry-run` / `--spotlight --dry-run` remain intact.
+
+Drops: none
+
+Tests:
+  - `launcher_selection_sync_scroll_button_return_and_file_icons` (`components/launcher/src/ui.rs`):
+    - Verifies `AppMenuState::set_selected_index` updates `selected_entry` to the clicked index, clamps out-of-range indices to `len - 1`, and resets to `0` on empty filtered lists.
+    - Verifies `handle_app_menu_key(LauncherKey::Return, false, true)` returns `LauncherDisposition::PassThrough`, while `handle_app_menu_key(LauncherKey::Return, false, false)` and `(LauncherKey::Return, true, false)` return `LauncherDisposition::ActivateSelected`, and `Escape`/`CtrlF` still close/focus search even when a button is focused.
+    - Verifies `compute_scroll_value_for_row` leaves already-visible rows unchanged, scrolls down when a row falls below `current_value + page_size`, scrolls up when a row is above `current_value`, and clamps within `[0.0, upper - page_size]`.
+    - Creates a temporary icon file and verifies `resolve_icon_source` returns `IconSource::FilePath` for an existing absolute path, `IconSource::ThemeName` for a theme icon name or nonexistent path, and `IconSource::ThemeName(fallback)` for empty/whitespace input -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null && cargo run --quiet -- --spotlight --dry-run >/dev/null) && grep -qE 'fn launcher_selection_sync_scroll_button_return_and_file_icons' components/launcher/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4AB: Harden `components/notifications` History Framing, Wrapping Actions, `app_icon`, and CLI Parser
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 4AB: Harden `components/notifications` with a 512 KiB control response cap for 50-entry `History` queries, wrapping `gtk4::FlowBox` action rows fitting `320px`, `app_icon` rendering matching `"icon-static"`, and non-greedy `--notify-test` CLI parsing with binary unit tests (`BUG-0125`, `BUG-0126`, `BUG-0127`, `BUG-0128`; closes `FEAT-0013`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/notifications/src/lib.rs
+  - components/notifications/src/ui.rs
+  - components/notifications/src/main.rs
+READ_ONLY_REFS:
+  - components/notifications/Cargo.toml:1-26 (crate dependencies and gtk4-ui feature)
+  - components/notifications/README.md:1-100 (documented CLI options and D-Bus capabilities)
+  - .rocket/components/notifications.toml:1-55 (component boundary and FEAT-0013 / BUG-0125..BUG-0128)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/notifications/Cargo.toml`, `components/notifications/Cargo.lock`, `components/notifications/README.md`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure `ControlRequest::History` succeeds at default `max_history = 50`, multi-action notification cards never overflow `MIN_CARD_WIDTH_PX` (`320px`), `app_icon` renders in the card UI matching the advertised `"icon-static"` capability, and `tycho-notifications` CLI flag parsing handles `--notify-test` followed by flags with full unit test coverage.
+
+Contract & Behavior:
+  1. `components/notifications/src/lib.rs` (`BUG-0125`):
+     - Keep `pub const MAX_CONTROL_LINE_BYTES: usize = 16_384;` as the incoming request frame cap (both client request send check and server `handle_control_client` read bound).
+     - Add `pub const MAX_CONTROL_RESPONSE_BYTES: usize = 524_288;` (512 KiB) as the control socket response frame cap.
+     - Update `send_control_request` to read the daemon response with `read_bounded_line(&stream, MAX_CONTROL_RESPONSE_BYTES)` so full 50-entry `ControlRequest::History` JSON responses succeed instead of returning `NotificationError::FrameTooLarge`.
+     - Reject responses exceeding `MAX_CONTROL_RESPONSE_BYTES` with `NotificationError::FrameTooLarge`, and ensure the error message does not falsely claim `16_384` when a response exceeds `MAX_CONTROL_RESPONSE_BYTES`.
+  2. `components/notifications/src/ui.rs` (`BUG-0126`, `BUG-0127`):
+     - Extend `FormattedCard` with `pub app_icon: Option<String>` populated by `format_notification_card` from `record.app_icon` (control-char sanitized & trimmed; `None` if empty).
+     - Add unconditional helpers (available under both default and `--no-default-features`):
+       - `#[derive(Debug, Clone, PartialEq, Eq)] pub enum NotificationIconSource { FilePath(PathBuf), ThemeName(String) }`.
+       - `pub fn resolve_notification_icon(app_icon: &str) -> Option<NotificationIconSource>`: trims `app_icon`; returns `None` if empty; returns `Some(NotificationIconSource::FilePath(PathBuf::from(trimmed)))` when `Path::new(trimmed).is_absolute() && Path::new(trimmed).is_file()`; otherwise returns `Some(NotificationIconSource::ThemeName(trimmed.to_owned()))`.
+       - `pub fn max_actions_per_row(width_px: i32) -> u32`: returns `2` when `width_px.max(MIN_CARD_WIDTH_PX) <= 360`, and `3` otherwise.
+     - Update `NOTIFICATIONS_CSS` so zero-animation rules (`transition: none;` and `animation: none;`) also cover `.notification-actions`, `flowbox`, and `flowboxchild`.
+     - In `run_notifications_daemon` (`#[cfg(feature = "gtk4-ui")]`):
+       - When `card.app_icon.as_deref().and_then(resolve_notification_icon)` is `Some(source)`, prepend a `20px` `gtk4::Image` (`from_file` for `FilePath`, `from_icon_name` for `ThemeName`) to the card `header` before `app_label`.
+       - Replace the single-row `gtk4::Box` for notification action buttons with a wrapping `gtk4::FlowBox` (CSS class `.notification-actions`, `SelectionMode::None`, `homogeneous(false)`, `row_spacing(4)`, `column_spacing(6)`, `min_children_per_line(1)`, `max_children_per_line(max_actions_per_row(card_width_px))`), where each action button uses an explicit `gtk4::Label` child configured with `pango::EllipsizeMode::End` and `max_width_chars` bounded so 3–4 long action buttons wrap cleanly inside `card_width_px` (`320px`) without horizontal overflow.
+  3. `components/notifications/src/main.rs` (`BUG-0128`):
+     - Derive `Debug, PartialEq, Eq` on `CliAction` and `CliOptions`.
+     - Update `parse_args` to use a `Peekable` iterator:
+       - For `--notify-test`: require `<SUMMARY>` as a non-flag argument (missing or starting with `'-'` returns `Err(NotificationError::Validation(...))`); only consume the optional `[BODY]` when `args.peek()` is `Some(next)` and `!next.starts_with('-')`, leaving any subsequent `--config`, `--control-socket`, `--help`, etc. to be parsed as flags.
+       - Reject conflicting mutually exclusive action flags (e.g., `--status --dry-run` or `--dismiss-all --dnd on`) with `Err(NotificationError::Validation(...))`, while still allowing `-h`/`--help` to print help cleanly.
+     - Add `#[cfg(test)] mod tests` in `components/notifications/src/main.rs` covering all CLI actions, flag orderings, and error paths.
+
+Must still work:
+  - Existing tests (`notification_store_lifecycle_replaces_urgency_expiration_and_dnd`, `notification_card_narrow_width_long_text_and_control_socket`) continue to pass.
+  - `components/notifications` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features` with zero warnings, zero animations, and `tycho-notifications --dry-run` exits `0`.
+
+Drops: none
+
+Tests:
+  - `notification_control_history_large_payload_round_trip` (`components/notifications/src/lib.rs`): populates `NotificationStore` (default `max_history = 50`) with 50 notifications containing ~400-byte summary/body payloads (serialized `History` response > `16_384` bytes and < `MAX_CONTROL_RESPONSE_BYTES`), binds `ControlSocketServer` on a temp socket, sends `ControlRequest::History` via `send_control_request`, and asserts `resp.ok`, `resp.history_count == 50`, and `resp.history.len() == 50` -> assertions pass.
+  - `notification_card_icon_and_action_wrapping_limits` (`components/notifications/src/ui.rs`): verifies `format_notification_card` sets `app_icon: Some(...)` when provided (stripping control chars) and `None` when empty/whitespace, verifies `resolve_notification_icon` distinguishes existing absolute files (`FilePath`) from theme icon names (`ThemeName`) and empty strings (`None`), and verifies `max_actions_per_row(320) == 2` and `max_actions_per_row(420) == 3` -> assertions pass.
+  - `notifications_cli_parses_flags_and_notify_test_boundaries` (`components/notifications/src/main.rs`): verifies defaults (`RunDaemon`), `-h`/`--help`, `--dry-run`, `--status`, `--dnd on|off|toggle`, `--dismiss-all`, `--notify-test "Summary"` alone, `--notify-test "Summary" "Body"`, `--notify-test "Summary" --config /tmp/example.toml` (leaving `body` empty and setting `config_path`), `--notify-test "Summary" --help`, and rejection of `--notify-test --config /tmp/example.toml`, invalid `--dnd`, conflicting actions (`--status --dry-run`), missing option values, and unknown flags -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/notifications && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn notification_control_history_large_payload_round_trip' components/notifications/src/lib.rs && grep -qE 'fn notification_card_icon_and_action_wrapping_limits' components/notifications/src/ui.rs && grep -qE 'fn notifications_cli_parses_flags_and_notify_test_boundaries' components/notifications/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 4AC: Harden `components/osd` Compositor IPC Reconnect Backoff and Binary CLI Parser Tests
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 4AC: Harden `components/osd` to eliminate the tight 100% CPU reconnect spin loop when `TYCHO_COMPOSITOR_SOCK` connects then closes/errors and add binary CLI parser unit tests (`BUG-0119`, `BUG-0128`; closes `FEAT-0014`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/src/ui.rs
+  - components/osd/src/main.rs
+READ_ONLY_REFS:
+  - components/osd/Cargo.toml:1-25 (crate dependencies and gtk4-ui feature)
+  - components/osd/src/lib.rs:1-120 (OsdConfig, OsdError, CapsLockTracker, read_bounded_line, MAX_OSD_LINE_BYTES, IPC_PROTOCOL_VERSION)
+  - components/bar/src/ui.rs:268-365 (reference interruptible backoff pattern for compositor SubscribeEvents loop)
+  - .rocket/components/osd.toml:1-39 (component boundary and FEAT-0014 / BUG-0119)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/osd/Cargo.toml`, `components/osd/Cargo.lock`, `components/osd/src/lib.rs`, `components/osd/README.md`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Guarantee bounded exponential reconnect backoff on every `TYCHO_COMPOSITOR_SOCK` disconnect/EOF/error path in `tycho-osd` (zero 100% CPU spin loops) and add automated unit tests for `tycho-osd` binary CLI parsing.
+
+Contract & Behavior:
+  1. `components/osd/src/ui.rs` (`BUG-0119`):
+     - Define unconditional public backoff constants and helpers (available under both default and `--no-default-features`):
+       - `pub const IPC_RECONNECT_INITIAL_MS: u64 = 250;`
+       - `pub const IPC_RECONNECT_MAX_MS: u64 = 2_000;`
+       - `pub fn next_reconnect_backoff_ms(current_ms: u64, received_valid_frame: bool) -> u64`: returns `IPC_RECONNECT_INITIAL_MS` if `received_valid_frame` is `true`, otherwise returns `current_ms.max(IPC_RECONNECT_INITIAL_MS).saturating_mul(2).min(IPC_RECONNECT_MAX_MS)`.
+       - `pub fn run_compositor_ipc_session_loop_with_backoff<F>(comp_sock: &Path, stop: &AtomicBool, initial_backoff: Duration, max_backoff: Duration, mut on_event: F)` where `F: FnMut(OsdEvent) -> bool` (returning `false` stops the loop cleanly, e.g. when channel receiver drops).
+     - Session loop contract:
+       - Exits promptly when `stop.load(Ordering::Acquire)` is `true` (interruptible sleep chunks, plus bounded read timeout e.g. `250ms`–`500ms` so `WouldBlock`/`TimedOut` loops re-check `stop` without disconnecting).
+       - On `UnixStream::connect(comp_sock)` success: writes `SubscribeEvents\n` with a bounded write timeout and reads lines via `read_bounded_line(&mut reader, MAX_OSD_LINE_BYTES)`.
+       - Tracks `received_valid_frame`: sets it to `true` only after reading a valid non-empty JSON frame (forwarding `CapsLockTracker::handle_compositor_event_line` events to `on_event`, stopping if `on_event` returns `false`).
+       - Whenever the `Ok(stream)` branch ends for **any** reason (write error, immediate EOF `Ok(None)`, oversized frame `Err(OsdError::FrameTooLarge)`, or read I/O error), sleeps for the current backoff duration (interruptibly checking `stop`) before attempting the next `UnixStream::connect`, and updates backoff: resets to `initial_backoff` only if `received_valid_frame` was `true`, otherwise doubles up to `max_backoff`.
+       - On `UnixStream::connect` `Err(_)`: sleeps interruptibly for the current backoff and doubles up to `max_backoff`.
+     - In `run_osd_daemon` (`#[cfg(feature = "gtk4-ui")]`): replace the inline reconnect loop with `run_compositor_ipc_session_loop_with_backoff` driven by a shared `stop_ipc: Arc<AtomicBool>` using `IPC_RECONNECT_INITIAL_MS` / `IPC_RECONNECT_MAX_MS`, setting `stop_ipc.store(true, Ordering::Release)` on `window.connect_close_request` / `window.connect_destroy` and after `main_loop.run()`.
+  2. `components/osd/src/main.rs` (`BUG-0128`):
+     - Derive `Debug, PartialEq, Eq` on `CliArgs`.
+     - Reject mutually exclusive `--send` and `--once` when specified together with `Err(OsdError::Validation(...))`, while preserving `--dry-run --once <JSON>` as valid.
+     - Add `#[cfg(test)] mod tests` in `components/osd/src/main.rs` covering CLI parsing and error paths.
+
+Must still work:
+  - Existing tests (`osd_envelope_wire_compat_caps_lock_dedup_and_expiry`, `osd_presentation_narrow_width_long_text_and_socket_round_trip`) continue to pass.
+  - `components/osd` compiles cleanly under both default (`gtk4-ui`) and `--no-default-features` with zero warnings, zero animations, and `tycho-osd --dry-run` exits `0`.
+
+Drops: none
+
+Tests:
+  - `osd_compositor_ipc_eof_backoff_avoids_spin_loop` (`components/osd/src/ui.rs`): verifies `next_reconnect_backoff_ms` progression (`250 -> 500 -> 1000 -> 2000 -> 2000` and reset to `250` when `received_valid_frame = true`), then binds a local `UnixListener` that immediately accepts and closes connections (EOF), runs `run_compositor_ipc_session_loop_with_backoff` for ~140ms with `initial_backoff = 30ms` and `max_backoff = 120ms`, sets `stop = true`, joins the thread cleanly, and asserts total accepted connections is `>= 1` and `<= 4` (proving bounded backoff instead of a tight spin loop) -> assertions pass.
+  - `osd_cli_parses_flags_and_rejects_conflicts` (`components/osd/src/main.rs`): verifies default args, `-h`/`--help`, `--config`, `--socket`, `--compositor-socket`, `--send <JSON>`, `--once <JSON>`, `--dry-run --once <JSON>`, `--stdin`, rejection of `--send` + `--once` together, missing flag values, and unknown arguments -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn osd_compositor_ipc_eof_backoff_avoids_spin_loop' components/osd/src/ui.rs && grep -qE 'fn osd_cli_parses_flags_and_rejects_conflicts' components/osd/src/main.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

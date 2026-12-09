@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0142"
+type = "task"
+title = "Harden components/osd: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (BUG-0119) and add binary CLI parser tests + --send/--once conflict rejection (BUG-0128) (closes FEAT-0014)"
+status = "open"
+severity = "medium"
+scope_ref = "inbox"
+created_at = "2026-12-09T02:18:26Z"
+updated_at = "2026-12-09T02:18:26Z"
+source_ref = "STEP 4AC"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0140"
+type = "task"
+title = "Harden components/launcher: sync list_box row selection with AppMenuState/Spotlight index & auto-scroll viewport on Up/Down (BUG-0122), let focused category/footer gtk4::Button handle Return in App Menu (BUG-0123), and load absolute file-path .desktop Icon= via from_file (BUG-0124) (closes FEAT-0011, TASK-0004)"
+status = "open"
+severity = "medium"
+scope_ref = "launcher"
+created_at = "2026-12-09T02:18:26Z"
+updated_at = "2026-12-09T02:18:26Z"
+source_ref = "STEP 4AA"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

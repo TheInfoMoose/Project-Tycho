@@ -445,3 +445,17 @@ title = "Implement standalone components/osd transient overlay daemon (tycho-osd
 status = "closed"
 severity = "medium"
 created_at = "2026-12-08T20:39:41Z"
+
+[[items.tasks]]
+id = "TASK-0139"
+title = "Harden components/bar: register local StatusNotifierHost on watcher start (BUG-0117), fetch SNI item D-Bus metadata, wire tray click Activate, emit StatusNotifierItemUnregistered & keep watcher alive (BUG-0118), pass live bar width to format_bar_summary & remove duplicate BT suffix (BUG-0120), and validate/safely format strftime clock_format (BUG-0121) (closes FEAT-0002, TASK-0001)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T02:18:26Z"
+
+[[items.tasks]]
+id = "TASK-0141"
+title = 'Harden components/notifications: separate MAX_CONTROL_RESPONSE_BYTES (512 KiB) for 50-entry ControlRequest::History (BUG-0125), wrap multi-action buttons in gtk4::FlowBox within 320px (BUG-0126), render app_icon to match "icon-static" (BUG-0127), and fix --notify-test flag greediness + add binary CLI tests (BUG-0128) (closes FEAT-0013)'
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T02:18:26Z"
