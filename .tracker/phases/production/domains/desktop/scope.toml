@@ -449,7 +449,7 @@ created_at = "2026-12-08T20:39:41Z"
 [[items.tasks]]
 id = "TASK-0139"
 title = "Harden components/bar: register local StatusNotifierHost on watcher start (BUG-0117), fetch SNI item D-Bus metadata, wire tray click Activate, emit StatusNotifierItemUnregistered & keep watcher alive (BUG-0118), pass live bar width to format_bar_summary & remove duplicate BT suffix (BUG-0120), and validate/safely format strftime clock_format (BUG-0121) (closes FEAT-0002, TASK-0001)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:18:26Z"
 
