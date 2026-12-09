@@ -28,16 +28,17 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 4C.1):** Resolve all 12 Phase 4C review findings (`BUG-0117`–`BUG-0128`) across the 4 standalone GTK 4 shell chrome crates (`components/bar`, `components/launcher`, `components/notifications`, `components/osd`) — live SNI host registration, metadata fetch & click activation, dynamic bar width & panic-free clock formatting, launcher mouse/scroll/button focus & absolute icon loading, notification 50-entry history framing, wrapping action rows & `app_icon` rendering, OSD compositor IPC EOF backoff, and binary CLI parser tests — before closing `FEAT-0002`, `TASK-0001`, `FEAT-0011`, `TASK-0004`, `FEAT-0013`, and `FEAT-0014`.
+**Phase goal (Phase 5A):** Build the custom stripped Yazi-inspired pure-Rust TUI file manager (`components/tycho-files` — async indexing, Miller columns, copy/move/trash/bulk-rename, archive inspection, `udisks2` mounts, keyboard+mouse parity, and Kitty Graphics previews with zero Lua/DDS bloat), switch the default `file_manager` slot from `yazi` to `tycho-files` across `tycho-control`/`tui-suite`/`launcher`, and deliver an offline-verifiable pure-Rust Wayland UI prototype (`--features rust-ui` via `smithay-client-toolkit` + `tiny-skia` on `components/osd`) plus comparative toolkit evaluation (`docs/baselines/phase5a-rust-ui-eval.md`) without regressing GTK 4 defaults.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 4Z** | `/boost` | Harden `components/bar`: register local `StatusNotifierHost` on watcher start (`BUG-0117`), fetch SNI item D-Bus metadata, wire tray click `Activate`, emit `StatusNotifierItemUnregistered` & keep watcher alive (`BUG-0118`), pass live bar width to `format_bar_summary` & remove duplicate `BT` suffix (`BUG-0120`), and validate/safely format strftime `clock_format` (`BUG-0121`) (closes `FEAT-0002`, `TASK-0001`) | `components/bar/src/{lib,sni,ui}.rs` | — |
-| 2 | **STEP 4AA** | `/goal` | Harden `components/launcher`: sync `list_box` row selection with `AppMenuState`/Spotlight index & auto-scroll viewport on `Up`/`Down` (`BUG-0122`), let focused category/footer `gtk4::Button` handle `Return` in App Menu (`BUG-0123`), and load absolute file-path `.desktop` `Icon=` via `from_file` (`BUG-0124`) (closes `FEAT-0011`, `TASK-0004`) | `components/launcher/src/ui.rs` | — |
-| 3 | **STEP 4AB** | `/boost` | Harden `components/notifications`: separate `MAX_CONTROL_RESPONSE_BYTES` (512 KiB) for 50-entry `ControlRequest::History` (`BUG-0125`), wrap multi-action buttons in `gtk4::FlowBox` within `320px` (`BUG-0126`), render `app_icon` to match `"icon-static"` (`BUG-0127`), and fix `--notify-test` flag greediness + add binary CLI tests (`BUG-0128`) (closes `FEAT-0013`) | `components/notifications/src/{lib,ui,main}.rs` | — |
-| 4 | **STEP 4AC** | `/goal` | Harden `components/osd`: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (`BUG-0119`) and add binary CLI parser tests + `--send`/`--once` conflict rejection (`BUG-0128`) (closes `FEAT-0014`) | `components/osd/src/{ui,main}.rs` | — |
+| 1 | **STEP 5A** | `/boost` | Implement standalone `components/tycho-files` async filesystem core (`FilesConfig`, `tokio::fs` concurrent directory & 3-column Miller indexer, generation-cancelled `IndexWorker`, recursive copy/move with conflict policies, FreeDesktop.org Trash + restore, cycle-safe two-phase bulk rename, `.tar`/`.tar.gz`/`.zip` archive inspection, and `/proc/mounts` `udisks2` mount discovery + `tycho-removable-media-ctl` runner) (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,fs_core,ops}.rs}` | — |
+| 2 | **STEP 5B** | `/boost` | Implement `components/tycho-files` preview engine (Kitty Graphics Protocol APC encoder + `rio` capability detection), `ratatui` 3-column Miller TUI with full keyboard & mouse parity + `60x18` narrow fallback, `tycho-files` CLI (`--chooser-file`, `--list-json`, `--inspect`, `--dry-run`), and README (`D10`) | `components/tycho-files/{Cargo.toml,Cargo.lock,src/{lib,preview,tui,main}.rs,README.md}` | `STEP 5A` |
+| 3 | **STEP 5C** | `/goal` | Switch default `file_manager` slot from temporary `yazi` to `tycho-files` across `tycho-control`, `tui-suite`, and `launcher` while preserving `slots.toml`/`user.d/` user overrides (`D10`) | `components/tycho-control/{src/slots.rs,README.md}`, `components/tui-suite/{config/slots.toml,bin/tycho-tui-suite-verify.sh,README.md}`, `components/launcher/src/{lib,spotlight}.rs` | `STEP 5B` |
+| 4 | **STEP 5D** | `/boost` | Add opt-in pure-Rust Wayland `zwlr_layer_shell_v1` + `tiny-skia` SHM renderer prototype (`--features rust-ui`, `--backend <gtk4\|rust>`, `--benchmark-frames <N>`) to `components/osd` while keeping `default = ["gtk4-ui"]` zero-regression (`D2`) | `components/osd/{Cargo.toml,Cargo.lock,src/{lib,rust_ui,main}.rs}` | — |
+| 5 | **STEP 5E** | `/goal` | Run empirical offline measurements (`gtk4-ui` vs. `rust-ui` binary size, `ldd` deps, `--dry-run` `VmHWM`, `--benchmark-frames` latency), author `docs/baselines/phase5a-rust-ui-eval.md` evaluating GTK 4 vs. `sctk`+`tiny-skia` vs. `iced`/`egui`/`xilem` across shell slots, and update `components/osd/README.md` (`D2`) | `docs/baselines/phase5a-rust-ui-eval.md`, `components/osd/README.md` | `STEP 5D` |
 
 ### Completed
 
@@ -140,16 +141,12 @@
 | 95 | **STEP 4W** | `COMPLETED (2026-12-08)` | Add `components/launcher` GTK 4 `gtk4-layer-shell` App Menu & `--spotlight` UI (zero animations, `KeyboardMode::Exclusive`, `Escape`/`Ctrl+F`/`/`/focus-out/toggle dismissal, deferred post-close launch), `tycho-launcher` CLI (`--spotlight`/`--list-apps`/`--search`/`--dry-run`), and README (`FEAT-0011`, `TASK-0004`) | `components/launcher/{Cargo.toml,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
 | 96 | **STEP 4X** | `COMPLETED (2026-12-08)` | Implement standalone `components/notifications` daemon (`tycho-notifications`: D-Bus `org.freedesktop.Notifications` via `zbus`, urgency/replacement/expiration/DND store, `0o600` control socket, zero-animation GTK 4 `gtk4-layer-shell` notification stack, CLI, and README) (`FEAT-0013`) | `components/notifications/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
 | 97 | **STEP 4Y** | `COMPLETED (2026-12-08)` | Implement standalone `components/osd` transient overlay daemon (`tycho-osd`: `OsdEnvelope` v1 JSON over `0o600` Unix socket + stdin, `tycho-compositor` IPC `CapsLock` subscription, auto-hide state machine, zero-animation GTK 4 `gtk4-layer-shell` `Layer::Overlay` pill, CLI, and README) (`FEAT-0014`) | `components/osd/{Cargo.toml,Cargo.lock,src/lib.rs,src/ui.rs,src/main.rs,README.md}` |
+| 98 | **STEP 4Z** | `COMPLETED (2026-12-08)` | Harden `components/bar`: register local `StatusNotifierHost` on watcher start (`BUG-0117`), fetch SNI item D-Bus metadata, wire tray click `Activate`, emit `StatusNotifierItemUnregistered` & keep watcher alive (`BUG-0118`), pass live bar width to `format_bar_summary` & remove duplicate `BT` suffix (`BUG-0120`), and validate/safely format strftime `clock_format` (`BUG-0121`) (`FEAT-0002`, `TASK-0001`) | `components/bar/src/{lib,sni,ui}.rs` |
+| 99 | **STEP 4AA** | `COMPLETED (2026-12-08)` | Harden `components/launcher`: sync `list_box` row selection with `AppMenuState`/Spotlight index & auto-scroll viewport on `Up`/`Down` (`BUG-0122`), let focused category/footer `gtk4::Button` handle `Return` in App Menu (`BUG-0123`), and load absolute file-path `.desktop` `Icon=` via `from_file` (`BUG-0124`) (`FEAT-0011`, `TASK-0004`) | `components/launcher/src/ui.rs` |
+| 100 | **STEP 4AB** | `COMPLETED (2026-12-08)` | Harden `components/notifications`: separate `MAX_CONTROL_RESPONSE_BYTES` (512 KiB) for 50-entry `ControlRequest::History` (`BUG-0125`), wrap multi-action buttons in `gtk4::FlowBox` within `320px` (`BUG-0126`), render `app_icon` to match `"icon-static"` (`BUG-0127`), and fix `--notify-test` flag greediness + add binary CLI tests (`BUG-0128`) (`FEAT-0013`) | `components/notifications/src/{lib,ui,main}.rs` |
+| 101 | **STEP 4AC** | `COMPLETED (2026-12-08)` | Harden `components/osd`: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (`BUG-0119`) and add binary CLI parser tests + `--send`/`--once` conflict rejection (`BUG-0128`) (`FEAT-0014`) | `components/osd/src/{ui,main}.rs` |
 
 ### Future phases
-
-- **Phase 5A — Custom TUI File Manager (`tycho-files`) & Pure-Rust UI Evaluation (`Neon Medium` / `Neon High`; `Carbon` for UI spike; Nebulous stage: `production`):**
-  - **Goal:** Build custom stripped Yazi-inspired pure-Rust TUI file manager (`components/tycho-files`) to replace the temporary Phase 4 `file_manager` slot, and benchmark pure-Rust UI toolkits (`iced`, `egui`, `xilem`) on one shell slot (`osd` or `bar`).
-  - **Done looks like:** `tycho-files` delivers fast async directory indexing, Miller columns, copy/move/bulk-rename/trash, `udisks2` mounts, keyboard+mouse parity, and Kitty Graphics previews inside `rio` with zero Lua/DDS bloat; pure-Rust UI evaluation is documented without regressing GTK 4 slots.
-  - **Step titles:**
-    1. Implement `components/tycho-files` async filesystem core (directory indexing, filtering, copy/move/delete/trash, bulk rename, archive inspection, `udisks2` mount discovery) (`D10`)
-    2. Implement `components/tycho-files` `ratatui` Miller-column TUI with keyboard/mouse parity and Kitty Graphics Protocol previews, and switch `tycho-control` `file_manager` default to `tycho-files` (`D10`)
-    3. Evaluate `iced` / `egui` / `xilem` prototype on one shell slot (`osd` or `bar`) against GTK 4 RAM/latency baseline (`D2`)
 
 - **Phase 5B — DE v1.0 Stabilization, Baseline Verification & `NovOS` Integration (`Neon High` / `[USER]`; Nebulous stage: `post_production`):**
   - **Stage transition (`production -> post_production`):** Execute when Phases 3D–5A are feature-complete and ready to cut the stable DE milestone (`v0.1.0` / `v1.0.0-rc1` tag), moving remaining polish/packaging/verification items into `post_production`.
@@ -7050,6 +7047,388 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn osd_compositor_ipc_eof_backoff_avoids_spin_loop' components/osd/src/ui.rs && grep -qE 'fn osd_cli_parses_flags_and_rejects_conflicts' components/osd/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 5A: Implement Standalone `components/tycho-files` Async Filesystem Core
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5A: Create the standalone `components/tycho-files` Rust library crate (`tycho-files` / `tycho_files`) with async `tokio::fs` directory & Miller-column indexing, copy/move/delete/FreeDesktop Trash, cycle-safe bulk rename, `.tar`/`.tar.gz`/`.zip` archive inspection, and `/proc/mounts` `udisks2` mount discovery + `tycho-removable-media-ctl` runner (`D10`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/Cargo.toml (NEW)
+  - components/tycho-files/Cargo.lock (NEW)
+  - components/tycho-files/src/lib.rs (NEW)
+  - components/tycho-files/src/fs_core.rs (NEW)
+  - components/tycho-files/src/ops.rs (NEW)
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:27-35,82,130 (D10 tycho-files scope, zero Lua/DDS bloat, udisks2 & Kitty Graphics contract)
+  - components/tycho-files/README.md:1-19 (component boundaries and out-of-scope rules)
+  - components/removable-media/README.md:9-33 (mount root /run/media/<user>/<label> and tycho-removable-media-ctl CLI contract)
+  - .rocket/components/tycho-files.toml:1-32 (component manifest, parent_id = "desktop", relative_path)
+  - components/tycho-control/Cargo.toml:1-26 (offline-cached crate version conventions)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Never create a root `Cargo.toml` workspace. Do not add Wayland, Smithay, GTK, Lua, or DDS dependencies to `components/tycho-files/Cargo.toml`. Do not modify `components/tycho-files/README.md`, `components/tycho-files/nebulous.component.toml`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide a fast, pure-Rust, zero-Lua/zero-DDS async filesystem core crate under `components/tycho-files/` that powers concurrent Miller-column browsing, safe file operations (copy, move, permanent delete, FreeDesktop.org Trash + restore, cycle-safe bulk rename), archive inspection, and `udisks2`/`removable-media` mount management.
+
+Contract & Behavior:
+  1. `components/tycho-files/Cargo.toml` & `Cargo.lock`:
+     - Standalone package `name = "tycho-files"`, `version = "0.1.0"`, `edition = "2021"`, `[lib] name = "tycho_files" path = "src/lib.rs"` (binary `src/main.rs` is added in `STEP 5B`).
+     - Offline-cached dependencies only: `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.8"`, `thiserror = "2"`, `chrono = "0.4"`, `percent-encoding = "2"`, `tokio = { version = "1", features = ["rt-multi-thread", "fs", "sync", "time", "macros", "io-util"] }`, `tar = { version = "0.4", default-features = false }`, `flate2 = { version = "1", default-features = false, features = ["rust_backend"] }`, and `[dev-dependencies] tempfile = "3"`.
+     - Zero Lua, zero `ya`/DDS, zero Wayland/Smithay/GTK/C-zlib dependencies.
+  2. `components/tycho-files/src/lib.rs`:
+     - Export `pub mod fs_core;`, `pub mod ops;`, and re-export core public types.
+     - Define `pub const FILES_CONTRACT_VERSION: u32 = 1;`.
+     - Define `#[derive(Debug, Error)] pub enum FilesError` with variants: `Io(#[from] std::io::Error)`, `Toml(#[from] toml::de::Error)`, `Json(#[from] serde_json::Error)`, `InvalidPath(String)`, `DestinationExists(PathBuf)`, `Conflict(String)`, `BulkRenameMismatch { expected: usize, actual: usize }`, `Archive(String)`, `Mount(String)`, `Validation(String)`.
+     - Define `#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] #[serde(rename_all = "snake_case")] pub enum SortKey { Name, Size, Modified, Extension }`.
+     - Define `#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct FilesConfig` with `#[serde(default)]` fields: `show_hidden: bool` (`false`), `sort_by: SortKey` (`SortKey::Name`), `sort_descending: bool` (`false`), `dirs_first: bool` (`true`), `preview_max_bytes: usize` (`65_536`), `preview_max_lines: usize` (`200`), `mount_root: PathBuf` (`PathBuf::from("/run/media")`), `trash_dir: Option<PathBuf>` (`None`), `kitty_graphics: bool` (`true`). Provide `FilesConfig::load_from_str(&str)`, `FilesConfig::load_from_path(&Path)`, and `FilesConfig::validate(&self)` (rejecting `preview_max_bytes == 0`, `preview_max_lines == 0`, or empty `mount_root`).
+  3. `components/tycho-files/src/fs_core.rs`:
+     - Define `FileEntry` (`name: String`, `path: PathBuf`, `is_dir: bool`, `is_symlink: bool`, `symlink_target: Option<PathBuf>`, `size: u64`, `modified_epoch_secs: i64`, `is_hidden: bool`, `extension: Option<String>`, `permissions_mode: u32`), `DirListing` (`dir: PathBuf`, `entries: Vec<FileEntry>`, `total_count: usize`, `filtered_count: usize`), `FilterQuery` (`text: String`, `show_hidden: bool`, `sort_by: SortKey`, `sort_descending: bool`, `dirs_first: bool`), and `MillerSnapshot` (`parent: Option<DirListing>`, `current: DirListing`, `preview_dir: Option<DirListing>`).
+     - `pub async fn index_directory(dir: &Path, query: &FilterQuery) -> Result<DirListing, FilesError>`: reads entries asynchronously via `tokio::fs::read_dir`, uses `tokio::fs::symlink_metadata` (and `tokio::fs::metadata` only to check symlink-to-directory target without failing on broken symlinks), filters dotfiles when `!query.show_hidden`, applies case-insensitive substring filter on `name` when `!query.text.is_empty()`, and sorts deterministically (`dirs_first` applied before `sort_by`/`sort_descending`, with case-insensitive then exact `name` tie-breaking).
+     - `pub async fn index_miller_columns(current_dir: &Path, selected_path: Option<&Path>, query: &FilterQuery) -> Result<MillerSnapshot, FilesError>`: concurrently indexes `parent` (if `current_dir.parent()` exists; parent listing ignores `query.text` filter so ancestor context stays intact while respecting `show_hidden`/sort), `current_dir`, and `preview_dir` (when `selected_path` is a directory, ignoring `query.text` filter).
+     - `pub struct IndexWorker` with `pub fn spawn() -> Self`, `pub fn request(&self, current_dir: PathBuf, selected_path: Option<PathBuf>, query: FilterQuery) -> u64` (returns monotonically increasing generation ID and supersedes/cancels older pending work), and `pub fn try_recv(&mut self) -> Option<(u64, Result<MillerSnapshot, FilesError>)>` plus `pub async fn recv(&mut self) -> Option<(u64, Result<MillerSnapshot, FilesError>)>` so the TUI never blocks on slow directories.
+  4. `components/tycho-files/src/ops.rs`:
+     - `CopyConflictPolicy { Error, Overwrite, AutoRename }`:
+       - `pub async fn copy_entries(sources: &[PathBuf], dest_dir: &Path, policy: CopyConflictPolicy) -> Result<Vec<PathBuf>, FilesError>`: validates `dest_dir` is a directory, recursively copies files, directories, and symlinks (recreating symlinks without traversing cycles), rejects copying a directory into itself or any of its descendants (`FilesError::InvalidPath`), and resolves collisions per `policy` (`AutoRename` produces `stem (1).ext`, `stem (2).ext` or `name (1)` for extensionless/dir entries).
+       - `pub async fn move_entries(sources: &[PathBuf], dest_dir: &Path, policy: CopyConflictPolicy) -> Result<Vec<PathBuf>, FilesError>`: enforces the same self/descendant guard and conflict policy, attempts fast `tokio::fs::rename` first, and falls back to recursive copy + remove on cross-device (`EXDEV`) errors without deleting source if copy fails.
+       - `pub async fn delete_entries_permanent(paths: &[PathBuf]) -> Result<usize, FilesError>`: rejects empty paths or `/` (`FilesError::InvalidPath`), removes files/symlinks via `remove_file` and directories via `remove_dir_all`.
+     - FreeDesktop.org Trash:
+       - `pub struct TrashedItem { pub original_path: PathBuf, pub trash_file_path: PathBuf, pub trash_info_path: PathBuf }`
+       - `pub async fn trash_entries(paths: &[PathBuf], trash_root: &Path) -> Result<Vec<TrashedItem>, FilesError>`: creates `<trash_root>/files` and `<trash_root>/info`, rejects `/` or paths inside `trash_root`, picks a collision-free name, writes `<trash_root>/info/<name>.trashinfo` atomically (`[Trash Info]\nPath=<percent-encoded original path>\nDeletionDate=YYYY-MM-DDTHH:MM:SS\n`), moves the entry into `<trash_root>/files/<name>` (with cross-device fallback), and rolls back (removes `.trashinfo`) if moving fails so no half-trashed state remains.
+       - `pub async fn restore_trashed_item(item: &TrashedItem) -> Result<PathBuf, FilesError>`: rejects if `item.original_path` already exists (`FilesError::DestinationExists`), ensures parent dir exists, moves file back, and removes `item.trash_info_path`.
+     - Bulk Rename:
+       - `pub struct RenamePlanEntry { pub from: PathBuf, pub to: PathBuf }`
+       - `pub fn plan_bulk_rename(sources: &[PathBuf], new_names: &[String]) -> Result<Vec<RenamePlanEntry>, FilesError>`: validates `sources.len() == new_names.len()` (`BulkRenameMismatch`), rejects empty names, `.`/`..`, names containing `/` or `\` or NUL (`InvalidPath`), and duplicate target paths (`Conflict`); skips unchanged entries (`from == to`).
+       - `pub async fn execute_bulk_rename(plan: &[RenamePlanEntry]) -> Result<Vec<PathBuf>, FilesError>`: validates no destination outside the plan's own source set already exists (`DestinationExists`), executes two-phase temp-name staging (`from -> temp` then `temp -> to`) so cyclic swaps (`a -> b`, `b -> a`) and chains (`a -> b`, `b -> c`) succeed atomically with best-effort rollback on staging failure.
+     - Pure-Rust Archive Inspection:
+       - `pub struct ArchiveEntry { pub path: String, pub size: u64, pub is_dir: bool }`
+       - `pub struct ArchiveSummary { pub format: String, pub entries: Vec<ArchiveEntry>, pub total_entries: usize, pub truncated: bool }`
+       - `pub fn inspect_archive(path: &Path, max_entries: usize) -> Result<ArchiveSummary, FilesError>`: inspects `.tar`, `.tar.gz`/`.tgz` (via `tar` + `flate2::read::GzDecoder`), and `.zip` (pure-Rust End-Of-Central-Directory `0x06054b50` + Central Directory `0x02014b50` reader with strict bounds checks, supporting stored and deflate metadata without external `zip` crate). Enforces `max_entries` cap and sets `truncated = true` when exceeded; rejects malformed/unsupported archives with `FilesError::Archive`.
+     - `udisks2` / `removable-media` Mount Discovery & Actions:
+       - `pub struct MountEntry { pub device: String, pub mount_point: PathBuf, pub fs_type: String, pub label: String, pub removable: bool }`
+       - `pub fn parse_proc_mounts(content: &str, mount_root: &Path) -> Vec<MountEntry>`: parses Linux `/proc/mounts` lines, unescapes octal escapes (`\040`, `\011`, `\012`, `\134`), marks entries under `mount_root` (e.g. `/run/media/testuser/USB_DRIVE`) as `removable = true` with `label` derived from the mount-point basename, and sorts deterministically by `mount_point`.
+       - `pub fn discover_mounts(proc_mounts_path: &Path, mount_root: &Path) -> Result<Vec<MountEntry>, FilesError>`.
+       - `pub trait MountActionRunner`: `mount_device(&self, device: &str) -> Result<String, FilesError>`, `unmount_device(&self, device: &str) -> Result<String, FilesError>`, `eject_device(&self, device: &str) -> Result<String, FilesError>`.
+       - `pub struct SystemMountRunner { ctl_bin: PathBuf }` (default `"tycho-removable-media-ctl"`): validates block device path (`^/dev/[A-Za-z0-9._:+/-]+$` without `..` matching `removable-media` contract) before invoking `<ctl_bin> <mount|unmount|eject> <device>`.
+
+Must still work:
+  - Zero root `Cargo.toml` workspace exists; `rktb --path . audit --strict` remains green with zero `[ERROR]` and zero `[WARN] HierarchyDrift`.
+  - No other component crate is modified.
+
+Drops: none
+
+Tests:
+  - `tycho_files_async_indexing_miller_and_worker_supersede` (`components/tycho-files/src/fs_core.rs`): creates a temp directory tree with hidden files, regular files, subdirectories, and a broken symlink; verifies `index_directory` hides dotfiles by default, exposes them when `show_hidden = true`, filters case-insensitively, sorts `dirs_first` across `SortKey::{Name, Size, Modified, Extension}`, never errors on broken symlinks; verifies `index_miller_columns` returns parent/current/preview listings; and verifies `IndexWorker` delivers the latest generation snapshot cleanly -> assertions pass.
+  - `tycho_files_copy_move_trash_bulk_rename_and_archives` (`components/tycho-files/src/ops.rs`): tests recursive `copy_entries` with `AutoRename` & self-copy rejection, `move_entries`, `delete_entries_permanent` root-path rejection, `trash_entries` `.trashinfo` format + `restore_trashed_item` round-trip, `plan_bulk_rename` + `execute_bulk_rename` cyclic swap (`alpha.txt <-> beta.txt`) and invalid-name rejection, `inspect_archive` on synthetic `.tar`, `.tar.gz`, and `.zip` archives (including `truncated = true` cap), and `parse_proc_mounts` (with `\040` escaped mount point `/run/media/testuser/Backup\040Drive`) + device-path validation in `SystemMountRunner` -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'fn tycho_files_async_indexing_miller_and_worker_supersede' components/tycho-files/src/fs_core.rs && grep -qE 'fn tycho_files_copy_move_trash_bulk_rename_and_archives' components/tycho-files/src/ops.rs && grep -qE 'pub struct IndexWorker' components/tycho-files/src/fs_core.rs && grep -qE 'pub fn inspect_archive' components/tycho-files/src/ops.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5B: Implement `components/tycho-files` Kitty Graphics Previewer, `ratatui` Miller-Column TUI & CLI
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5B: Add the Kitty Graphics Protocol preview engine, `ratatui` 3-column Miller-column TUI with full keyboard & mouse parity, `tycho-files` CLI binary, and updated README to `components/tycho-files/` (`D10`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-files/Cargo.toml
+  - components/tycho-files/Cargo.lock
+  - components/tycho-files/src/lib.rs
+  - components/tycho-files/src/preview.rs (NEW)
+  - components/tycho-files/src/tui.rs (NEW)
+  - components/tycho-files/src/main.rs (NEW)
+  - components/tycho-files/README.md
+READ_ONLY_REFS:
+  - components/tycho-files/src/fs_core.rs:1-220 (FileEntry, DirListing, FilterQuery, MillerSnapshot, IndexWorker)
+  - components/tycho-files/src/ops.rs:1-220 (copy_entries, move_entries, delete_entries_permanent, trash_entries, plan_bulk_rename, execute_bulk_rename, inspect_archive, discover_mounts, MountEntry, MountActionRunner)
+  - components/tycho-control/Cargo.toml:19-26 (ratatui 0.29 and crossterm 0.28 offline-cached versions)
+  - components/tycho-control/src/tui.rs:1-140 (reference headless TestBackend narrow 60x18 layout and keyboard test style)
+  - docs/DE_ARCHITECTURE.md:32,82,130 (D10 Kitty Graphics Protocol previews in rio, zero Lua/DDS bloat)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-files/src/fs_core.rs` or `components/tycho-files/src/ops.rs`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`. Never add Wayland, Smithay, GTK, Lua, or DDS dependencies.
+
+[PRE_GATE]
+test -f components/tycho-files/Cargo.toml && test -f components/tycho-files/src/fs_core.rs && test -f components/tycho-files/src/ops.rs && grep -qE 'pub struct IndexWorker' components/tycho-files/src/fs_core.rs
+
+[MUTATION_SPEC]
+Goal: Deliver the complete runnable `tycho-files` binary featuring a responsive 3-column `ratatui` Miller-column TUI with keyboard+mouse parity, Kitty Graphics Protocol inline image previews for `rio`, live filtering, file operations, `udisks2` mount drawer, and `--chooser-file`/`--list-json`/`--inspect`/`--dry-run` CLI modes.
+
+Contract & Behavior:
+  1. `components/tycho-files/Cargo.toml` & `Cargo.lock`:
+     - Add `[[bin]] name = "tycho-files" path = "src/main.rs"`.
+     - Add offline-cached dependencies: `ratatui = "0.29"`, `crossterm = "0.28"`, `base64 = "0.22"`, `image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }`.
+     - Update `components/tycho-files/src/lib.rs` to export `pub mod preview;` and `pub mod tui;`.
+  2. `components/tycho-files/src/preview.rs`:
+     - `pub const KITTY_CHUNK_SIZE: usize = 4096;`
+     - `pub fn detect_kitty_graphics_support<F>(get_env: F) -> bool where F: Fn(&str) -> Option<String>`: returns `true` when `KITTY_WINDOW_ID` is non-empty, `TERM` contains `kitty` or `rio` or `ghostty`, or `TERM_PROGRAM` (case-insensitive) matches `rio`, `kitty`, `wezterm`, or `ghostty`; returns `false` inside plain `dumb`/`linux` consoles unless overridden.
+     - `pub fn encode_kitty_graphics_png(png_bytes: &[u8], cols: u16, rows: u16) -> Result<String, FilesError>`: base64-encodes `png_bytes` and emits valid Kitty Graphics Protocol APC escape sequences (`\x1b_G...` terminated by `\x1b\\`) split into `<= KITTY_CHUNK_SIZE` base64 chunks, with first chunk header `a=T,f=100,t=d,c=<cols>,r=<rows>,q=2,m=<0|1>` and continuation chunks `m=<0|1>;<payload>`; rejects empty input or `cols == 0 || rows == 0` with `FilesError::Validation`.
+     - `pub fn clear_kitty_graphics_sequence() -> &'static str`: returns `"\x1b_Ga=d,d=A,q=2\x1b\\"`.
+     - `pub enum PreviewContent`: `Directory(Vec<FileEntry>)`, `Text { lines: Vec<String>, truncated: bool, total_bytes: u64 }`, `Archive(ArchiveSummary)`, `Image { width: u32, height: u32, format: String, kitty_sequence: Option<String>, fallback_lines: Vec<String> }`, `Binary { size: u64, summary: String }`, `Empty`, `Error(String)`.
+     - `pub fn build_preview(path: &Path, config: &FilesConfig, preview_cols: u16, preview_rows: u16, kitty_enabled: bool) -> PreviewContent`: classifies directories, archive extensions (`.tar`, `.tar.gz`, `.tgz`, `.zip` via `inspect_archive`), images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` decoded via `image::ImageReader` with aspect-preserving thumbnail scaling to fit `preview_cols`/`preview_rows` and emitting `kitty_sequence` when `kitty_enabled && config.kitty_graphics`, plus readable metadata `fallback_lines` when Kitty Graphics is disabled), UTF-8 text files bounded by `config.preview_max_bytes` & `config.preview_max_lines` (stripping control/escape chars so terminal injection is impossible), and binary files (showing byte size and magic summary).
+  3. `components/tycho-files/src/tui.rs`:
+     - Container layout tree (built top-down):
+       - Root vertical split: `Header` (`1` row: current path, sort mode, filter badge, mount indicator) -> `Body` (`Min(5)`) -> `Status/Footer` (`1` row: selection count, yank/cut clipboard count, key hints, or active prompt/status message).
+       - `Body` horizontal split:
+         - Wide terminals (`width >= 90`): 3 Miller columns — `Parent` (`20%`) | `Current` (`40%`) | `Preview` (`40%`).
+         - Medium terminals (`64 <= width < 90`): 2 columns — `Current` (`50%`) | `Preview` (`50%`).
+         - Narrow terminals (`width < 64`, tested at `60x18`): compact 2-pane or single-column `Current` (`60%`) | `Preview` (`40%`) (or `Current` 100% if `width < 48`) with safe middle/end ellipsis truncation for long filenames so zero panics or clipped panics occur.
+       - Optional `Mounts` overlay/drawer (`m` toggle) displaying discovered `MountEntry` items (`removable` badge, label, mount point, device) with `Enter` to jump to mount point and `e` to eject via `MountActionRunner`.
+     - `pub struct LayoutRegions { pub parent: Option<Rect>, pub current: Rect, pub preview: Option<Rect>, pub mounts: Option<Rect> }` recorded on every render pass for accurate mouse hit-testing.
+     - `pub enum InputMode { Normal, Filter, ConfirmDelete, Rename { targets: Vec<PathBuf>, input: String }, Mounts }`
+     - `pub struct FilesApp`: holds current directory, `MillerSnapshot`, `selected_index`, `marked: BTreeSet<PathBuf>`, clipboard (`Copy` / `Cut` paths), `FilterQuery`, `PreviewContent`, `mounts: Vec<MountEntry>`, `mounts_selected: usize`, `mode: InputMode`, `status_message: String`, `chosen_paths: Vec<PathBuf>`, `should_quit: bool`, and `last_regions: LayoutRegions`.
+     - Keyboard & mouse parity (`handle_key_event(&mut self, key: KeyEvent)` and `handle_mouse_event(&mut self, mouse: MouseEvent)`):
+       - Keys: `j`/`Down`, `k`/`Up`, `g`/`G` (top/bottom), `h`/`Left` (parent), `l`/`Right`/`Enter` (enter directory or choose/open file), `.` (toggle hidden), `/` (enter `Filter` mode, live substring filter, `Enter` keeps filter, `Esc` clears), `Space` (toggle mark on selected entry), `y` (yank marked or selected for copy), `x` (cut marked or selected for move), `p` (paste via async op), `d` (send marked/selected to FreeDesktop Trash), `D` (enter `ConfirmDelete` requiring explicit `y` confirmation), `r` (rename single entry or comma/newline-delimited bulk rename), `m` (toggle `Mounts` drawer), `s` (cycle `SortKey`), `q`/`Ctrl+C` (quit).
+       - Mouse: left-click inside `current` selects clicked row (clicking already-selected directory enters it); left-click inside `parent` navigates to clicked parent sibling; left-click inside `mounts` selects/jumps; scroll wheel `ScrollUp`/`ScrollDown` moves selection inside hovered pane; right-click inside `current` toggles mark on clicked row.
+     - `pub fn draw_files_app(frame: &mut Frame<'_>, app: &mut FilesApp)` updates `app.last_regions` and renders zero-animation crisp blocks/lists/preview.
+     - `pub fn run_tui(...) -> Result<Vec<PathBuf>, FilesError>` drives `crossterm` alternate screen + mouse capture + `IndexWorker` async updates + Kitty Graphics APC write/clear outside `ratatui` cell buffer when `kitty_enabled` is true, restoring terminal state unconditionally on exit/error.
+  4. `components/tycho-files/src/main.rs`:
+     - CLI parser (`CliArgs` with `#[derive(Debug, PartialEq, Eq)]`, `-h`/`--help` short-circuiting immediately):
+       - `[PATH]` (optional starting directory, default `.`)
+       - `--config <PATH>`
+       - `--mount-root <PATH>`
+       - `--chooser-file <PATH>` (writes newline-separated selected paths on exit)
+       - `--list-json` (indexes starting directory and prints `DirListing` JSON, exits `0`)
+       - `--inspect <ARCHIVE>` (prints `ArchiveSummary` JSON, exits `0`)
+       - `--dry-run` (prints effective config, Kitty Graphics detection result, discovered mounts count, and initial `DirListing` summary, exits `0`)
+       - Reject mutually exclusive action modes (`--list-json` + `--inspect`, `--list-json` + `--dry-run`, `--inspect` + `--dry-run`), missing flag values, extra positional args, and unknown flags with `FilesError::Validation`.
+  5. `components/tycho-files/README.md`:
+     - Update with full architecture, CLI flags, keyboard & mouse controls, Kitty Graphics / `rio` integration, `udisks2` / `removable-media` mount workflow, and build/test commands.
+
+Must still work:
+  - All `STEP 5A` unit tests in `fs_core.rs` and `ops.rs` continue to pass unchanged.
+  - `components/tycho-files` stays completely independent (no root Cargo workspace, zero Lua/DDS/Wayland/Smithay/GTK dependencies).
+
+Drops: none
+
+Tests:
+  - `tycho_files_kitty_graphics_and_preview_classification` (`components/tycho-files/src/preview.rs`): verifies `detect_kitty_graphics_support` returns `true` for `TERM_PROGRAM=rio` and `KITTY_WINDOW_ID=1` and `false` for `TERM=dumb`; verifies `encode_kitty_graphics_png` produces valid chunked `\x1b_Ga=T,f=100,t=d,...\x1b\\` frames with `m=1` continuations and final `m=0` for payloads exceeding `KITTY_CHUNK_SIZE`; generates a real synthetic PNG in a temp dir and verifies `build_preview` emits `PreviewContent::Image` with `kitty_sequence.is_some()` when enabled and `None` + metadata fallback when disabled, classifies UTF-8 text (stripping ANSI/control chars), classifies `.tar` archives, and classifies binary files -> assertions pass.
+  - `tycho_files_tui_miller_narrow_keyboard_and_mouse_parity` (`components/tycho-files/src/tui.rs`): renders `FilesApp` via `ratatui::backend::TestBackend` at both wide `120x36` (3 Miller columns populated) and narrow `60x18` with a 90-character filename (asserting zero panic, current path + truncated filename visible inside `last_regions.current`); exercises real `handle_key_event` (`j`/`k`/`Space`/`/` filter/`m` mounts/`s` sort/`q` quit) and real `handle_mouse_event` (left-click row select, right-click mark toggle, scroll wheel up/down inside `last_regions.current`) -> assertions pass.
+  - `tycho_files_cli_parses_flags_and_rejects_conflicts` (`components/tycho-files/src/main.rs`): verifies defaults, `[PATH]`, `--config`, `--mount-root`, `--chooser-file`, `--list-json`, `--inspect`, `--dry-run`, `-h`/`--help` short-circuiting even alongside conflicting flags, and rejection of conflicting action flags, missing values, extra positionals, and unknown flags -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-files && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo run --quiet -- --dry-run . >/dev/null) && grep -qE 'fn tycho_files_kitty_graphics_and_preview_classification' components/tycho-files/src/preview.rs && grep -qE 'fn tycho_files_tui_miller_narrow_keyboard_and_mouse_parity' components/tycho-files/src/tui.rs && grep -qE 'fn tycho_files_cli_parses_flags_and_rejects_conflicts' components/tycho-files/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5C: Switch Default `file_manager` Slot to `tycho-files` Across `tycho-control`, `tui-suite`, and `launcher`
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5C: Replace the temporary Phase 4 `yazi` default for the `file_manager` slot with `tycho-files` across `components/tycho-control`, `components/tui-suite`, and `components/launcher` while preserving declarative user overrides (`D10`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-control/src/slots.rs
+  - components/tycho-control/README.md
+  - components/tui-suite/config/slots.toml
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh
+  - components/tui-suite/README.md
+  - components/launcher/src/lib.rs
+  - components/launcher/src/spotlight.rs
+READ_ONLY_REFS:
+  - components/tycho-control/src/slots.rs:103-135,355-395 (SlotRegistry::default file_manager entry and default slot unit test)
+  - components/tui-suite/config/slots.toml:25-31 ([slots.file_manager] definition)
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh:20-30,115-135 (assert_slot_entry file_manager check)
+  - components/launcher/src/lib.rs:125-155 (LoadedSlots::default file_manager entry)
+  - components/launcher/src/spotlight.rs:140-200 (builtin_actions File Manager action)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/desktop-compat/config/tycho-mimeapps.list`, `components/tycho-files/*`, any `Cargo.toml`/`Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/tycho-files/src/main.rs && grep -qE 'name = "tycho-files"' components/tycho-files/Cargo.toml
+
+[MUTATION_SPEC]
+Goal: Cut over the default `file_manager` slot across all Project-Tycho slot producers and consumers from temporary `yazi` to `tycho-files` while ensuring user overrides in `slots.toml` / `user.d/*.toml` continue to swap the file manager cleanly.
+
+Contract & Behavior:
+  1. `components/tycho-control/src/slots.rs` & `components/tycho-control/README.md`:
+     - Update `SlotRegistry::default()` entry `"file_manager"` from `"yazi"` to `"tycho-files"` with description `"Custom pure-Rust TUI file manager with Kitty Graphics previews (D10)"` (preserving `category = SlotCategory::App` and `args = []`).
+     - Update the unit test in `components/tycho-control/src/slots.rs` to assert `defaults.get("file_manager").map(|s| s.command.as_str()) == Some("tycho-files")`.
+     - Update the slot table in `components/tycho-control/README.md` to document `tycho-files` as the default `file_manager` slot.
+  2. `components/tui-suite/config/slots.toml`, `components/tui-suite/bin/tycho-tui-suite-verify.sh`, & `components/tui-suite/README.md`:
+     - Update `[slots.file_manager]` in `components/tui-suite/config/slots.toml` to `command = "tycho-files"` and description `"Custom pure-Rust TUI file manager with Miller columns and Kitty Graphics previews (D10)"`.
+     - Update `components/tui-suite/bin/tycho-tui-suite-verify.sh` (`assert_slot_entry "file_manager" "tycho-files" "app"` and header comment) and `components/tui-suite/README.md` slot table.
+  3. `components/launcher/src/lib.rs` & `components/launcher/src/spotlight.rs`:
+     - Update `LoadedSlots::default()` `"file_manager"` command and `builtin_actions` fallback from `"yazi"` to `"tycho-files"`.
+     - Add a unit test in `components/launcher/src/spotlight.rs` proving `builtin_actions(&LoadedSlots::default())` wraps `"tycho-files"` inside `"rio"` for `"File Manager"`, and that overriding `file_manager` (e.g. to `"lf"` via `LoadedSlots`) replaces `"tycho-files"` cleanly.
+
+Must still work:
+  - All other default slots (`rio`, `chromium`, `btop`, `bluetui`, `wiremix`, `lazygit`, `nvim`, shell/session slots) and all `user.d/*.toml` override precedence tests in `tycho-control`, `tui-suite`, and `launcher` remain untouched and pass.
+  - `components/tycho-control` and `components/launcher` compile cleanly with both default (`gtk4-ui`) and `--no-default-features`.
+
+Drops:
+  - Temporary Phase 4 default `"yazi"` for the `file_manager` slot is replaced by `"tycho-files"` per `D10` (users may still override `file_manager` back to `yazi` or any other command via `tycho-control slots set file_manager <cmd>` or `user.d/*.toml`).
+
+Tests:
+  - `spotlight_file_manager_defaults_to_tycho_files_and_honors_override` (`components/launcher/src/spotlight.rs`): invokes `builtin_actions(&LoadedSlots::default())`, locates the `"File Manager"` item, asserts its command is wrapped in `"rio"` invoking `"tycho-files"`, then loads a temp `slots.toml` overriding `file_manager` to `"lf"` and asserts `"File Manager"` resolves to `"lf"` -> assertions pass.
+  - Existing `tycho-control` slot default test (`components/tycho-control/src/slots.rs`) and `components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test` verify `"tycho-files"` as the canonical `file_manager` default -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-control && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && grep -qE 'fn spotlight_file_manager_defaults_to_tycho_files_and_honors_override' components/launcher/src/spotlight.rs && grep -qE 'command = "tycho-files"' components/tui-suite/config/slots.toml
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5D: Add Opt-In Pure-Rust Wayland Layer-Shell Prototype (`--features rust-ui`) to `components/osd`
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5D: Implement an opt-in, offline-buildable pure-Rust Wayland `zwlr_layer_shell_v1` + `tiny-skia` SHM renderer prototype (`--features rust-ui`, `--backend <gtk4|rust>`, `--benchmark-frames <N>`) inside `components/osd` without regressing the default `gtk4-ui` backend (`D2`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/Cargo.toml
+  - components/osd/Cargo.lock
+  - components/osd/src/lib.rs
+  - components/osd/src/rust_ui.rs (NEW)
+  - components/osd/src/main.rs
+READ_ONLY_REFS:
+  - components/osd/src/ui.rs:15-260 (OSD_NAMESPACE, OSD_CSS color palette, OsdPresentation, present_osd_event, OsdStateMachine, run_compositor_ipc_session_loop_with_backoff)
+  - components/osd/src/lib.rs:1-120 (OsdConfig, OsdError, OsdEvent, OsdEnvelope, MIN_OSD_WIDTH_PX)
+  - docs/DE_ARCHITECTURE.md:16,24,125,172 (D2 GTK 4 first shell chrome + Phase 5 pure-Rust UI evaluation guardrail)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/osd/src/ui.rs` or `components/osd/README.md`, any other component crate, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`. Do not change `default = ["gtk4-ui"]` in `components/osd/Cargo.toml`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Provide a working, zero-GTK, zero-animation pure-Rust Wayland layer-shell OSD backend (`smithay-client-toolkit` + `tiny-skia` + `wayland-client`) behind an opt-in `rust-ui` Cargo feature in `components/osd`, together with a deterministic offline rasterization microbenchmark (`--benchmark-frames <N>`), enabling side-by-side empirical comparison against the default `gtk4-ui` backend.
+
+Contract & Behavior:
+  1. `components/osd/Cargo.toml` & `Cargo.lock`:
+     - Preserve `default = ["gtk4-ui"]` and `gtk4-ui = ["dep:gtk4", "dep:gtk4-layer-shell"]` untouched.
+     - Add optional feature `rust-ui = ["dep:smithay-client-toolkit", "dep:tiny-skia", "dep:wayland-client"]`.
+     - Add offline-cached optional dependencies:
+       - `smithay-client-toolkit = { version = "0.19", default-features = false, optional = true }` (MUST use `default-features = false` because `xkbcommon-0.7` is not in the offline cache and OSD uses `KeyboardInteractivity::None` with zero keyboard input).
+       - `wayland-client = { version = "0.31", optional = true }`
+       - `tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"], optional = true }`
+     - Update `components/osd/src/lib.rs` to export `pub mod rust_ui;`.
+  2. `components/osd/src/rust_ui.rs`:
+     - Unconditional public constants & benchmark types (available even without `rust-ui` enabled so CLI/tests stay clean):
+       - `pub const OSD_PILL_HEIGHT_PX: u32 = 64;`
+       - `pub const MIN_OSD_PILL_HEIGHT_PX: u32 = 40;`
+       - `#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct RustUiBenchmarkReport { pub backend: String, pub frames: u32, pub width_px: u32, pub height_px: u32, pub pixel_bytes: usize, pub total_us: u128, pub avg_us_per_frame: f64 }`
+     - Under `#[cfg(feature = "rust-ui")]`:
+       - `pub fn render_osd_pill_argb8888(presentation: &OsdPresentation, width_px: u32, height_px: u32) -> Result<Vec<u8>, OsdError>`: validates `width_px >= MIN_OSD_WIDTH_PX as u32` and `height_px >= MIN_OSD_PILL_HEIGHT_PX` (else `OsdError::Validation`), allocates a `tiny_skia::Pixmap`, draws the rounded dark OSD pill matching `OSD_CSS` (`#181a1f` fill, `#353b45` or `#f38ba8` alert border), renders crisp zero-dependency built-in 5x7 ASCII pixel glyphs for `presentation.title` and `presentation.value_label` (safely clipped within pill horizontal padding for narrow `240px` width and long strings), draws the progress trough (`#282d36`) + accent/muted/alert fill (`#7aa2f7` / `#6c7086` / `#f38ba8`) when `progress_fraction` is `Some(frac)`, and converts premultiplied RGBA to Wayland `wl_shm::Format::Argb8888` (little-endian BGRA) bytes of exact length `(width_px * height_px * 4) as usize`.
+       - `pub fn benchmark_osd_rasterization(presentation: &OsdPresentation, width_px: u32, height_px: u32, frames: u32) -> Result<RustUiBenchmarkReport, OsdError>`: rejects `frames == 0` (`OsdError::Validation`), renders `frames` consecutive buffers via `render_osd_pill_argb8888`, and returns timing metrics with `backend = "rust-sctk-tiny-skia"`.
+       - `pub fn run_rust_ui_osd_daemon(config: OsdConfig, osd_socket: PathBuf, compositor_socket: Option<PathBuf>, read_stdin: bool) -> Result<(), OsdError>`: binds the existing `OsdSocketServer`, optional stdin reader, and `run_compositor_ipc_session_loop_with_backoff` (reusing `OsdStateMachine` auto-hide with zero animations), connects to Wayland via `wayland_client::Connection::connect_to_env()`, binds `zwlr_layer_shell_v1` `Layer::Overlay` (`Anchor::BOTTOM`, `KeyboardInteractivity::None`, `namespace = OSD_NAMESPACE`, bottom margin `config.bottom_margin_px`), renders each active `OsdPresentation` into a `SlotPool` `Argb8888` SHM buffer via `render_osd_pill_argb8888`, attaches/commits instantly on updates, and detaches/unmaps the buffer when `OsdStateMachine` expires.
+     - Under `#[cfg(not(feature = "rust-ui"))]`:
+       - Provide stub `benchmark_osd_rasterization` and `run_rust_ui_osd_daemon` returning `Err(OsdError::Validation("tycho-osd was built without the `rust-ui` feature".to_owned()))` so `--no-default-features` and default `gtk4-ui`-only builds compile with zero warnings.
+  3. `components/osd/src/main.rs`:
+     - Add `#[derive(Debug, Clone, Copy, PartialEq, Eq)] enum OsdBackend { Gtk4, Rust }` and fields `backend: Option<OsdBackend>` and `benchmark_frames: Option<u32>` to `CliArgs`.
+     - Parse `--backend <gtk4|rust>` (invalid value -> `OsdError::Validation`) and `--benchmark-frames <N>` (non-u32 or `0` -> `OsdError::Validation`; conflicts with `--send`).
+     - Update `USAGE` to document `--backend` and `--benchmark-frames`.
+     - Dispatch `--benchmark-frames <N>`: builds sample `OsdPresentation` from `--once` (or default 75% volume sample), runs `benchmark_osd_rasterization`, prints JSON report to stdout, and exits `0`.
+     - Dispatch daemon mode: selects `OsdBackend::Gtk4` by default when `gtk4-ui` is enabled (falling back to `OsdBackend::Rust` when built with `--no-default-features --features rust-ui`), invoking `run_osd_daemon` for `Gtk4` and `run_rust_ui_osd_daemon` for `Rust`.
+     - Update and extend `osd_cli_parses_flags_and_rejects_conflicts` in `components/osd/src/main.rs` to cover `--backend`, `--benchmark-frames`, invalid values, and `--send`/`--benchmark-frames` conflict.
+
+Must still work:
+  - Default `gtk4-ui` behavior (`cargo test --workspace`, `cargo run -- --dry-run`), `--no-default-features`, `--no-default-features --features rust-ui`, and `--all-features` all compile and pass with `-D warnings`.
+  - Existing `components/osd/src/ui.rs` and `components/osd/src/lib.rs` tests pass unchanged.
+
+Drops: none
+
+Tests:
+  - `osd_rust_ui_renders_narrow_long_text_alert_and_benchmark` (`components/osd/src/rust_ui.rs`, `#[cfg(feature = "rust-ui")]`): renders `present_osd_event` for volume (with progress bar), muted volume, and Caps Lock alert with long text at narrow `240x64` via `render_osd_pill_argb8888`, asserts exact `240 * 64 * 4` byte length, non-zero rendered pill/text/progress pixels, distinct pixel output between normal and alert states, rejection of width `< 240` or height `< 40`, and `benchmark_osd_rasterization(..., 10)` returning `frames == 10` and `pixel_bytes == 240 * 64 * 4` -> assertions pass.
+  - `osd_cli_parses_flags_and_rejects_conflicts` (`components/osd/src/main.rs`): verifies all existing flags plus `--backend gtk4`, `--backend rust`, invalid `--backend`, `--benchmark-frames 50`, `--benchmark-frames 0` error, and `--send` + `--benchmark-frames` conflict rejection -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo clippy --no-default-features --features rust-ui --all-targets -- -D warnings && cargo clippy --all-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo test --no-default-features --features rust-ui && cargo test --all-features && cargo run --quiet --no-default-features --features rust-ui -- --benchmark-frames 10 >/dev/null && cargo run --quiet -- --dry-run >/dev/null) && grep -qE 'fn osd_rust_ui_renders_narrow_long_text_alert_and_benchmark' components/osd/src/rust_ui.rs && grep -qE 'pub fn render_osd_pill_argb8888' components/osd/src/rust_ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5E: Benchmark Pure-Rust UI Prototype & Author Phase 5A Toolkit Evaluation Report
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5E: Measure `tycho-osd` (`gtk4-ui` vs. `rust-ui` release binary size, `ldd` shared-library footprint, cold `--dry-run` `VmHWM`, and `--benchmark-frames` rasterization latency), write the Phase 5A pure-Rust UI evaluation report (`docs/baselines/phase5a-rust-ui-eval.md`), and update `components/osd/README.md` (`D2`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - docs/baselines/phase5a-rust-ui-eval.md (NEW)
+  - components/osd/README.md
+READ_ONLY_REFS:
+  - docs/DE_ARCHITECTURE.md:16,24,125,172 (D2 GTK 4 first + Phase 5 pure-Rust UI evaluation criteria)
+  - docs/baselines/phase0-ram-vram.md:1-80 (baseline report style and formatting conventions)
+  - components/osd/Cargo.toml:1-35 (gtk4-ui and rust-ui feature definitions)
+  - components/osd/src/rust_ui.rs:1-120 (RustUiBenchmarkReport and sctk + tiny-skia implementation)
+  - components/osd/README.md:1-61 (existing CLI and verification docs)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify any Rust source files, `Cargo.toml`/`Cargo.lock`, `.rocket/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/osd/src/rust_ui.rs && grep -qE 'rust-ui\s*=' components/osd/Cargo.toml
+
+[MUTATION_SPEC]
+Goal: Produce a concrete, evidence-backed Phase 5A pure-Rust UI evaluation report comparing the measured `gtk4-ui` and `rust-ui` (`sctk` + `tiny-skia`) `tycho-osd` builds alongside an architectural assessment of `iced`, `egui`, and `xilem` across Project-Tycho's shell slots so Phase 5B/6 UI decisions rest on real measurements.
+
+Contract & Behavior:
+  1. Offline empirical measurements (executed during this step against `components/osd`; record actual observed output with zero fabricated metrics):
+     - Build `tycho-osd` in `--release` twice:
+       - Default `gtk4-ui`: `cargo build --release` (target binary size, `ldd` dynamic library count & key GTK/GLib/Cairo/Pango libs, `--dry-run` `VmHWM` peak RSS).
+       - Opt-in `rust-ui`: `cargo build --release --no-default-features --features rust-ui` (target binary size, `ldd` dynamic library count, `--dry-run` `VmHWM` peak RSS, and `--benchmark-frames 200` JSON rasterization timing at `240x64` and `320x64`).
+     - Clearly note in the report that live Wayland surface/GPU VRAM comparison under a running `tycho-compositor` session requires interactive hardware/VM verification in Phase 5B (`TASK-0022`).
+  2. `docs/baselines/phase5a-rust-ui-eval.md` (NEW):
+     - Include structured sections:
+       - `## Scope & Methodology`: host architecture (`uname -m`), Rust toolchain version, exact commands run, and offline vs. live Wayland boundary.
+       - `## Empirical Measurements (tycho-osd: gtk4-ui vs. rust-ui)`: Markdown comparison table of measured binary size (bytes / MiB), `ldd` linked shared-library count, cold `--dry-run` peak RSS (`VmHWM`), and `rust-ui` per-frame software rasterization latency (`avg_us_per_frame` from `--benchmark-frames 200`).
+       - `## Toolkit Evaluation Matrix (GTK 4 vs. sctk+tiny-skia vs. iced vs. egui vs. xilem)`: concrete engineering comparison covering Wayland `zwlr_layer_shell_v1` maturity, idle RAM/VRAM & GPU context cost (`wgpu`/EGL vs. SHM), font/HiDPI/IME/accessibility ergonomics, dependency/offline-cache footprint (explicitly noting `iced`/`egui`/`xilem` were not pre-cached offline while `sctk` + `tiny-skia` built offline with zero C UI deps), and borrow-checker / maintenance risk per `docs/DE_ARCHITECTURE.md` §8.2.
+       - `## Per-Slot Recommendation (Phase 5B / Phase 6)`: explicit go/no-go recommendation for `osd`, `bar`, `launcher`, `notifications`, and `tycho-control` (retaining GTK 4 as the default interactive shell toolkit while keeping `rust-ui` as an opt-in low-footprint backend for non-interactive `osd` pending live hardware verification, and documenting concrete triggers that would justify revisiting `iced`/`xilem` post-v1.0).
+  3. `components/osd/README.md`:
+     - Document `--features rust-ui`, `--backend <gtk4|rust>`, `--benchmark-frames <N>`, the expanded build/verification gate commands (`--no-default-features --features rust-ui` and `--all-features`), and a link to `docs/baselines/phase5a-rust-ui-eval.md`.
+
+Must still work:
+  - `components/osd` builds and passes all tests unchanged across default, `--no-default-features`, `--no-default-features --features rust-ui`, and `--all-features`.
+  - Zero fabricated metrics and zero sensitive host identifiers (do not include real hostnames, usernames, IPs, or home paths in the report).
+
+Drops: none
+
+Tests:
+  - `eval_report_sections_and_osd_readme_check`: verify `docs/baselines/phase5a-rust-ui-eval.md` exists and contains all 4 required section headings (`## Scope & Methodology`, `## Empirical Measurements`, `## Toolkit Evaluation Matrix`, `## Per-Slot Recommendation`), mentions `gtk4-ui`, `rust-ui`, `iced`, `egui`, and `xilem`, and verify `components/osd/README.md` documents `--features rust-ui`, `--backend`, `--benchmark-frames`, and `phase5a-rust-ui-eval.md` -> assertions pass.
+
+[POST_GATE]
+rktb --path . audit --strict && test -f docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Scope & Methodology' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Empirical Measurements' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Toolkit Evaluation Matrix' docs/baselines/phase5a-rust-ui-eval.md && grep -qE '^## Per-Slot Recommendation' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'iced' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'egui' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'xilem' docs/baselines/phase5a-rust-ui-eval.md && grep -qE 'rust-ui' components/osd/README.md && grep -qE '--benchmark-frames' components/osd/README.md && grep -qE 'phase5a-rust-ui-eval\.md' components/osd/README.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
