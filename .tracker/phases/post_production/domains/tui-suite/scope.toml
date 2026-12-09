@@ -14,7 +14,7 @@ features = []
 [[items.bugs]]
 id = "BUG-0159"
 title = "tui-suite / novos-manifest: chromium-flags.conf mapped verbatim to Debian /etc/chromium.d/tycho-wayland shell drop-in"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T12:05:45Z"
 

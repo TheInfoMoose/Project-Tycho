@@ -10,5 +10,11 @@ tech_stack = [
 description = "Decoupled pre-login greeter integrating greetd and ReGreet (GTK 4) with PAM session and keyring handoff to session-entry and keyring-secrets."
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0163"
+title = "greeter: tycho-greeter-verify.sh mock_cli_comp races SIGTERM before recording PID"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T16:24:15Z"

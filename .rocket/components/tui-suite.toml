@@ -27,6 +27,11 @@ pushed = true
 external_id = "FEAT-0022"
 
 [[external_tasks]]
+external_id = "STEPS-tui-suite"
+title = "Completed 1 implementation step"
+status = "complete"
+
+[[external_tasks]]
 external_id = "FEAT-0022"
 title = "Optional keyboard-first TUI companion slots with unpinned defaults compiled by tycho-control"
 status = "complete"
@@ -34,4 +39,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0159"
 title = "tui-suite / novos-manifest: chromium-flags.conf mapped verbatim to Debian /etc/chromium.d/tycho-wayland shell drop-in"
-status = "pending"
+status = "complete"

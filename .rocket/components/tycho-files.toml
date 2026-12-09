@@ -48,4 +48,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0160"
 title = "tycho-files: prioritize_mounts_for_ui leaks fuse.portal, fuse.gvfsd-fuse, and nfsd pseudo-mounts into Mounts UI"
-status = "pending"
+status = "complete"

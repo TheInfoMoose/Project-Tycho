@@ -34,3 +34,8 @@ external_id = "FEAT-0008"
 external_id = "FEAT-0008"
 title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0163"
+title = "greeter: tycho-greeter-verify.sh mock_cli_comp races SIGTERM before recording PID"
+status = "pending"
