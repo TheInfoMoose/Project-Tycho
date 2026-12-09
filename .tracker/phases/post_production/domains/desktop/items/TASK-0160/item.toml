@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0160"
 type = "task"
 title = 'Fix BUG-0160: add "fuse.portal", "fuse.gvfsd-fuse", and "nfsd" to is_virtual_filesystem in components/tycho-files/src/ops.rs so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into prioritize_mounts_for_ui, with unit tests'
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T12:14:27Z"
-updated_at = "2026-12-09T12:14:27Z"
+updated_at = "2026-12-09T12:21:16Z"
 source_ref = "STEP 5P"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 1
 iteration_count = 1
+last_timer_session = "TASK-0160@2026-12-09T12:19:46Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "cfdf020"
+summary = "STEP 5P: Exclude `fuse.portal`, `fuse.gvfsd-fuse`, and `nfsd` in `tycho-files` `is_virtual_filesystem` (`BUG-0160`) (phased check PASS)"
