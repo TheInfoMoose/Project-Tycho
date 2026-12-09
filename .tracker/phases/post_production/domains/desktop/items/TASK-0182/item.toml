@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0182"
+type = "task"
+title = "Wire input-config (TYCHO_KB_* repeat info, XKB reload, libinput pointer/touchpad config, and IpcCommand::ReloadInputConfig) in tycho-compositor (BUG-0173)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-09T23:12:46Z"
+updated_at = "2026-12-09T23:12:46Z"
+source_ref = "STEP 5X"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

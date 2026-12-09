@@ -1,11 +1,27 @@
 # Written by phased-step.sh new-phase from the plan's Up Next table.
 # Regenerated every phase; edits here are lost.
-phase = "5B.2"
+phase = "5C"
 
 [[queue]]
-step = "5S"
-item = "TASK-0162"
+step = "5U"
+item = "TASK-0179"
 
 [[queue]]
-user = "5T"
-title = "Operator final DE v1.0 release gate & v1.0.0-rc1 tag: run scripts/verify-release.sh --check-manifest --check-scripts --check-rust, validate NovOS amd64/arm64 consumption, and cut v1.0.0-rc1 after Phase 5B.2 review closes BUG-0163, FEAT-0006, and TASK-0003"
+step = "5V"
+item = "TASK-0180"
+
+[[queue]]
+step = "5W"
+item = "TASK-0181"
+
+[[queue]]
+step = "5X"
+item = "TASK-0182"
+
+[[queue]]
+step = "5Y"
+item = "TASK-0183"
+
+[[queue]]
+step = "5Z"
+item = "TASK-0184"
