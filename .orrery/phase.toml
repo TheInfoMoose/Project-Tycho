@@ -1,19 +1,11 @@
 # Written by phased-step.sh new-phase from the plan's Up Next table.
 # Regenerated every phase; edits here are lost.
-phase = "5B.1"
+phase = "5B.2"
 
 [[queue]]
-step = "5O"
-item = "TASK-0159"
+step = "5S"
+item = "TASK-0162"
 
 [[queue]]
-step = "5P"
-item = "TASK-0160"
-
-[[queue]]
-step = "5Q"
-item = "TASK-0161"
-
-[[queue]]
-user = "5R"
-title = "Operator final DE v1.0 release gate & v1.0.0-rc1 tag: run scripts/verify-release.sh --check-manifest --check-scripts --check-rust + --all-features checks (tycho-compositor, osd), validate NovOS amd64/arm64 consumption, and cut v1.0.0-rc1 after Phase 5B.1 review (FEAT-0006, TASK-0003)"
+user = "5T"
+title = "Operator final DE v1.0 release gate & v1.0.0-rc1 tag: run scripts/verify-release.sh --check-manifest --check-scripts --check-rust, validate NovOS amd64/arm64 consumption, and cut v1.0.0-rc1 after Phase 5B.2 review closes BUG-0163, FEAT-0006, and TASK-0003"

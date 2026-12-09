@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0162"
+type = "task"
+title = "Fix BUG-0163: eliminate mock_cli_comp startup/SIGTERM PID-recording race in components/greeter/bin/tycho-greeter-verify.sh test 5a via atomic PID write + pre-write startup-delay regression guard and bounded mock_session_cli poll loop until $mock_cli_comp_pid_file is non-empty (or --pid exits)"
+status = "open"
+severity = "medium"
+scope_ref = "greeter"
+created_at = "2026-12-09T16:34:58Z"
+updated_at = "2026-12-09T16:34:58Z"
+source_ref = "STEP 5S"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -28,16 +28,14 @@
 - **D11:** Provide full settings in **both** GTK 4 (`sway-settings` port, zero animations) and `ratatui` Control Deck inside `tycho-control`; register all replaceable items (`network`, `sharing`, `tycho-files`) under `components/<id>/` and adopt `parent_id = "desktop"` + matching `kind = "contains"` hierarchy across `.rocket/project.toml`.
 - **D12:** Queue a custom Rust terminal built on `alacritty_terminal` (Alacritty speed + native Kitty Graphics Protocol) and a custom browser in Phase 6 after DE v1.0 is established and stable.
 
-**Phase goal (Phase 5B.1):** Resolve the 2 pre-release defects surfaced by Phase 5B review before cutting `v1.0.0-rc1` in `post_production`: ship a POSIX `sh` Debian `/etc/chromium.d/tycho-wayland` drop-in (`chromium-wayland.sh`) and remap `chromium-flags.conf` to `/etc/tycho/chromium-flags.conf` (`BUG-0159`), exclude `fuse.portal`, `fuse.gvfsd-fuse`, and `nfsd` pseudo-mounts in `tycho-files` `is_virtual_filesystem` (`BUG-0160`), reconcile `docs/baselines/phase0-ram-vram.md` `Test Matrix` and `Takeaways` from the committed `2026-12-09` stock COSMIC raw captures, and complete final operator `--check-rust` verification + `v1.0.0-rc1` tagging (`FEAT-0006`, `TASK-0003`).
+**Phase goal (Phase 5B.2):** Eliminate the pre-existing `tycho-greeter-verify.sh` test 5a PID-recording race (`BUG-0163`) that blocked `[USER] 5R` during `scripts/verify-release.sh --check-scripts`, then complete the final operator release gate (`--check-manifest --check-scripts --check-rust` + `NovOS` `amd64`/`arm64` validation) and cut `v1.0.0-rc1` in `post_production` (`FEAT-0006`, `TASK-0003`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5O** | `/goal` | Fix `BUG-0159`: ship POSIX `sh` Debian Chromium drop-in (`components/tui-suite/config/chromium-wayland.sh` exporting `CHROMIUM_FLAGS`), remap `chromium-flags.conf` -> `/etc/tycho/chromium-flags.conf` & map `chromium-wayland.sh` -> `/etc/chromium.d/tycho-wayland` in `packaging/novos-manifest.toml`, verify `sh -n` + `sh -eu` sourcing in `tycho-tui-suite-verify.sh`, and update `components/tui-suite/README.md` | `components/tui-suite/config/chromium-wayland.sh`, `components/tui-suite/bin/tycho-tui-suite-verify.sh`, `packaging/novos-manifest.toml`, `components/tui-suite/README.md` | — |
-| 2 | **STEP 5P** | `/goal` | Fix `BUG-0160`: add `"fuse.portal"`, `"fuse.gvfsd-fuse"`, and `"nfsd"` to `is_virtual_filesystem` in `components/tycho-files/src/ops.rs` so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into `prioritize_mounts_for_ui`, with unit tests | `components/tycho-files/src/ops.rs` | — |
-| 3 | **STEP 5Q** | `/goal` | Reconcile `docs/baselines/phase0-ram-vram.md` `## 1. Test Matrix` and `## 3. Takeaways & Budget Thresholds` from the committed `2026-12-09` stock COSMIC raw captures, removing stale `TBD`/`Deferred` placeholders while preserving `## 4. Raw Captures` verbatim | `docs/baselines/phase0-ram-vram.md` | — |
-| 4 | **[USER] 5R** | `[USER]` | Operator final DE v1.0 release gate & `v1.0.0-rc1` tag: run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` + `--all-features` checks (`tycho-compositor`, `osd`), validate `NovOS` `amd64`/`arm64` consumption, and cut `v1.0.0-rc1` after Phase 5B.1 review (`FEAT-0006`, `TASK-0003`) | `packaging/novos-manifest.toml`, `.tracker/` | `STEP 5O`, `STEP 5P`, `STEP 5Q` |
+| 1 | **STEP 5S** | `/goal` | Fix `BUG-0163`: eliminate `mock_cli_comp` startup/`SIGTERM` PID-recording race in `components/greeter/bin/tycho-greeter-verify.sh` test 5a via atomic PID write + pre-write startup-delay regression guard and bounded `mock_session_cli` poll loop until `$mock_cli_comp_pid_file` is non-empty (or `--pid` exits) | `components/greeter/bin/tycho-greeter-verify.sh` | — |
+| 2 | **[USER] 5T** | `[USER]` | Operator final DE v1.0 release gate & `v1.0.0-rc1` tag: run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust`, validate `NovOS` `amd64`/`arm64` consumption, and cut `v1.0.0-rc1` after Phase 5B.2 review closes `BUG-0163`, `FEAT-0006`, and `TASK-0003` | `packaging/novos-manifest.toml`, `.tracker/` | `STEP 5S` |
 
 ### Completed
 
@@ -157,6 +155,10 @@
 | 112 | **STEP 5L** | `COMPLETED (2026-12-09)` | Harden `scripts/measure-baseline.sh` with malformed/missing `--meminfo` validation & expanded `--self-test` (`TASK-0035`), replace hardcoded `/srv/devshare/Project-Tycho` in `README.md` (`TASK-0045`), and document v1.0 components + resolved `TASK-0023`/`TASK-0024` decisions | `scripts/measure-baseline.sh`, `README.md` |
 | 113 | **STEP 5M** | `COMPLETED (2026-12-09)` | Add declarative `NovOS` `amd64`+`arm64` release manifest (`packaging/novos-manifest.toml` covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python `scripts/verify-release.sh` release gate (`FEAT-0006`, `TASK-0003`, `D5`) | `packaging/novos-manifest.toml`, `scripts/verify-release.sh` |
 | 114 | **[USER] 5N** | `COMPLETED (PARTIAL, 2026-12-09)` | Ran `rktb --path . push` (`FEAT-0029`/`0030`/`0031`) and captured raw stock COSMIC RAM/VRAM baseline (`TASK-0022`); final full `--check-rust` gate & `v1.0.0-rc1` tag carried to `[USER] 5R` after Phase 5B.1 fixes | `docs/baselines/phase0-ram-vram.md`, `.rocket/components/*.toml`, `.tracker/` |
+| 115 | **STEP 5O** | `COMPLETED (2026-12-09)` | Fix `BUG-0159`: ship POSIX `sh` Debian Chromium drop-in (`components/tui-suite/config/chromium-wayland.sh` exporting `CHROMIUM_FLAGS`), remap `chromium-flags.conf` -> `/etc/tycho/chromium-flags.conf` & map `chromium-wayland.sh` -> `/etc/chromium.d/tycho-wayland` in `packaging/novos-manifest.toml`, verify `sh -n` + `sh -eu` sourcing in `tycho-tui-suite-verify.sh`, and update `components/tui-suite/README.md` | `components/tui-suite/config/chromium-wayland.sh`, `components/tui-suite/bin/tycho-tui-suite-verify.sh`, `packaging/novos-manifest.toml`, `components/tui-suite/README.md` |
+| 116 | **STEP 5P** | `COMPLETED (2026-12-09)` | Fix `BUG-0160`: add `"fuse.portal"`, `"fuse.gvfsd-fuse"`, and `"nfsd"` to `is_virtual_filesystem` in `components/tycho-files/src/ops.rs` so live Wayland portal/GVFS/nfsd pseudo-mounts do not leak into `prioritize_mounts_for_ui`, with unit tests | `components/tycho-files/src/ops.rs` |
+| 117 | **STEP 5Q** | `COMPLETED (2026-12-09)` | Reconcile `docs/baselines/phase0-ram-vram.md` `## 1. Test Matrix` and `## 3. Takeaways & Budget Thresholds` from the committed `2026-12-09` stock COSMIC raw captures, removing stale `TBD`/`Deferred` placeholders while preserving `## 4. Raw Captures` verbatim | `docs/baselines/phase0-ram-vram.md` |
+| 118 | **[USER] 5R** | `COMPLETED (PARTIAL, 2026-12-09)` | Verified `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`; `--check-scripts` blocked on pre-existing `tycho-greeter-verify.sh` race (`BUG-0163`), so final release gate & `v1.0.0-rc1` tag carried to `[USER] 5T` after `STEP 5S` | `packaging/novos-manifest.toml`, `.tracker/` |
 
 ### Future phases
 
@@ -8148,3 +8150,64 @@ Halt immediately after POST_GATE exits 0 and report verification status.
   1. Run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` across all 13 Rust crates, 53 install assets, and 12 component verify scripts, plus `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`.
   2. Validate `packaging/novos-manifest.toml` consumption in `NovOS` (`amd64` + `arm64`), confirming `/etc/chromium.d/tycho-wayland` sources cleanly under Debian's `/usr/bin/chromium` wrapper.
   3. After Phase 5B.1 `phase-review` passes and closes `BUG-0159`, `BUG-0160`, `FEAT-0006`, and `TASK-0003`, cut the annotated release tag (`git tag -a v1.0.0-rc1 -m "Project-Tycho v1.0.0-rc1"`).
+
+---
+
+### STEP 5S: Eliminate `tycho-greeter-verify.sh` `mock_cli_comp` Startup/`SIGTERM` PID Race (`BUG-0163`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5S: Synchronize mock_session_cli with atomic mock_cli_comp PID recording in components/greeter/bin/tycho-greeter-verify.sh test 5a so --self-test and verify-release.sh --check-scripts pass deterministically
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/greeter/bin/tycho-greeter-verify.sh
+READ_ONLY_REFS:
+  - components/greeter/bin/tycho-greeter-session:65-85,154-177 (cleanup SIGTERM trap, COMPOSITOR_PID spawn, wait-ready --pid invocation)
+  - components/greeter/bin/tycho-greeter-verify.sh:220-302 (test 5a mock_cli_comp, mock_session_cli, and post-run assertions)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify components/greeter/bin/tycho-greeter-session or weaken any assertions across stages [1/7]–[7/7]. Do not introduce python/python3, eval, or real hostnames/usernames/IPs.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Eliminate the flaky startup/SIGTERM PID-recording race in `components/greeter/bin/tycho-greeter-verify.sh` test 5a (`BUG-0163`) so `components/greeter/bin/tycho-greeter-verify.sh --self-test` and `scripts/verify-release.sh --check-scripts` pass deterministically even when `mock_cli_comp` starts slightly after `mock_session_cli`.
+
+Contract & Behavior:
+  1. `components/greeter/bin/tycho-greeter-verify.sh` (test 5a, `mock_cli_comp` and `mock_session_cli`):
+     - In `mock_cli_comp`, pause briefly (`sleep 0.05`) before writing its PID to deterministically exercise the `BUG-0163` startup-order race, then write `$$` atomically into `$mock_cli_comp_pid_file` via `${mock_cli_comp_pid_file}.tmp` followed by `mv -f "${mock_cli_comp_pid_file}.tmp" "$mock_cli_comp_pid_file"` so observers never read a 0-byte or partially written PID file, before sleeping (`sleep 0.5`) and exiting `1`.
+     - In `mock_session_cli`, write `"$*"` to `$mock_cli_args_file` first, parse the `--pid <comp_pid>` argument from `"$@"`, and then wait in a bounded poll loop (up to 200 iterations of `sleep 0.01`, ~2s max) until `[[ -s "$mock_cli_comp_pid_file" ]]` succeeds or (when a numeric `comp_pid` was parsed) `! kill -0 "$comp_pid" 2>/dev/null`, before returning `exit 1`.
+     - Tighten the post-run PID-file check from `[[ -f "$mock_cli_comp_pid_file" ]]` to `[[ -s "$mock_cli_comp_pid_file" ]]` while preserving the exact `expected_mock_cli_args`, `mock_cli_regreet_marker`, `mock_cli_sock`, and `live_listener_pid` assertions unchanged.
+     - Preserve executable mode (`0755`) and zero-Python/zero-`eval` bash hygiene.
+
+Must still work:
+  - All 7 stages of `components/greeter/bin/tycho-greeter-verify.sh --self-test` (including test 4a–4d socket safety, test 5b real `tycho-session` `SO_PEERCRED` subtests when built, and stages 6–7 mock lifecycle & teardown).
+  - `components/greeter/bin/tycho-greeter-verify.sh --help` exits `0`; unknown flags exit `2`.
+  - No leaked temporary directories under `/tmp` or leftover `perl`/mock compositor background processes after `--self-test`.
+  - `scripts/verify-release.sh --check-manifest --check-scripts` exits `0`.
+
+Drops: none
+
+Tests:
+  - `greeter_verify_mock_cli_pid_sync_under_startup_delay`: run `components/greeter/bin/tycho-greeter-verify.sh --self-test` 5 consecutive times (with `mock_cli_comp` delaying `0.05s` before atomic PID file creation and `mock_session_cli` polling until `$mock_cli_comp_pid_file` is non-empty or `--pid` exits) plus `scripts/verify-release.sh --check-manifest --check-scripts` -> all 5 runs and the release script gate exit `0` with zero `FAIL: mock-cli compositor did not record its PID` errors.
+
+[POST_GATE]
+rktb --path . audit --strict && bash -n components/greeter/bin/tycho-greeter-verify.sh && grep -qE 'mock_cli_comp_pid_file.*\.tmp' components/greeter/bin/tycho-greeter-verify.sh && grep -qE '\[\[ -s "\$mock_cli_comp_pid_file" \]\]' components/greeter/bin/tycho-greeter-verify.sh && for i in 1 2 3 4 5; do components/greeter/bin/tycho-greeter-verify.sh --self-test || exit 1; done && scripts/verify-release.sh --check-manifest --check-scripts
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### [USER] 5T: Operator Final DE v1.0 Release Gate & `v1.0.0-rc1` Tag (`FEAT-0006`, `TASK-0003`)
+
+- **Owner:** Operator (requires full cross-crate Rust release verification, `NovOS` `amd64`/`arm64` build consumption check, and annotated git release tagging).
+- **Waits on:** `STEP 5S`.
+- **Actions:**
+  1. Run `scripts/verify-release.sh --check-manifest --check-scripts --check-rust` across all 13 Rust crates, 53 install assets, and 12 component verify scripts (`tycho-compositor` and `osd` `--all-features` tests already passed in `[USER] 5R`; re-run if desired).
+  2. Validate `packaging/novos-manifest.toml` consumption in `NovOS` (`amd64` + `arm64`), confirming `/etc/chromium.d/tycho-wayland` sources cleanly under Debian's `/usr/bin/chromium` wrapper.
+  3. After Phase 5B.2 `phase-review` passes and closes `BUG-0163`, `FEAT-0006`, and `TASK-0003`, cut the annotated release tag (`git tag -a v1.0.0-rc1 -m "Project-Tycho v1.0.0-rc1"`).
