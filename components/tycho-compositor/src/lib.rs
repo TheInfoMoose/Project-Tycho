@@ -19,7 +19,10 @@ pub use capture::ScreencopyManagerState;
 pub use drm_backend::{
     run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
 };
-pub use input::{CompositorAction, InputOutcome, InputRouter, ModifierState};
+pub use input::{
+    load_effective_keybinds, load_keybinds_file, load_keybinds_from_str, CompositorAction,
+    InputOutcome, InputRouter, KeybindConfig, KeybindConfigError, ModifierState,
+};
 pub use ipc::{
     send_ipc_request, CompositorStateSnapshot, IpcCommand, IpcError, IpcEvent, IpcPayload,
     IpcRequest, IpcResponse, IpcServer, OutputDisplayState, OutputInfo, TouchAction,

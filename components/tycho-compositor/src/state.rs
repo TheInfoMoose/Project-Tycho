@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -416,6 +417,16 @@ impl TychoCompositorState {
         let damage_tracker = OutputDamageTracker::from_output(&output);
         let workspaces =
             WorkspaceSet::new(width, height, OverflowPolicy::NextWorkspace, Vec::new());
+        let keybinds = match crate::input::load_effective_keybinds() {
+            Ok(config) => config,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "failed to load keybinds.toml; falling back to built-in defaults"
+                );
+                crate::input::KeybindConfig::default()
+            }
+        };
 
         Self {
             display_handle,
@@ -452,7 +463,7 @@ impl TychoCompositorState {
             damage_tracker,
             output,
             workspaces,
-            input_router: InputRouter::new(),
+            input_router: InputRouter::with_keybinds(keybinds),
             ipc_server,
             output_display: OutputDisplayState::default(),
             wayland_display: None,
@@ -1240,6 +1251,60 @@ impl TychoCompositorState {
         }
     }
 
+    /// Requests a graceful close for the window associated with `tile_id`
+    /// (`xdg_toplevel::send_close` for Wayland surfaces, `X11Surface::close` for
+    /// XWayland) without forcibly destroying client resources before the client unmaps.
+    pub fn close_window(&mut self, tile_id: TileId) -> bool {
+        let Some(window) = self.tile_to_window.get(&tile_id).cloned() else {
+            return false;
+        };
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.send_close();
+            let _ = self.display_handle.flush_clients();
+            return true;
+        }
+        #[cfg(feature = "xwayland")]
+        if let Some(x11) = window.x11_surface() {
+            let _ = x11.close();
+            return true;
+        }
+        false
+    }
+
+    fn spawn_detached_command(&self, program: &str, args: &[String]) {
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(wayland_display) = self.wayland_display.as_deref() {
+            cmd.env("WAYLAND_DISPLAY", wayland_display);
+        }
+        if let Some(ipc) = self.ipc_server.as_ref() {
+            cmd.env(crate::ipc::IPC_SOCKET_ENV, ipc.socket_path());
+        }
+        if let Some(x11_display) = self.xwayland_display() {
+            cmd.env("DISPLAY", format!(":{x11_display}"));
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                let _ = std::thread::Builder::new()
+                    .name("tycho-reap".to_string())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    });
+            }
+            Err(err) => {
+                tracing::warn!(
+                    program = %program,
+                    args = ?args,
+                    error = %err,
+                    "failed to spawn keybind command"
+                );
+            }
+        }
+    }
+
     /// Dispatches a unified [`CompositorAction`] from keyboard input (`winit` / `drm`)
     /// or IPC, immediately committing instant-snap window geometry and broadcasting
     /// [`IpcEvent::WorkspaceChanged`] / [`IpcEvent::FocusChanged`] to subscribers.
@@ -1277,6 +1342,28 @@ impl TychoCompositorState {
                 .workspaces
                 .apply_zone_preset(preset)
                 .unwrap_or_default(),
+            CompositorAction::FocusNext { reverse } => {
+                let _ = self.workspaces.focus_next(reverse);
+                Vec::new()
+            }
+            CompositorAction::FocusDirection(direction) => {
+                let _ = self.workspaces.focus_direction(direction);
+                Vec::new()
+            }
+            CompositorAction::CloseFocused => {
+                if let Some(tile_id) = self.workspaces.focused_window() {
+                    let _ = self.close_window(tile_id);
+                }
+                return Vec::new();
+            }
+            CompositorAction::MoveToWorkspace(target_ws) => self
+                .workspaces
+                .move_active_to_workspace(target_ws)
+                .unwrap_or_default(),
+            CompositorAction::SpawnCommand { program, args } => {
+                self.spawn_detached_command(&program, &args);
+                return Vec::new();
+            }
             CompositorAction::ExitSession => {
                 self.running = false;
                 return Vec::new();
@@ -1290,6 +1377,17 @@ impl TychoCompositorState {
         }
         if active_workspace != prev_workspace || focus_changed || !commits.is_empty() {
             self.on_demand_layer_focus = None;
+        }
+        if focus_changed {
+            if let Some(tile_id) = self.workspaces.focused_window() {
+                if matches!(
+                    self.workspaces.window_mode(tile_id),
+                    Some(WindowMode::Floating(_))
+                ) {
+                    self.floating_z_order.retain(|&id| id != tile_id);
+                    self.floating_z_order.push(tile_id);
+                }
+            }
         }
 
         for &(tile_id, _, rect) in &commits {
@@ -1321,7 +1419,22 @@ impl TychoCompositorState {
         pressed: bool,
         modifiers: ModifierState,
     ) -> Vec<(TileId, u32, PixelRect)> {
-        let outcome = self.input_router.handle_key(keysym, pressed, modifiers);
+        self.handle_key_event_with_raw(keysym, None, pressed, modifiers)
+    }
+
+    /// Feeds a key event (with optional unmodified/raw keysym fallback) through
+    /// [`InputRouter`], broadcasts any modifier lock event, and immediately
+    /// executes any resulting [`CompositorAction`].
+    pub fn handle_key_event_with_raw(
+        &mut self,
+        keysym: Keysym,
+        raw_keysym: Option<Keysym>,
+        pressed: bool,
+        modifiers: ModifierState,
+    ) -> Vec<(TileId, u32, PixelRect)> {
+        let outcome = self
+            .input_router
+            .handle_key_with_raw(keysym, raw_keysym, pressed, modifiers);
         if let Some(ipc_event) = outcome.ipc_event {
             self.broadcast_ipc_event(&ipc_event);
         }
@@ -1371,10 +1484,13 @@ impl TychoCompositorState {
                     }
                     return FilterResult::Forward;
                 }
-                let outcome =
-                    state
-                        .input_router
-                        .handle_key(handle.modified_sym(), pressed, mod_state);
+                let raw_sym = handle.raw_syms().first().copied();
+                let outcome = state.input_router.handle_key_with_raw(
+                    handle.modified_sym(),
+                    raw_sym,
+                    pressed,
+                    mod_state,
+                );
                 if let Some(ipc_event) = outcome.ipc_event {
                     state.broadcast_ipc_event(&ipc_event);
                 }
@@ -2159,13 +2275,14 @@ impl TychoCompositorState {
 
         let prev_workspace = self.workspaces.active_workspace();
         let prev_focused = self.workspaces.focused_window();
-        let before_windows: Vec<(TileId, Option<PixelRect>, Option<WindowMode>)> = self
+        let before_windows: Vec<_> = self
             .tile_to_window
             .keys()
             .copied()
             .map(|id| {
                 (
                     id,
+                    self.workspaces.window_workspace(id),
                     self.workspaces.window_rect(id),
                     self.workspaces.window_mode(id),
                 )
@@ -2220,6 +2337,7 @@ impl TychoCompositorState {
             ipc.broadcast_event(&IpcEvent::OutputsChanged);
         }
         let focus_requested = ipc.take_focus_window_requested();
+        let close_windows = ipc.take_pending_close_windows();
         let touch_actions = ipc.take_pending_touch_actions();
         self.ipc_server = Some(ipc);
         if display_policy_changed || tearing_active_changed {
@@ -2227,10 +2345,11 @@ impl TychoCompositorState {
         }
 
         let mut geometry_changed = false;
-        for (tile_id, prev_rect, prev_mode) in before_windows {
+        for (tile_id, prev_ws, prev_rect, prev_mode) in before_windows {
+            let current_ws = self.workspaces.window_workspace(tile_id);
             let current_rect = self.workspaces.window_rect(tile_id);
             let current_mode = self.workspaces.window_mode(tile_id);
-            if current_rect != prev_rect || current_mode != prev_mode {
+            if current_ws != prev_ws || current_rect != prev_rect || current_mode != prev_mode {
                 if let Some(rect) = current_rect {
                     self.apply_window_rect(tile_id, rect);
                     geometry_changed = true;
@@ -2267,6 +2386,10 @@ impl TychoCompositorState {
         if geometry_changed || workspace_changed || focus_changed || focus_requested {
             self.refresh_keyboard_focus();
             self.request_redraw();
+        }
+
+        for tile_id in close_windows {
+            let _ = self.close_window(tile_id);
         }
 
         for action in touch_actions {
@@ -7737,6 +7860,253 @@ mod tests {
         drop(cursor_buf);
         drop(main_buf);
         drop(pool);
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keyboard_focus_move_to_workspace_and_close_toplevel_roundtrip() {
+        use smithay::input::keyboard::keysyms;
+        use wayland_client::protocol::{wl_compositor, wl_registry, wl_surface};
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        #[derive(Default)]
+        struct TwoToplevelClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            configured_count: usize,
+            closed_windows: Vec<u32>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for TwoToplevelClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(6), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for TwoToplevelClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for TwoToplevelClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for TwoToplevelClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, u32> for TwoToplevelClient {
+            fn event(
+                state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &u32,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                    state.configured_count += 1;
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, u32> for TwoToplevelClient {
+            fn event(
+                state: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                event: xdg_toplevel::Event,
+                tag: &u32,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_toplevel::Event::Close = event {
+                    state.closed_windows.push(*tag);
+                }
+            }
+        }
+
+        let pump = |bootstrap: &mut HeadlessBootstrap,
+                    conn: &Connection,
+                    eq: &mut EventQueue<TwoToplevelClient>,
+                    client: &mut TwoToplevelClient| {
+            for _ in 0..8 {
+                let _ = conn.flush();
+                let _ = bootstrap
+                    .event_loop
+                    .dispatch(Some(Duration::from_millis(5)), &mut bootstrap.state);
+                let _ = bootstrap.state.display_handle.flush_clients();
+                if let Some(guard) = eq.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = eq.dispatch_pending(client);
+            }
+        };
+
+        let _env_guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = unique_temp_dir("keyboard-wm-roundtrip");
+        fs::create_dir_all(&dir).expect("failed to create temp dir");
+
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let init_result =
+            init_headless_compositor(DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT, ipc_path);
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = init_result.expect("init_headless_compositor should succeed");
+
+        let stream = UnixStream::connect(dir.join(&bootstrap.wayland_socket_name))
+            .expect("failed to connect to headless Wayland socket");
+        stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let conn = Connection::from_socket(stream).expect("failed to construct Connection");
+        let mut event_queue: EventQueue<TwoToplevelClient> = conn.new_event_queue();
+        let qh = event_queue.handle();
+        let mut client = TwoToplevelClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base bound");
+
+        // Map first toplevel (lands on the left, TileId(1)).
+        let s1 = compositor.create_surface(&qh, ());
+        let xdg1 = wm_base.get_xdg_surface(&s1, &qh, 1);
+        let top1 = xdg1.get_toplevel(&qh, 1);
+        s1.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        // Map second toplevel (lands to the right of TileId(1), TileId(2), focused).
+        let s2 = compositor.create_surface(&qh, ());
+        let xdg2 = wm_base.get_xdg_surface(&s2, &qh, 2);
+        let top2 = xdg2.get_toplevel(&qh, 2);
+        s2.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        assert_eq!(bootstrap.state.workspaces.focused_window(), Some(TileId(2)));
+
+        let meta = ModifierState {
+            logo: true,
+            ..ModifierState::default()
+        };
+        let meta_shift = ModifierState {
+            logo: true,
+            shift: true,
+            ..ModifierState::default()
+        };
+
+        // Cycle focus with Meta+Tab -> TileId(1).
+        bootstrap
+            .state
+            .handle_key_event(Keysym::new(keysyms::KEY_Tab), true, meta);
+        assert_eq!(bootstrap.state.workspaces.focused_window(), Some(TileId(1)));
+
+        // Directional focus right with Meta+L -> TileId(2), then left with Meta+H -> TileId(1).
+        bootstrap
+            .state
+            .handle_key_event(Keysym::new(keysyms::KEY_l), true, meta);
+        assert_eq!(bootstrap.state.workspaces.focused_window(), Some(TileId(2)));
+        bootstrap
+            .state
+            .handle_key_event(Keysym::new(keysyms::KEY_h), true, meta);
+        assert_eq!(bootstrap.state.workspaces.focused_window(), Some(TileId(1)));
+
+        // Trigger Meta+Q (CloseFocused) -> client receives xdg_toplevel::Event::Close for window 1.
+        bootstrap
+            .state
+            .handle_key_event(Keysym::new(keysyms::KEY_q), true, meta);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert_eq!(
+            client.closed_windows,
+            vec![1],
+            "focused xdg_toplevel must receive Close event on Meta+Q"
+        );
+
+        // Client honors Close by destroying window 1; focus falls back to TileId(2).
+        top1.destroy();
+        xdg1.destroy();
+        s1.destroy();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert_eq!(bootstrap.state.workspaces.focused_window(), Some(TileId(2)));
+
+        // Move remaining window (TileId(2)) to workspace 2 via Meta+Shift+2 (KEY_at with raw KEY_2).
+        bootstrap.state.handle_key_event_with_raw(
+            Keysym::new(keysyms::KEY_at),
+            Some(Keysym::new(keysyms::KEY_2)),
+            true,
+            meta_shift,
+        );
+        assert_eq!(bootstrap.state.workspaces.active_workspace(), 1);
+        assert_eq!(
+            bootstrap.state.workspaces.window_workspace(TileId(2)),
+            Some(2)
+        );
+        assert_eq!(bootstrap.state.workspaces.focused_window(), None);
+
+        top2.destroy();
+        xdg2.destroy();
+        s2.destroy();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
         drop(bootstrap);
         let _ = fs::remove_dir_all(&dir);
     }

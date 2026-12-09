@@ -52,6 +52,8 @@ pub enum BridgeError {
     NoActiveWindow,
     #[error("window {0} is not floating")]
     NotFloating(u64),
+    #[error("window {0} is fullscreen")]
+    WindowFullscreen(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -577,6 +579,9 @@ impl WorkspaceSet {
         direction: Direction,
     ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
         let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
+        if matches!(self.window_mode(id), Some(WindowMode::Fullscreen { .. })) {
+            return Err(BridgeError::WindowFullscreen(id.0));
+        }
         let ws_idx = self.active_workspace;
         let ws = self
             .workspaces
@@ -593,6 +598,9 @@ impl WorkspaceSet {
         direction: Direction,
     ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
         let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
+        if matches!(self.window_mode(id), Some(WindowMode::Fullscreen { .. })) {
+            return Err(BridgeError::WindowFullscreen(id.0));
+        }
         let ws_idx = self.active_workspace;
         let ws = self
             .workspaces
@@ -609,6 +617,9 @@ impl WorkspaceSet {
         direction: Direction,
     ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
         let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
+        if matches!(self.window_mode(id), Some(WindowMode::Fullscreen { .. })) {
+            return Err(BridgeError::WindowFullscreen(id.0));
+        }
         let ws_idx = self.active_workspace;
         let ws = self
             .workspaces
@@ -619,6 +630,300 @@ impl WorkspaceSet {
         Ok(self.commits_from_moves(ws_idx, &moves))
     }
 
+    /// Cycles focus across the active workspace's windows (tiled windows in reading
+    /// order followed by floating windows in deterministic order).
+    pub fn focus_next(&mut self, reverse: bool) -> Option<TileId> {
+        let ws = self.workspaces.get_mut(&self.active_workspace)?;
+        if ws.floating.is_empty() {
+            let next = ws.layout.focus_next(ws.focused, reverse);
+            ws.focused = next;
+            return next;
+        }
+
+        let mut tiled: Vec<&Tile> = ws.layout.tiles().iter().collect();
+        tiled.sort_by_key(|t| (std::cmp::Reverse(t.rect.y1), t.rect.x0, t.id));
+
+        let mut ordered: Vec<TileId> = tiled.into_iter().map(|t| t.id).collect();
+        ordered.extend(ws.floating.iter().map(|fw| fw.id));
+
+        if ordered.is_empty() {
+            ws.focused = None;
+            return None;
+        }
+
+        let pos = ws
+            .focused
+            .and_then(|id| ordered.iter().position(|&tid| tid == id));
+        let next_idx = match pos {
+            None => {
+                if reverse {
+                    ordered.len() - 1
+                } else {
+                    0
+                }
+            }
+            Some(idx) => {
+                if reverse {
+                    if idx == 0 {
+                        ordered.len() - 1
+                    } else {
+                        idx - 1
+                    }
+                } else {
+                    (idx + 1) % ordered.len()
+                }
+            }
+        };
+
+        let next = ordered[next_idx];
+        ws.focused = Some(next);
+        Some(next)
+    }
+
+    /// Resolves directional focus from the active focused window (`Layout::focus_direction`
+    /// for tiled windows; pixel-center directional nearest-neighbor across active-workspace
+    /// windows when floating).
+    pub fn focus_direction(&mut self, direction: Direction) -> Result<Option<TileId>, BridgeError> {
+        let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
+        let ws_idx = self.active_workspace;
+
+        let is_in_layout = self
+            .workspaces
+            .get(&ws_idx)
+            .is_some_and(|ws| ws.layout.tile(id).is_some());
+
+        if is_in_layout {
+            let ws = self
+                .workspaces
+                .get_mut(&ws_idx)
+                .ok_or(BridgeError::InvalidWorkspace(ws_idx))?;
+            let next = ws.layout.focus_direction(id, direction)?;
+            if let Some(next_id) = next {
+                ws.focused = Some(next_id);
+            }
+            return Ok(next);
+        }
+
+        let ws = self
+            .workspaces
+            .get(&ws_idx)
+            .ok_or(BridgeError::InvalidWorkspace(ws_idx))?;
+        let mut rects: Vec<(TileId, PixelRect)> = ws
+            .layout
+            .tiles()
+            .iter()
+            .map(|t| (t.id, self.rect_to_pixels(&ws.layout, t.rect)))
+            .collect();
+        rects.extend(ws.floating.iter().map(|fw| (fw.id, fw.rect)));
+
+        let Some(&(_, from_rect)) = rects.iter().find(|&&(tid, _)| tid == id) else {
+            return Err(BridgeError::WindowNotFound(id.0));
+        };
+
+        let a_cx = i64::from(from_rect.x) * 2 + i64::from(from_rect.width);
+        let a_cy = i64::from(from_rect.y) * 2 + i64::from(from_rect.height);
+
+        let best = rects
+            .iter()
+            .filter(|&&(tid, _)| tid != id)
+            .filter_map(|&(tid, rect)| {
+                let c_cx = i64::from(rect.x) * 2 + i64::from(rect.width);
+                let c_cy = i64::from(rect.y) * 2 + i64::from(rect.height);
+                let (primary, orth) = match direction {
+                    Direction::Right if c_cx > a_cx => (c_cx - a_cx, (c_cy - a_cy).abs()),
+                    Direction::Left if c_cx < a_cx => (a_cx - c_cx, (c_cy - a_cy).abs()),
+                    Direction::Up if c_cy < a_cy => (a_cy - c_cy, (c_cx - a_cx).abs()),
+                    Direction::Down if c_cy > a_cy => (c_cy - a_cy, (c_cx - a_cx).abs()),
+                    _ => return None,
+                };
+                let dist_sq = primary
+                    .saturating_mul(primary)
+                    .saturating_add(orth.saturating_mul(orth));
+                Some(((dist_sq, primary, orth, tid), tid))
+            })
+            .min_by_key(|&(rank, _)| rank)
+            .map(|(_, tid)| tid);
+
+        if let Some(next_id) = best {
+            if let Some(ws_mut) = self.workspaces.get_mut(&ws_idx) {
+                ws_mut.focused = Some(next_id);
+            }
+        }
+        Ok(best)
+    }
+
+    /// Moves `id` to 1-based workspace `target_ws` without switching `active_workspace`,
+    /// preserving its presentation mode (falling back to centered floating if tiled
+    /// placement returns `NoFit` on the target workspace).
+    pub fn move_window_to_workspace(
+        &mut self,
+        id: TileId,
+        target_ws: u32,
+    ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
+        if target_ws == 0 {
+            return Err(BridgeError::InvalidWorkspace(0));
+        }
+        let record = self
+            .windows
+            .get(&id)
+            .cloned()
+            .ok_or(BridgeError::WindowNotFound(id.0))?;
+        if record.workspace == target_ws {
+            return Ok(Vec::new());
+        }
+
+        if let Some(src_ws) = self.workspaces.get_mut(&record.workspace) {
+            if let Ok(next_layout) = src_ws.layout.remove(id) {
+                src_ws.layout = next_layout;
+            }
+            src_ws.floating.retain(|w| w.id != id);
+            if src_ws.focused == Some(id) {
+                src_ws.focused = src_ws
+                    .layout
+                    .tiles()
+                    .last()
+                    .map(|t| t.id)
+                    .or_else(|| src_ws.floating.last().map(|w| w.id));
+            }
+        }
+
+        self.ensure_workspace(target_ws);
+
+        match record.mode {
+            WindowMode::Tiled => {
+                let place_result = {
+                    let dst_ws = self
+                        .workspaces
+                        .get_mut(&target_ws)
+                        .ok_or(BridgeError::InvalidWorkspace(target_ws))?;
+                    dst_ws.layout.place(id)
+                };
+                match place_result {
+                    Ok((next_layout, moves)) => {
+                        if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                            dst_ws.layout = next_layout;
+                            dst_ws.focused = Some(id);
+                        }
+                        if let Some(entry) = self.windows.get_mut(&id) {
+                            entry.workspace = target_ws;
+                            entry.mode = WindowMode::Tiled;
+                        }
+                        Ok(self.commits_from_moves(target_ws, &moves))
+                    }
+                    Err(LayoutError::NoFit) => {
+                        let centered = self.centered_floating_rect();
+                        if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                            dst_ws.floating.push(FloatingWindow {
+                                id,
+                                rect: centered,
+                                group: None,
+                            });
+                            dst_ws.focused = Some(id);
+                        }
+                        if let Some(entry) = self.windows.get_mut(&id) {
+                            entry.workspace = target_ws;
+                            entry.mode = WindowMode::Floating(centered);
+                        }
+                        Ok(vec![(id, target_ws, centered)])
+                    }
+                    Err(other) => Err(BridgeError::Layout(other)),
+                }
+            }
+            WindowMode::Floating(rect) => {
+                let clamped = self.clamp_rect_to_usable(rect);
+                if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                    dst_ws.floating.push(FloatingWindow {
+                        id,
+                        rect: clamped,
+                        group: None,
+                    });
+                    dst_ws.focused = Some(id);
+                }
+                if let Some(entry) = self.windows.get_mut(&id) {
+                    entry.workspace = target_ws;
+                    entry.mode = WindowMode::Floating(clamped);
+                }
+                Ok(vec![(id, target_ws, clamped)])
+            }
+            WindowMode::Fullscreen { restore } => match restore {
+                SavedMode::Tiled => {
+                    let place_result = {
+                        let dst_ws = self
+                            .workspaces
+                            .get_mut(&target_ws)
+                            .ok_or(BridgeError::InvalidWorkspace(target_ws))?;
+                        dst_ws.layout.place(id)
+                    };
+                    match place_result {
+                        Ok((next_layout, moves)) => {
+                            if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                                dst_ws.layout = next_layout;
+                                dst_ws.focused = Some(id);
+                            }
+                            if let Some(entry) = self.windows.get_mut(&id) {
+                                entry.workspace = target_ws;
+                                entry.mode = WindowMode::Fullscreen {
+                                    restore: SavedMode::Tiled,
+                                };
+                            }
+                            Ok(self.commits_from_moves(target_ws, &moves))
+                        }
+                        Err(LayoutError::NoFit) => {
+                            let centered = self.centered_floating_rect();
+                            if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                                dst_ws.floating.push(FloatingWindow {
+                                    id,
+                                    rect: centered,
+                                    group: None,
+                                });
+                                dst_ws.focused = Some(id);
+                            }
+                            if let Some(entry) = self.windows.get_mut(&id) {
+                                entry.workspace = target_ws;
+                                entry.mode = WindowMode::Fullscreen {
+                                    restore: SavedMode::Floating(centered),
+                                };
+                            }
+                            Ok(vec![(id, target_ws, self.full_output_rect())])
+                        }
+                        Err(other) => Err(BridgeError::Layout(other)),
+                    }
+                }
+                SavedMode::Floating(rect) => {
+                    let clamped = self.clamp_rect_to_usable(rect);
+                    if let Some(dst_ws) = self.workspaces.get_mut(&target_ws) {
+                        dst_ws.floating.push(FloatingWindow {
+                            id,
+                            rect: clamped,
+                            group: None,
+                        });
+                        dst_ws.focused = Some(id);
+                    }
+                    if let Some(entry) = self.windows.get_mut(&id) {
+                        entry.workspace = target_ws;
+                        entry.mode = WindowMode::Fullscreen {
+                            restore: SavedMode::Floating(clamped),
+                        };
+                    }
+                    Ok(vec![(id, target_ws, self.full_output_rect())])
+                }
+            },
+        }
+    }
+
+    /// Moves the focused window on the active workspace to `target_ws` without
+    /// switching `active_workspace`.
+    pub fn move_active_to_workspace(
+        &mut self,
+        target_ws: u32,
+    ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
+        if target_ws == 0 {
+            return Err(BridgeError::InvalidWorkspace(0));
+        }
+        let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
+        self.move_window_to_workspace(id, target_ws)
+    }
+
     /// Applies a full-height [`ZonePreset`] to the tiled windows on the active workspace.
     pub fn apply_zone_preset(
         &mut self,
@@ -626,7 +931,7 @@ impl WorkspaceSet {
     ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
         let ws_idx = self.active_workspace;
         let profile = self.aspect_profile();
-        let zone_rects = preset.rects();
+        let zone_rects = preset.rects_for_profile(profile);
 
         let ws = self
             .workspaces
@@ -650,7 +955,6 @@ impl WorkspaceSet {
         ws.layout = next_layout;
 
         let overflow_ids: Vec<TileId> = existing_ids.into_iter().skip(zone_rects.len()).collect();
-        let mut commits = self.workspace_commits(ws_idx);
         for overflow_id in overflow_ids {
             let centered = self.centered_floating_rect();
             if let Some(ws) = self.workspaces.get_mut(&ws_idx) {
@@ -661,12 +965,19 @@ impl WorkspaceSet {
                 });
             }
             if let Some(entry) = self.windows.get_mut(&overflow_id) {
-                entry.mode = WindowMode::Floating(centered);
+                entry.mode = match entry.mode {
+                    WindowMode::Fullscreen {
+                        restore: SavedMode::Tiled,
+                    } => WindowMode::Fullscreen {
+                        restore: SavedMode::Floating(centered),
+                    },
+                    WindowMode::Fullscreen { restore } => WindowMode::Fullscreen { restore },
+                    _ => WindowMode::Floating(centered),
+                };
             }
-            commits.push((overflow_id, ws_idx, centered));
         }
 
-        Ok(commits)
+        Ok(self.workspace_commits(ws_idx))
     }
 
     /// Updates a floating window's pixel geometry directly, clamping width and height to `>= 1`.
@@ -942,6 +1253,21 @@ impl WorkspaceSet {
                 );
                 vec![(id, preferred_ws, centered)]
             }
+        }
+    }
+
+    fn clamp_rect_to_usable(&self, rect: PixelRect) -> PixelRect {
+        let usable_w = self.usable_width.max(1);
+        let usable_h = self.usable_height.max(1);
+        let width = rect.width.max(1).min(usable_w);
+        let height = rect.height.max(1).min(usable_h);
+        let max_x = self.usable_x + (usable_w.saturating_sub(width)) as i32;
+        let max_y = self.usable_y + (usable_h.saturating_sub(height)) as i32;
+        PixelRect {
+            x: rect.x.clamp(self.usable_x, max_x),
+            y: rect.y.clamp(self.usable_y, max_y),
+            width,
+            height,
         }
     }
 
@@ -1235,5 +1561,65 @@ mod tests {
         set.switch_workspace(2).expect("switch_workspace(2) failed");
         set.switch_workspace(1).expect("switch_workspace(1) failed");
         assert_eq!(set.window_rect(id), Some(expected));
+    }
+
+    #[test]
+    fn fullscreen_window_blocks_tiled_mutations_and_16x9_zone_preset_succeeds() {
+        let mut set = WorkspaceSet::new(1920, 1080, OverflowPolicy::NextWorkspace, Vec::new());
+        assert_eq!(set.aspect_profile(), AspectProfile::Standard16x9);
+
+        set.map_window(TileId(1), "org.example.One", None);
+        set.map_window(TileId(2), "org.example.Two", None);
+        set.map_window(TileId(3), "org.example.Three", None);
+
+        // Cockpit on 16:9 (6x6) assigns 3 zones without InvalidRect.
+        let cockpit_commits = set
+            .apply_zone_preset(ZonePreset::Cockpit)
+            .expect("16:9 Cockpit preset must succeed");
+        assert_eq!(cockpit_commits.len(), 3);
+
+        // Set window 3 fullscreen, then apply Dual16x9 (2 zones) so window 3 overflows:
+        // it must stay fullscreen with restore updated to SavedMode::Floating(_).
+        assert_eq!(set.focused_window(), Some(TileId(3)));
+        set.toggle_fullscreen_active()
+            .expect("toggle_fullscreen_active failed");
+        let dual_commits = set
+            .apply_zone_preset(ZonePreset::Dual16x9)
+            .expect("16:9 Dual16x9 preset must succeed");
+        assert_eq!(dual_commits.len(), 3);
+        assert!(matches!(
+            set.window_mode(TileId(3)),
+            Some(WindowMode::Fullscreen {
+                restore: SavedMode::Floating(_)
+            })
+        ));
+        assert_eq!(set.window_rect(TileId(3)), Some(set.full_output_rect()));
+
+        // Focus a tiled window, enter fullscreen, and verify tiled mutations are blocked
+        // without mutating background tiles.
+        assert!(set.focus_window(TileId(1)));
+        let rect1_before = set.window_rect(TileId(1)).expect("rect1 missing");
+        let rect2_before = set.window_rect(TileId(2)).expect("rect2 missing");
+        set.toggle_fullscreen_active()
+            .expect("toggle_fullscreen_active on TileId(1) failed");
+
+        assert_eq!(
+            set.resize_active(Edge::Right, Direction::Right),
+            Err(BridgeError::WindowFullscreen(1))
+        );
+        assert_eq!(
+            set.move_active(Direction::Right),
+            Err(BridgeError::WindowFullscreen(1))
+        );
+        assert_eq!(
+            set.edge_jump_active(Direction::Right),
+            Err(BridgeError::WindowFullscreen(1))
+        );
+
+        // Exit fullscreen and verify both tiled windows kept their original geometry.
+        set.toggle_fullscreen_active()
+            .expect("exit fullscreen failed");
+        assert_eq!(set.window_rect(TileId(1)), Some(rect1_before));
+        assert_eq!(set.window_rect(TileId(2)), Some(rect2_before));
     }
 }

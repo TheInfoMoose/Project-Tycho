@@ -68,6 +68,18 @@ pub enum IpcCommand {
     FocusWindow {
         window_id: u64,
     },
+    CloseWindow {
+        window_id: Option<u64>,
+    },
+    FocusDirection {
+        direction: Direction,
+    },
+    FocusNext {
+        reverse: bool,
+    },
+    MoveActiveToWorkspace {
+        index: u32,
+    },
     ResizeActive {
         edge: Edge,
         direction: Direction,
@@ -254,6 +266,7 @@ pub struct IpcServer {
     locked: bool,
     wayland_display: Option<String>,
     focus_window_requested: bool,
+    pending_close_windows: Vec<TileId>,
     pending_touch_actions: Vec<TouchAction>,
     output_display: OutputDisplayState,
 }
@@ -304,6 +317,7 @@ impl IpcServer {
             locked: false,
             wayland_display: None,
             focus_window_requested: false,
+            pending_close_windows: Vec::new(),
             pending_touch_actions: Vec::new(),
             output_display: OutputDisplayState::default(),
         })
@@ -341,6 +355,12 @@ impl IpcServer {
     /// during the last poll, even when the target window was already focused.
     pub fn take_focus_window_requested(&mut self) -> bool {
         std::mem::take(&mut self.focus_window_requested)
+    }
+
+    /// Drains any [`TileId`] close requests accepted via [`IpcCommand::CloseWindow`]
+    /// during the last poll.
+    pub fn take_pending_close_windows(&mut self) -> Vec<TileId> {
+        std::mem::take(&mut self.pending_close_windows)
     }
 
     /// Drains any [`TouchAction`]s accepted via [`IpcCommand::InjectTouch`] during
@@ -547,6 +567,10 @@ impl IpcServer {
                 request.command,
                 IpcCommand::SwitchWorkspace { .. }
                     | IpcCommand::FocusWindow { .. }
+                    | IpcCommand::CloseWindow { .. }
+                    | IpcCommand::FocusDirection { .. }
+                    | IpcCommand::FocusNext { .. }
+                    | IpcCommand::MoveActiveToWorkspace { .. }
                     | IpcCommand::ResizeActive { .. }
                     | IpcCommand::MoveActive { .. }
                     | IpcCommand::EdgeJumpActive { .. }
@@ -690,6 +714,102 @@ impl IpcServer {
                     events,
                     false,
                 )
+            }
+            IpcCommand::CloseWindow { window_id } => {
+                let target = match window_id {
+                    Some(id) => {
+                        let tile_id = TileId(id);
+                        if workspaces.window_workspace(tile_id).is_none() {
+                            return (
+                                bridge_error_response(BridgeError::WindowNotFound(id)),
+                                Vec::new(),
+                                false,
+                            );
+                        }
+                        tile_id
+                    }
+                    None => match workspaces.focused_window() {
+                        Some(tile_id) => tile_id,
+                        None => {
+                            return (
+                                bridge_error_response(BridgeError::NoActiveWindow),
+                                Vec::new(),
+                                false,
+                            );
+                        }
+                    },
+                };
+                self.pending_close_windows.push(target);
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    Vec::new(),
+                    false,
+                )
+            }
+            IpcCommand::FocusDirection { direction } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.focus_direction(direction) {
+                    Ok(Some(_)) => {
+                        self.focus_window_requested = true;
+                        let events = mutation_events(workspaces, prev_workspace, prev_focused, &[]);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::Ack,
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Ok(None) => (
+                        IpcResponse::Ok {
+                            version: IPC_PROTOCOL_VERSION,
+                            payload: IpcPayload::Ack,
+                        },
+                        Vec::new(),
+                        false,
+                    ),
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
+            }
+            IpcCommand::FocusNext { reverse } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                if workspaces.focus_next(reverse).is_some() {
+                    self.focus_window_requested = true;
+                }
+                let events = mutation_events(workspaces, prev_workspace, prev_focused, &[]);
+                (
+                    IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    },
+                    events,
+                    false,
+                )
+            }
+            IpcCommand::MoveActiveToWorkspace { index } => {
+                let prev_workspace = workspaces.active_workspace();
+                let prev_focused = workspaces.focused_window();
+                match workspaces.move_active_to_workspace(index) {
+                    Ok(commits) => {
+                        let events =
+                            mutation_events(workspaces, prev_workspace, prev_focused, &commits);
+                        (
+                            IpcResponse::Ok {
+                                version: IPC_PROTOCOL_VERSION,
+                                payload: IpcPayload::GeometryCommits(commits),
+                            },
+                            events,
+                            false,
+                        )
+                    }
+                    Err(err) => (bridge_error_response(err), Vec::new(), false),
+                }
             }
             IpcCommand::ResizeActive { edge, direction } => {
                 let prev_workspace = workspaces.active_workspace();
@@ -1002,9 +1122,13 @@ fn enqueue_json_line<T: Serialize>(
 }
 
 fn bridge_error_response(err: BridgeError) -> IpcResponse {
+    let code = match &err {
+        BridgeError::WindowFullscreen(_) => "window_fullscreen",
+        _ => "layout_error",
+    };
     IpcResponse::Error {
         version: IPC_PROTOCOL_VERSION,
-        code: "layout_error".to_string(),
+        code: code.to_string(),
         message: err.to_string(),
     }
 }
