@@ -1,0 +1,28 @@
+[scope]
+id = "bar"
+target = "crates/bar"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0129"
+title = "bar: launch_quick_action drops Child handles without reaping (zombie process leak)"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:01:08Z"
+
+[[items.bugs]]
+id = "BUG-0130"
+title = "bar: unbounded Command::output() in SystemBarBackend can permanently wedge refresh_in_flight"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:01:08Z"
+
+[[items.bugs]]
+id = "BUG-0133"
+title = "bar: 2s periodic refresh destroys and recreates all workspace and tray buttons unconditionally"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:01:10Z"

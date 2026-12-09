@@ -8,8 +8,33 @@ tech_stack = [
 description = "Thin ratatui status bar showing workspace state, active window, system telemetry, and clickable popover triggers."
 bound_component = "bar"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0117"
+title = "bar: SNI host never registers itself (IsStatusNotifierHostRegistered stays false)"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T02:00:19Z"
+
+[[items.bugs]]
+id = "BUG-0118"
+title = "bar: SNI items never fetch D-Bus metadata, tray buttons lack click handler, and NameOwnerChanged omits unregister signal"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T02:00:20Z"
+
+[[items.bugs]]
+id = "BUG-0120"
+title = "bar: live UI hardcodes WIDE_BAR_WIDTH_PX (1920) and duplicates BT label next to bluetooth_btn"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:00:22Z"
+
+[[items.bugs]]
+id = "BUG-0121"
+title = "bar: invalid strftime clock_format passes BarConfig::validate and panics at runtime"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:00:22Z"
 
 [[items.features]]
 id = "FEAT-0002"

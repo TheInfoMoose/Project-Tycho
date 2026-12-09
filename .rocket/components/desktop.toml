@@ -27,7 +27,7 @@ external_id = "FEAT-0006"
 
 [[external_tasks]]
 external_id = "STEPS-desktop"
-title = "Completed 66 implementation steps"
+title = "Completed 72 implementation steps"
 status = "complete"
 
 [[external_tasks]]

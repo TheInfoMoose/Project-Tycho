@@ -1,0 +1,14 @@
+[scope]
+id = "launcher"
+target = "crates/launcher"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0132"
+title = "launcher: Spotlight File Manager builtin unconditionally wraps file_manager slot in terminal -e"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:01:10Z"

@@ -41,7 +41,7 @@ path = "domains/display-wallpaper"
 
 [[scopes.manifest]]
 id = "launcher"
-type = "ui_crate"
+type = "rust_crate"
 path = "domains/launcher"
 
 [[scopes.manifest]]
@@ -160,5 +160,5 @@ type = "rust_crate"
 path = "domains/sharing"
 
 [summary]
-total_items = 174
+total_items = 186
 completed_items = 163

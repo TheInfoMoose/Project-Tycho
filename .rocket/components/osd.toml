@@ -32,3 +32,8 @@ external_id = "FEAT-0014"
 external_id = "FEAT-0014"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
 status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0119"
+title = "osd: tight 100% CPU reconnect spin loop when compositor IPC connects then closes or errors"
+status = "pending"

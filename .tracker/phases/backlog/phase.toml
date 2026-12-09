@@ -94,6 +94,16 @@ id = "tui-suite"
 type = "rust_crate"
 path = "domains/tui-suite"
 
+[[scopes.manifest]]
+id = "bar"
+type = "rust_crate"
+path = "domains/bar"
+
+[[scopes.manifest]]
+id = "launcher"
+type = "rust_crate"
+path = "domains/launcher"
+
 [summary]
-total_items = 52
+total_items = 58
 completed_items = 2

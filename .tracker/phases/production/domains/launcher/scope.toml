@@ -8,8 +8,26 @@ tech_stack = [
 description = "Desktop launcher for applications, commands, and TUI popovers. Uses an existing Wayland launcher in Phase 2, then a thin ratatui app on panel-host in Phase 3."
 bound_component = "launcher"
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0122"
+title = "launcher: mouse row selection desynced from Return activation and Up/Down does not scroll viewport"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:00:23Z"
+
+[[items.bugs]]
+id = "BUG-0123"
+title = "launcher: App Menu capture-phase key handler hijacks Return on focused category and footer buttons"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:00:48Z"
+
+[[items.bugs]]
+id = "BUG-0124"
+title = "launcher: absolute file-path .desktop Icon= entries passed to from_icon_name instead of from_file"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:00:49Z"
 
 [[items.features]]
 id = "FEAT-0011"

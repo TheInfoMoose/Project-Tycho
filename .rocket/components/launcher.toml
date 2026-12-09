@@ -34,6 +34,21 @@ title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launch
 status = "pending"
 
 [[external_tasks]]
+external_id = "BUG-0122"
+title = "launcher: mouse row selection desynced from Return activation and Up/Down does not scroll viewport"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0123"
+title = "launcher: App Menu capture-phase key handler hijacks Return on focused category and footer buttons"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0124"
+title = "launcher: absolute file-path .desktop Icon= entries passed to from_icon_name instead of from_file"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0004"
 title = "Implement App & Command Launcher (launcher) component"
 status = "pending"

@@ -41,7 +41,7 @@ path = "domains/display-wallpaper"
 
 [[scopes.manifest]]
 id = "launcher"
-type = "ui_crate"
+type = "rust_crate"
 path = "domains/launcher"
 
 [[scopes.manifest]]
