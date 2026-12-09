@@ -46,23 +46,3 @@ status = "complete"
 external_id = "FEAT-0017"
 title = "Hardware volume, brightness, media key, and lid-switch bindings feeding osd"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0067"
-title = "run_power_menu never exits glib::MainLoop on compositor zwlr_layer_surface_v1.closed (missing connect_destroy)"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0068"
-title = "button.connect_clicked executes blocking power actions before dismissing popup window"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0072"
-title = "power-session: --key power-profile-cycle --dry-run mutates live platform_profile sysfs file"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0075"
-title = "power-session: run_power_menu omits gdk::Display::flush/sync before deferred action execution"
-status = "complete"

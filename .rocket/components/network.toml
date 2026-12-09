@@ -23,6 +23,7 @@ tech_stack = [
 ]
 files = []
 flags = ["placeholder"]
+external_tasks = []
 
 [position]
 col = 4
@@ -32,33 +33,3 @@ row = 4
 id = "network_f1"
 title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"
 pushed = false
-
-[[external_tasks]]
-external_id = "BUG-0085"
-title = "network: validate_openvpn_conf allows config include, quoted directives, file-write directives and rejects <connection> remotes"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0086"
-title = "network: unprivileged tycho-network-ctl vpn list fails with PermissionDenied on 0o700 VPN directories"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0089"
-title = "network: render_wireguard_manual_config rejects valid IPv6 endpoints containing brackets"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0090"
-title = "network: SystemdIwdBackend::snapshot hard-fails on unavailable Wi-Fi/Bluetooth and checks only first wlan link"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0097"
-title = "network: validate_openvpn_conf inline-tag parser differential (< ca >) and missing file-write directives (genkey, memstats, ifconfig-pool-persist)"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0101"
-title = "network: validate_openvpn_conf opaque-tag bypass via ASCII VT (0x0b) or FF (0x0c)"
-status = "complete"

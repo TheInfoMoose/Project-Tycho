@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0149"
 type = "task"
 title = "Fix STEP 5E POST_GATE grep missing -- before --benchmark-frames"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "osd"
 created_at = "2026-12-09T04:03:05Z"
-updated_at = "2026-12-09T04:03:05Z"
+updated_at = "2026-12-09T04:53:21Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "46fcc7a"
+summary = "Fixed and verified in restaged STEP 5I POST_GATE (grep -qE -- '--benchmark-frames')."

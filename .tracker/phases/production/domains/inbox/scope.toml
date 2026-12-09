@@ -88,7 +88,7 @@ created_at = "2026-12-09T02:18:26Z"
 [[items.tasks]]
 id = "TASK-0148"
 title = "Run empirical offline measurements (gtk4-ui vs. rust-ui binary size, ldd deps, --dry-run VmHWM, --benchmark-frames latency), author docs/baselines/phase5a-rust-ui-eval.md evaluating GTK 4 vs. sctk+tiny-skia vs. iced/egui/xilem across shell slots, and update components/osd/README.md (D2)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T03:30:20Z"
 

@@ -34,13 +34,3 @@ external_id = "FEAT-0008"
 external_id = "FEAT-0008"
 title = "Decoupled greetd + ReGreet pre-login session with PAM handoff to session-entry and keyring-secrets"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0053"
-title = "tycho-greeter-session deletes pre-existing files/sockets on --dry-run and error exits"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0058"
-title = "tycho-greeter-session races pre-existing live socket on tycho-session wait-ready path and can unlink it"
-status = "complete"

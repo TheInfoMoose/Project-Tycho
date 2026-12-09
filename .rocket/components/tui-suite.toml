@@ -32,16 +32,6 @@ title = "Optional keyboard-first TUI companion slots with unpinned defaults comp
 status = "complete"
 
 [[external_tasks]]
-external_id = "BUG-0103"
-title = "tui-suite: tycho-slot-launch drops configured args and env from slots.toml"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0104"
-title = "tui-suite: tycho-slot-launch ignores partial user overlay and user.d/*.toml drop-ins"
-status = "complete"
-
-[[external_tasks]]
 external_id = "TASK-0023"
 title = "Research: Network & Audio backend compatibility (impala/iwd vs. NetworkManager & PipeWire)"
 status = "pending"

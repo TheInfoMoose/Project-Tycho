@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0148"
 type = "task"
 title = "Run empirical offline measurements (gtk4-ui vs. rust-ui binary size, ldd deps, --dry-run VmHWM, --benchmark-frames latency), author docs/baselines/phase5a-rust-ui-eval.md evaluating GTK 4 vs. sctk+tiny-skia vs. iced/egui/xilem across shell slots, and update components/osd/README.md (D2)"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "inbox"
 created_at = "2026-12-09T03:30:20Z"
-updated_at = "2026-12-09T04:27:30Z"
+updated_at = "2026-12-09T04:53:21Z"
 source_ref = "STEP 5E"
 
 [effort]
@@ -18,4 +18,8 @@ last_timer_session = "TASK-0148@2026-12-09T03:59:55Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "46fcc7a"
+summary = "Completed via restaged STEP 5I (docs/baselines/phase5a-rust-ui-eval.md and components/osd/README.md)."

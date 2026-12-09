@@ -43,23 +43,3 @@ status = "complete"
 external_id = "FEAT-0021"
 title = "Startup profile command launcher coordinating with tycho-compositor IPC"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0055"
-title = "tycho-session start polls readiness without checking child.try_wait()"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0059"
-title = "tycho-session start races pre-existing live socket in wait_for_compositor_ready_while without pre-probe or SO_PEERCRED check"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0065"
-title = "is_process_alive treats Linux zombie processes as alive in wait-ready --pid"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0076"
-title = "session-entry: is_process_alive regresses EPERM handling under Linux /proc hidepid=2"
-status = "complete"

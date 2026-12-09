@@ -33,8 +33,3 @@ external_id = "FEAT-0001"
 external_id = "FEAT-0001"
 title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0054"
-title = "wireplumber-tycho.conf uses PipeWire node.rules section ignored by WirePlumber 0.5"
-status = "complete"

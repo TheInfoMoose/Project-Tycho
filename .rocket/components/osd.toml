@@ -29,26 +29,16 @@ pushed = true
 external_id = "FEAT-0014"
 
 [[external_tasks]]
+external_id = "STEPS-osd"
+title = "Completed 1 implementation step"
+status = "complete"
+
+[[external_tasks]]
 external_id = "FEAT-0014"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
 status = "complete"
 
 [[external_tasks]]
-external_id = "BUG-0119"
-title = "osd: tight 100% CPU reconnect spin loop when compositor IPC connects then closes or errors"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0148"
-title = "osd: pure-Rust render_osd_pill_argb8888 clips value_label at usable_w/2 even when text fits at scale=2"
-status = "pending"
-
-[[external_tasks]]
 external_id = "TASK-0143"
 title = "osd: unify next_reconnect_backoff_ms with production IPC loop and test valid-frame backoff reset"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0149"
-title = "Fix STEP 5E POST_GATE grep missing -- before --benchmark-frames"
 status = "pending"

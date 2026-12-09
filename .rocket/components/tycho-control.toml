@@ -49,38 +49,3 @@ status = "complete"
 external_id = "FEAT-0026"
 title = "user.d/-preserving config compiler, ratatui Control Deck, and optional GTK 4 settings UI (sway-settings port, zero animations)"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0102"
-title = "tycho-control: apply_input_config does not scrub inherited TYCHO_* session env vars"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0105"
-title = "tycho-control: GTK 4 Toggle Tearing does not update output row label and Audio/Power summaries drop detail"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0106"
-title = "tycho-control: GTK 4 Bluetooth and mDNS Switch handlers desync active state on backend error"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0107"
-title = "tycho-control: run_gui blocks GTK 4 main thread on synchronous IPC/Polkit calls and discards exit code"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0108"
-title = "tycho-control: TUI Tabs bar clips below 63 columns and narrow-render test masks it"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0109"
-title = "tycho-control: TUI action dispatch and degraded row-count mismatches on Network, Audio, Input, Power, and Sharing"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0110"
-title = "tycho-control: slots set <ID> --dry-run writes --dry-run as command and --arg -h triggers help"
-status = "complete"

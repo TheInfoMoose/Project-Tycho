@@ -35,21 +35,6 @@ title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote deskt
 pushed = false
 
 [[external_tasks]]
-external_id = "BUG-0087"
-title = "sharing: tycho-sharing-ctl exposes no CLI subcommand for tycho-sharing-helper set-mdns"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0088"
-title = "sharing: sshd.service fails systemctl enable on Debian where ssh.service is the real unit"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0091"
-title = "sharing: SMB validation misses Debian merged-usr symlinks, /run, trailing backslash continuation, and trailing-space dedup"
-status = "complete"
-
-[[external_tasks]]
 external_id = "TASK-0118"
 title = "sharing & network: add CLI execution (run_cli/execute_command) and unprivileged vpn list tests"
 status = "pending"

@@ -2,11 +2,11 @@
 id = "BUG-0144"
 type = "bug"
 title = "tycho-files: run_tui discards IndexWorker generation ID allowing stale snapshots to overwrite navigation"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-files"
 created_at = "2026-12-09T04:16:19Z"
-updated_at = "2026-12-09T04:17:37Z"
+updated_at = "2026-12-09T04:52:55Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "46fcc7a"
+summary = "Fixed in Phase 5A.1 STEP 5G (latest_index_gen filtering via record_index_request/accept_index_result)."

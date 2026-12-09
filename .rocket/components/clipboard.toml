@@ -29,8 +29,3 @@ external_id = "FEAT-0003"
 external_id = "FEAT-0003"
 title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0060"
-title = "tycho-clipboard-ctl pick silently exits 0 when TYCHO_CLIPBOARD_PICKER_CMD is missing or crashes"
-status = "complete"

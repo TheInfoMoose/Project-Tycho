@@ -36,11 +36,6 @@ title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast captur
 status = "complete"
 
 [[external_tasks]]
-external_id = "BUG-0062"
-title = "tycho-portals.conf omits org.freedesktop.impl.portal.Secret routing under XDG_CURRENT_DESKTOP=Tycho"
-status = "complete"
-
-[[external_tasks]]
 external_id = "TASK-0093"
 title = "Add resolve_standard_agent auto-discovery and missing-agent tests to tycho-portals-verify.sh"
 status = "pending"

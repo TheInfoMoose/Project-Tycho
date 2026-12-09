@@ -18,7 +18,7 @@ created_at = "2026-12-09T02:00:21Z"
 [[items.bugs]]
 id = "BUG-0148"
 title = "osd: pure-Rust render_osd_pill_argb8888 clips value_label at usable_w/2 even when text fits at scale=2"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T04:16:22Z"
 
@@ -32,7 +32,7 @@ created_at = "2026-12-06T04:57:02Z"
 [[items.tasks]]
 id = "TASK-0149"
 title = "Fix STEP 5E POST_GATE grep missing -- before --benchmark-frames"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T04:03:05Z"
 

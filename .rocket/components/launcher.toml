@@ -37,18 +37,3 @@ status = "complete"
 external_id = "FEAT-0011"
 title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launcher) with gtk4-layer-shell, XDG .desktop/$XDG_CURRENT_DESKTOP support, Unix toggle socket, and tycho-control slot config"
 status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0122"
-title = "launcher: mouse row selection desynced from Return activation and Up/Down does not scroll viewport"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0123"
-title = "launcher: App Menu capture-phase key handler hijacks Return on focused category and footer buttons"
-status = "complete"
-
-[[external_tasks]]
-external_id = "BUG-0124"
-title = "launcher: absolute file-path .desktop Icon= entries passed to from_icon_name instead of from_file"
-status = "complete"

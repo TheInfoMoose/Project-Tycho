@@ -1,7 +1,7 @@
 [phase]
 id = "post_production"
 title = "Post-Production"
-status = "planned"
+status = "in_progress"
 start_date = "2026-11-23"
 
 [[scopes.manifest]]
@@ -165,5 +165,5 @@ type = "rust_crate"
 path = "domains/tycho-files"
 
 [summary]
-total_items = 0
+total_items = 7
 completed_items = 0
