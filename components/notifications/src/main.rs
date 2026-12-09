@@ -10,6 +10,7 @@ use tycho_notifications::{
     NotificationsConfig,
 };
 
+#[derive(Debug, PartialEq, Eq)]
 enum CliAction {
     RunDaemon,
     DryRun,
@@ -21,6 +22,7 @@ enum CliAction {
     Help,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct CliOptions {
     config_path: Option<PathBuf>,
     control_socket: Option<PathBuf>,
@@ -44,19 +46,37 @@ fn print_help() {
     );
 }
 
-fn parse_args<I>(mut args: I) -> Result<CliOptions, NotificationError>
+fn set_action(
+    slot: &mut Option<CliAction>,
+    next: CliAction,
+    flag: &str,
+) -> Result<(), NotificationError> {
+    if slot.is_some() {
+        return Err(NotificationError::Validation(format!(
+            "conflicting action flag `{flag}`; specify at most one action"
+        )));
+    }
+    *slot = Some(next);
+    Ok(())
+}
+
+fn parse_args<I>(args: I) -> Result<CliOptions, NotificationError>
 where
     I: Iterator<Item = String>,
 {
+    let mut args = args.peekable();
     let mut config_path = None;
     let mut control_socket = None;
-    let mut action = CliAction::RunDaemon;
+    let mut action: Option<CliAction> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                action = CliAction::Help;
-                break;
+                return Ok(CliOptions {
+                    config_path,
+                    control_socket,
+                    action: CliAction::Help,
+                });
             }
             "--config" => {
                 let path = args.next().ok_or_else(|| {
@@ -73,10 +93,10 @@ where
                 control_socket = Some(PathBuf::from(path));
             }
             "--dry-run" => {
-                action = CliAction::DryRun;
+                set_action(&mut action, CliAction::DryRun, "--dry-run")?;
             }
             "--status" => {
-                action = CliAction::Status;
+                set_action(&mut action, CliAction::Status, "--status")?;
             }
             "--dnd" => {
                 let mode = args.next().ok_or_else(|| {
@@ -84,7 +104,7 @@ where
                         "--dnd requires one of: on, off, toggle".to_owned(),
                     )
                 })?;
-                action = match mode.as_str() {
+                let parsed = match mode.as_str() {
                     "on" => CliAction::SetDnd(true),
                     "off" => CliAction::SetDnd(false),
                     "toggle" => CliAction::ToggleDnd,
@@ -94,18 +114,29 @@ where
                         )));
                     }
                 };
+                set_action(&mut action, parsed, "--dnd")?;
             }
             "--dismiss-all" => {
-                action = CliAction::DismissAll;
+                set_action(&mut action, CliAction::DismissAll, "--dismiss-all")?;
             }
             "--notify-test" => {
-                let summary = args.next().ok_or_else(|| {
-                    NotificationError::Validation(
-                        "--notify-test requires a <SUMMARY> argument".to_owned(),
-                    )
-                })?;
-                let body = args.next().unwrap_or_default();
-                action = CliAction::NotifyTest { summary, body };
+                let summary = match args.next() {
+                    Some(val) if !val.starts_with('-') => val,
+                    _ => {
+                        return Err(NotificationError::Validation(
+                            "--notify-test requires a <SUMMARY> argument".to_owned(),
+                        ));
+                    }
+                };
+                let body = match args.peek() {
+                    Some(next) if !next.starts_with('-') => args.next().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                set_action(
+                    &mut action,
+                    CliAction::NotifyTest { summary, body },
+                    "--notify-test",
+                )?;
             }
             other => {
                 return Err(NotificationError::Validation(format!(
@@ -118,7 +149,7 @@ where
     Ok(CliOptions {
         config_path,
         control_socket,
-        action,
+        action: action.unwrap_or(CliAction::RunDaemon),
     })
 }
 
@@ -188,5 +219,134 @@ fn main() -> ExitCode {
             eprintln!("tycho-notifications: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(raw: &[&str]) -> Result<CliOptions, NotificationError> {
+        parse_args(raw.iter().map(|s| (*s).to_owned()))
+    }
+
+    #[test]
+    fn notifications_cli_parses_flags_and_notify_test_boundaries() {
+        assert_eq!(
+            parse(&[]).expect("empty args"),
+            CliOptions {
+                config_path: None,
+                control_socket: None,
+                action: CliAction::RunDaemon,
+            }
+        );
+
+        assert_eq!(parse(&["-h"]).expect("-h").action, CliAction::Help);
+        assert_eq!(parse(&["--help"]).expect("--help").action, CliAction::Help);
+        assert_eq!(
+            parse(&["--dry-run"]).expect("--dry-run").action,
+            CliAction::DryRun
+        );
+        assert_eq!(
+            parse(&["--status"]).expect("--status").action,
+            CliAction::Status
+        );
+        assert_eq!(
+            parse(&["--dnd", "on"]).expect("--dnd on").action,
+            CliAction::SetDnd(true)
+        );
+        assert_eq!(
+            parse(&["--dnd", "off"]).expect("--dnd off").action,
+            CliAction::SetDnd(false)
+        );
+        assert_eq!(
+            parse(&["--dnd", "toggle"]).expect("--dnd toggle").action,
+            CliAction::ToggleDnd
+        );
+        assert_eq!(
+            parse(&["--dismiss-all"]).expect("--dismiss-all").action,
+            CliAction::DismissAll
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "Summary"]).expect("notify-test summary only"),
+            CliOptions {
+                config_path: None,
+                control_socket: None,
+                action: CliAction::NotifyTest {
+                    summary: "Summary".to_owned(),
+                    body: String::new(),
+                },
+            }
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "Summary", "Body"]).expect("notify-test with body"),
+            CliOptions {
+                config_path: None,
+                control_socket: None,
+                action: CliAction::NotifyTest {
+                    summary: "Summary".to_owned(),
+                    body: "Body".to_owned(),
+                },
+            }
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "Summary", "--config", "/tmp/example.toml"])
+                .expect("notify-test followed by --config"),
+            CliOptions {
+                config_path: Some(PathBuf::from("/tmp/example.toml")),
+                control_socket: None,
+                action: CliAction::NotifyTest {
+                    summary: "Summary".to_owned(),
+                    body: String::new(),
+                },
+            }
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "Summary", "--help"])
+                .expect("notify-test followed by --help")
+                .action,
+            CliAction::Help
+        );
+
+        assert!(matches!(
+            parse(&["--notify-test", "--config", "/tmp/example.toml"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--dnd", "invalid"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--status", "--dry-run"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--dismiss-all", "--dnd", "on"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--config"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--control-socket"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--dnd"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--notify-test"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--unknown-flag"]),
+            Err(NotificationError::Validation(_))
+        ));
     }
 }

@@ -18,6 +18,9 @@ window,
 .notification-card.urgency-low,
 .notification-card.urgency-normal,
 .notification-card.urgency-critical,
+.notification-actions,
+flowbox,
+flowboxchild,
 .notification-action-btn,
 .notification-dismiss-btn {
     transition: none;
@@ -87,10 +90,43 @@ window {
 }
 "#;
 
+/// Resolved icon source for a notification card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationIconSource {
+    FilePath(PathBuf),
+    ThemeName(String),
+}
+
+/// Resolves an `app_icon` string into either an existing absolute file path or a theme icon name.
+#[must_use]
+pub fn resolve_notification_icon(app_icon: &str) -> Option<NotificationIconSource> {
+    let trimmed = app_icon.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() && path.is_file() {
+        Some(NotificationIconSource::FilePath(path.to_path_buf()))
+    } else {
+        Some(NotificationIconSource::ThemeName(trimmed.to_owned()))
+    }
+}
+
+/// Returns the maximum number of action buttons placed on a single row for `width_px`.
+#[must_use]
+pub fn max_actions_per_row(width_px: i32) -> u32 {
+    if width_px.max(MIN_CARD_WIDTH_PX) <= 360 {
+        2
+    } else {
+        3
+    }
+}
+
 /// Toolkit-independent formatted notification card ready for narrow-width rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormattedCard {
     pub id: u32,
+    pub app_icon: Option<String>,
     pub app_label: String,
     pub summary: String,
     pub body: String,
@@ -156,6 +192,14 @@ pub fn format_notification_card(record: &NotificationRecord, width_px: i32) -> F
         record.app_name.as_str()
     };
 
+    let sanitized_icon: String = record
+        .app_icon
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect();
+    let trimmed_icon = sanitized_icon.trim();
+    let app_icon = (!trimmed_icon.is_empty()).then(|| trimmed_icon.to_owned());
+
     let app_label = truncate_chars(&sanitize_single_line(raw_app), app_limit);
     let summary = truncate_chars(&sanitize_single_line(&record.summary), summary_limit);
     let body = truncate_chars(&sanitize_single_line(&record.body), body_limit);
@@ -177,6 +221,7 @@ pub fn format_notification_card(record: &NotificationRecord, width_px: i32) -> F
 
     FormattedCard {
         id: record.id,
+        app_icon,
         app_label,
         summary,
         body,
@@ -368,6 +413,17 @@ pub fn run_notifications_daemon(
                 card_box.set_width_request(card_width_px);
 
                 let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                if let Some(source) = card.app_icon.as_deref().and_then(resolve_notification_icon) {
+                    let icon = match source {
+                        NotificationIconSource::FilePath(path) => gtk4::Image::from_file(path),
+                        NotificationIconSource::ThemeName(name) => {
+                            gtk4::Image::from_icon_name(&name)
+                        }
+                    };
+                    icon.set_pixel_size(20);
+                    icon.set_valign(gtk4::Align::Center);
+                    header.append(&icon);
+                }
                 let app_label = gtk4::Label::new(Some(&card.app_label));
                 app_label.add_css_class("notification-app");
                 app_label.set_halign(gtk4::Align::Start);
@@ -417,9 +473,24 @@ pub fn run_notifications_daemon(
                 }
 
                 if !card.actions.is_empty() {
-                    let actions_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+                    let actions_per_row = max_actions_per_row(card_width_px);
+                    let action_max_chars =
+                        (card_width_px / (actions_per_row as i32 * 10)).clamp(10, 18);
+                    let actions_flow = gtk4::FlowBox::new();
+                    actions_flow.add_css_class("notification-actions");
+                    actions_flow.set_selection_mode(gtk4::SelectionMode::None);
+                    actions_flow.set_homogeneous(false);
+                    actions_flow.set_row_spacing(4);
+                    actions_flow.set_column_spacing(6);
+                    actions_flow.set_min_children_per_line(1);
+                    actions_flow.set_max_children_per_line(actions_per_row);
                     for (action_key, action_label) in card.actions {
-                        let btn = gtk4::Button::with_label(&action_label);
+                        let btn = gtk4::Button::new();
+                        let btn_label = gtk4::Label::new(Some(&action_label));
+                        btn_label.set_ellipsize(pango::EllipsizeMode::End);
+                        btn_label.set_max_width_chars(action_max_chars);
+                        btn_label.set_single_line_mode(true);
+                        btn.set_child(Some(&btn_label));
                         btn.add_css_class("notification-action-btn");
                         let store = Arc::clone(&store);
                         let signal_tx = signal_tx.clone();
@@ -441,9 +512,9 @@ pub fn run_notifications_daemon(
                                 cb();
                             }
                         });
-                        actions_row.append(&btn);
+                        actions_flow.insert(&btn, -1);
                     }
-                    card_box.append(&actions_row);
+                    card_box.append(&actions_flow);
                 }
 
                 let click = gtk4::GestureClick::new();
@@ -680,6 +751,65 @@ mod tests {
         assert_eq!(closed_log.lock().expect("lock log").len(), 1);
 
         drop(server);
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn notification_card_icon_and_action_wrapping_limits() {
+        let temp_dir = unique_temp_dir("tycho-notifications-icon-test");
+        let icon_file = temp_dir.join("icon.png");
+        fs::write(&icon_file, b"png").expect("write dummy icon file");
+
+        let mut record = NotificationRecord {
+            id: 7,
+            app_name: "IconApp".to_owned(),
+            app_icon: "  dialog-information\x07\n ".to_owned(),
+            summary: "Summary".to_owned(),
+            body: "Body".to_owned(),
+            actions: Vec::new(),
+            urgency: Urgency::Normal,
+            expire_timeout_ms: None,
+            created_at_ms: 1_000,
+            expires_at_ms: None,
+        };
+
+        let card_with_icon = format_notification_card(&record, MIN_CARD_WIDTH_PX);
+        assert_eq!(
+            card_with_icon.app_icon.as_deref(),
+            Some("dialog-information")
+        );
+
+        record.app_icon = " \t\r\n\x07 ".to_owned();
+        let card_without_icon = format_notification_card(&record, MIN_CARD_WIDTH_PX);
+        assert_eq!(card_without_icon.app_icon, None);
+
+        assert_eq!(resolve_notification_icon("   "), None);
+        assert_eq!(
+            resolve_notification_icon("dialog-warning"),
+            Some(NotificationIconSource::ThemeName(
+                "dialog-warning".to_owned()
+            ))
+        );
+        assert_eq!(
+            resolve_notification_icon(icon_file.to_str().expect("utf8 path")),
+            Some(NotificationIconSource::FilePath(icon_file.clone()))
+        );
+        let missing_abs = temp_dir.join("does-not-exist.png");
+        assert_eq!(
+            resolve_notification_icon(missing_abs.to_str().expect("utf8 path")),
+            Some(NotificationIconSource::ThemeName(
+                missing_abs.to_string_lossy().into_owned()
+            ))
+        );
+
+        assert_eq!(max_actions_per_row(320), 2);
+        assert_eq!(max_actions_per_row(360), 2);
+        assert_eq!(max_actions_per_row(420), 3);
+
+        assert!(NOTIFICATIONS_CSS.contains(".notification-actions"));
+        assert!(NOTIFICATIONS_CSS.contains("flowbox"));
+        assert!(NOTIFICATIONS_CSS.contains("flowboxchild"));
+
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

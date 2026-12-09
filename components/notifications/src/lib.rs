@@ -38,8 +38,11 @@ pub const SERVER_SPEC_VERSION: &str = "1.2";
 /// Minimum supported notification card width in logical pixels.
 pub const MIN_CARD_WIDTH_PX: i32 = 320;
 
-/// Maximum single-line JSON frame size accepted on the control Unix socket.
+/// Maximum single-line JSON request frame size accepted on the control Unix socket.
 pub const MAX_CONTROL_LINE_BYTES: usize = 16_384;
+
+/// Maximum single-line JSON response frame size accepted from the control Unix socket.
+pub const MAX_CONTROL_RESPONSE_BYTES: usize = 524_288;
 
 const CONTROL_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -58,7 +61,7 @@ pub enum NotificationError {
     NotASocket(PathBuf),
     #[error("control socket is already in use by an active daemon: {0}")]
     SocketInUse(PathBuf),
-    #[error("control frame exceeds maximum allowed size ({MAX_CONTROL_LINE_BYTES} bytes)")]
+    #[error("control frame exceeds maximum allowed size")]
     FrameTooLarge,
     #[error("validation error: {0}")]
     Validation(String),
@@ -978,7 +981,7 @@ pub fn send_control_request(
     stream.write_all(payload.as_bytes())?;
     stream.flush()?;
 
-    let line = read_bounded_line(&stream, MAX_CONTROL_LINE_BYTES)?;
+    let line = read_bounded_line(&stream, MAX_CONTROL_RESPONSE_BYTES)?;
     let response: ControlResponse = serde_json::from_str(line.trim())?;
     Ok(response)
 }
@@ -1090,5 +1093,73 @@ mod tests {
         // History is bounded to max_history = 3 and contains id4, id5, id6.
         let history_ids: Vec<u32> = store.history().iter().map(|r| r.id).collect();
         assert_eq!(history_ids, vec![id4, id5, id6]);
+    }
+
+    #[test]
+    fn notification_control_history_large_payload_round_trip() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-notifications-history-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("create temp test dir");
+        let socket_path = temp_dir.join("control.sock");
+
+        let cfg = NotificationsConfig::default();
+        assert_eq!(cfg.max_history, 50);
+        let store = Arc::new(Mutex::new(NotificationStore::new(cfg)));
+
+        {
+            let mut guard = store.lock().expect("lock store");
+            for i in 0..50u32 {
+                guard.notify(
+                    NotifyRequest {
+                        app_name: "HistoryBenchApp".to_owned(),
+                        replaces_id: 0,
+                        app_icon: "dialog-information".to_owned(),
+                        summary: format!("Notification #{i:02} {}", "S".repeat(120)),
+                        body: format!("Payload body #{i:02} {}", "B".repeat(280)),
+                        actions: vec!["open".to_owned(), "Open".to_owned()],
+                        urgency: Urgency::Normal,
+                        expire_timeout_ms: -1,
+                    },
+                    10_000 + u64::from(i),
+                );
+            }
+        }
+
+        let server = ControlSocketServer::bind(&socket_path, Arc::clone(&store), || {}, |_, _| {})
+            .expect("bind control socket");
+
+        let resp = send_control_request(&socket_path, &ControlRequest::History)
+            .expect("History round-trip must succeed above 16 KiB");
+        assert!(resp.ok);
+        assert_eq!(resp.history_count, 50);
+        assert_eq!(resp.history.len(), 50);
+
+        let serialized_len = serde_json::to_string(&resp)
+            .expect("serialize history response")
+            .len();
+        assert!(
+            serialized_len > MAX_CONTROL_LINE_BYTES,
+            "expected > {MAX_CONTROL_LINE_BYTES} bytes, got {serialized_len}"
+        );
+        assert!(
+            serialized_len < MAX_CONTROL_RESPONSE_BYTES,
+            "expected < {MAX_CONTROL_RESPONSE_BYTES} bytes, got {serialized_len}"
+        );
+
+        let oversized = vec![b'x'; MAX_CONTROL_RESPONSE_BYTES + 1];
+        let err = read_bounded_line(&oversized[..], MAX_CONTROL_RESPONSE_BYTES)
+            .expect_err("oversized response must fail");
+        assert!(matches!(err, NotificationError::FrameTooLarge));
+        let err_msg = err.to_string();
+        assert!(!err_msg.contains("16384") && !err_msg.contains("16_384"));
+
+        drop(server);
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
