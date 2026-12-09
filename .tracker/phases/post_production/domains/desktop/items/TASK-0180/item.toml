@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0180"
 type = "task"
 title = "Wire physical PointerAxis scrolling on DRM/KMS & winit + relative PointerMotion on winit, and add DRM/KMS pointer cursor tracking & GlowRenderer compositing (BUG-0171, BUG-0172)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T23:12:46Z"
-updated_at = "2026-12-09T23:12:46Z"
+updated_at = "2026-12-09T23:24:49Z"
 source_ref = "STEP 5V"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0180@2026-12-09T23:18:23Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "3c29c7b"
+summary = "STEP 5V: Wire Physical `PointerAxis` Scrolling + `winit` Relative Motion and DRM/KMS Pointer Cursor Rendering (`BUG-0171`, `BUG-0172`) (phased check PASS)"
