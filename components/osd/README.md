@@ -8,7 +8,9 @@ Standalone transient On-Screen Display (OSD) overlay daemon for volume, micropho
 
 ## Responsibilities
 
-- Render lightweight, non-interactive GTK 4 `gtk4-layer-shell` `Layer::Overlay` pop-ups anchored to the bottom edge (horizontally centered, `KeyboardMode::None`, `namespace = "tycho-osd"`).
+- Render lightweight, non-interactive `zwlr_layer_shell_v1` `Layer::Overlay` pop-ups anchored to the bottom edge (horizontally centered, `KeyboardMode::None`, `namespace = "tycho-osd"`) using either:
+  - Default GTK 4 (`gtk4-ui` feature, `gtk4-layer-shell`), or
+  - Opt-in pure-Rust `smithay-client-toolkit` + `tiny-skia` (`rust-ui` feature, zero C UI dependencies, `wl_shm` software rasterization).
 - Enforce instant display and instant auto-hide with zero CSS transitions/animations (`transition: none;`, `animation: none;`, and `gtk-enable-animations = false`).
 - Consume versioned `OsdEnvelope` v1 JSON lines from:
   - A hardened `0o600` Unix domain socket (`$XDG_RUNTIME_DIR/tycho-osd.sock`), refusing regular files, directories, symlinks, and active listeners while unlinking only stale `ConnectionRefused` sockets.
@@ -38,6 +40,7 @@ Wire-compatible with `power-session` (`OSD_EVENT_VERSION = 1`, `MAX_OSD_LINE_BYT
 
 ```bash
 tycho-osd [--config <PATH>] [--socket <PATH>] [--compositor-socket <PATH>] \
+          [--backend <gtk4|rust>] [--benchmark-frames <N>] \
           [--send <JSON>] [--once <JSON>] [--stdin] [--dry-run] [-h|--help]
 ```
 
@@ -49,6 +52,18 @@ tycho-osd [--config <PATH>] [--socket <PATH>] [--compositor-socket <PATH>] \
   ```bash
   tycho-osd --send '{"version":1,"event":{"kind":"brightness","brightness_pct":65}}'
   ```
+- Run the daemon with the opt-in pure-Rust (`sctk` + `tiny-skia`) backend (requires `--features rust-ui`):
+  ```bash
+  cargo run --no-default-features --features rust-ui -- --backend rust
+  ```
+- Benchmark pure-Rust ARGB8888 software rasterization latency (`--benchmark-frames <N>` outputs JSON metrics and exits):
+  ```bash
+  cargo run --release --no-default-features --features rust-ui -- \
+    --benchmark-frames 200 \
+    --once '{"version":1,"event":{"kind":"volume","volume_pct":75,"muted":false}}'
+  ```
+
+For empirical `gtk4-ui` vs. `rust-ui` measurements and toolkit recommendations, see [docs/baselines/phase5a-rust-ui-eval.md](../../docs/baselines/phase5a-rust-ui-eval.md).
 
 ## Build & Verification
 
@@ -56,6 +71,10 @@ tycho-osd [--config <PATH>] [--socket <PATH>] [--compositor-socket <PATH>] \
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --no-default-features --all-targets -- -D warnings
+cargo clippy --no-default-features --features rust-ui --all-targets -- -D warnings
+cargo clippy --all-features --all-targets -- -D warnings
 cargo test --workspace
 cargo test --no-default-features
+cargo test --no-default-features --features rust-ui
+cargo test --all-features
 ```
