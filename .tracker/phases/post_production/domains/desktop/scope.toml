@@ -159,7 +159,7 @@ created_at = "2026-12-09T23:12:46Z"
 [[items.tasks]]
 id = "TASK-0182"
 title = "Wire input-config (TYCHO_KB_* repeat info, XKB reload, libinput pointer/touchpad config, and IpcCommand::ReloadInputConfig) in tycho-compositor (BUG-0173)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T23:12:46Z"
 
