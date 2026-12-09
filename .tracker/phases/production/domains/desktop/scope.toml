@@ -470,7 +470,7 @@ created_at = "2026-12-09T03:30:20Z"
 [[items.tasks]]
 id = "TASK-0145"
 title = "Implement components/tycho-files preview engine (Kitty Graphics Protocol APC encoder + rio capability detection), ratatui 3-column Miller TUI with full keyboard & mouse parity + 60x18 narrow fallback, tycho-files CLI (--chooser-file, --list-json, --inspect, --dry-run), and README (D10)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T03:30:20Z"
 
