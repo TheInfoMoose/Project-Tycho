@@ -389,6 +389,27 @@ fn decode_utf8_prefix(bytes: &[u8], truncated: bool) -> Option<&str> {
     }
 }
 
+fn special_file_summary(meta: &fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        let ft = meta.file_type();
+        if ft.is_fifo() {
+            return "Special file (FIFO)".to_string();
+        }
+        if ft.is_socket() {
+            return "Special file (socket)".to_string();
+        }
+        if ft.is_block_device() || ft.is_char_device() {
+            return "Special file (device)".to_string();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+
+    "Special file (non-regular)".to_string()
+}
+
 pub fn build_preview(
     path: &Path,
     config: &FilesConfig,
@@ -405,6 +426,13 @@ pub fn build_preview(
 
     if meta.is_dir() {
         return build_directory_preview(path, config);
+    }
+
+    if !meta.is_file() {
+        return PreviewContent::Binary {
+            size: meta.len(),
+            summary: special_file_summary(&meta),
+        };
     }
 
     if is_archive_path(path) {
@@ -625,6 +653,33 @@ mod tests {
                 assert!(summary.contains("ELF"));
             }
             other => panic!("expected PreviewContent::Binary, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tycho_files_preview_rejects_fifo_special_file_without_blocking() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg = FilesConfig::default();
+
+        for name in ["pipe.png", "pipe.tar", "pipe.txt"] {
+            let fifo_path = tmp.path().join(name);
+            let status = std::process::Command::new("/usr/bin/mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .expect("invoke /usr/bin/mkfifo");
+            assert!(status.success(), "mkfifo failed for {name}");
+
+            let preview = build_preview(&fifo_path, &cfg, 40, 20, true);
+            match preview {
+                PreviewContent::Binary { summary, .. } => {
+                    assert!(
+                        summary.contains("Special file"),
+                        "expected Special file summary for {name}, got {summary:?}"
+                    );
+                }
+                other => panic!("expected PreviewContent::Binary for {name}, got {other:?}"),
+            }
         }
     }
 }

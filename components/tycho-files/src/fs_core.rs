@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -192,11 +192,40 @@ pub async fn index_directory(dir: &Path, query: &FilterQuery) -> Result<DirListi
     })
 }
 
+pub fn resolve_start_dir(path: &Path) -> Result<PathBuf, FilesError> {
+    let base = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+
+    let mut normalized = PathBuf::new();
+    for comp in base.components() {
+        match comp {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+
+    if normalized.as_os_str().is_empty() {
+        normalized.push(Path::new("/"));
+    }
+
+    Ok(normalized)
+}
+
 pub async fn index_miller_columns(
     current_dir: &Path,
     selected_path: Option<&Path>,
     query: &FilterQuery,
 ) -> Result<MillerSnapshot, FilesError> {
+    let resolved_current = resolve_start_dir(current_dir)?;
+
     let context_query = FilterQuery {
         text: String::new(),
         show_hidden: query.show_hidden,
@@ -205,7 +234,7 @@ pub async fn index_miller_columns(
         dirs_first: query.dirs_first,
     };
 
-    let parent_dir = current_dir
+    let parent_dir = resolved_current
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf);
@@ -217,7 +246,7 @@ pub async fn index_miller_columns(
         }
     };
 
-    let current_fut = index_directory(current_dir, query);
+    let current_fut = index_directory(&resolved_current, query);
 
     let preview_fut = async {
         let sel = selected_path?;
@@ -510,5 +539,33 @@ mod tests {
         assert_eq!(snapshot.current.filtered_count, 1);
         assert_eq!(snapshot.current.entries[0].name, "mid.rs");
         assert!(snapshot.preview_dir.is_some());
+    }
+
+    #[tokio::test]
+    async fn tycho_files_resolve_start_dir_and_miller_relative_path() {
+        let cwd = std::env::current_dir().expect("current_dir");
+
+        let resolved_dot = resolve_start_dir(Path::new(".")).expect("resolve '.'");
+        assert!(resolved_dot.is_absolute());
+        assert_eq!(resolved_dot, cwd);
+
+        let resolved_rel = resolve_start_dir(Path::new("a/../b")).expect("resolve 'a/../b'");
+        assert!(resolved_rel.is_absolute());
+        assert_eq!(resolved_rel, cwd.join("b"));
+
+        let resolved_abs = resolve_start_dir(Path::new("/tmp/a/../b")).expect("resolve abs");
+        assert_eq!(resolved_abs, PathBuf::from("/tmp/b"));
+
+        let resolved_root = resolve_start_dir(Path::new("/../..")).expect("resolve root");
+        assert_eq!(resolved_root, PathBuf::from("/"));
+
+        let snapshot = index_miller_columns(Path::new("."), None, &FilterQuery::default())
+            .await
+            .expect("index_miller_columns('.')");
+        assert!(snapshot.current.dir.is_absolute());
+        assert_eq!(snapshot.current.dir, cwd);
+        if cwd != Path::new("/") {
+            assert!(snapshot.parent.is_some());
+        }
     }
 }

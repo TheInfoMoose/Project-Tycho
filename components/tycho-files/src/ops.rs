@@ -717,6 +717,7 @@ fn inspect_tar_reader<R: Read>(
             entries.push(ArchiveEntry { path, size, is_dir });
         } else {
             truncated = true;
+            break;
         }
     }
 
@@ -936,6 +937,57 @@ pub fn parse_proc_mounts(content: &str, mount_root: &Path) -> Vec<MountEntry> {
             .then_with(|| a.device.cmp(&b.device))
     });
     entries
+}
+
+pub fn is_virtual_filesystem(fs_type: &str) -> bool {
+    matches!(
+        fs_type.to_ascii_lowercase().as_str(),
+        "proc"
+            | "sysfs"
+            | "tmpfs"
+            | "devtmpfs"
+            | "devpts"
+            | "cgroup"
+            | "cgroup2"
+            | "pstore"
+            | "securityfs"
+            | "debugfs"
+            | "tracefs"
+            | "configfs"
+            | "fusectl"
+            | "mqueue"
+            | "hugetlbfs"
+            | "autofs"
+            | "efivarfs"
+            | "bpf"
+            | "ramfs"
+            | "rpc_pipefs"
+            | "nsfs"
+            | "overlay"
+            | "squashfs"
+            | "binfmt_misc"
+            | "selinuxfs"
+    )
+}
+
+pub fn prioritize_mounts_for_ui(mounts: Vec<MountEntry>) -> Vec<MountEntry> {
+    let mut filtered: Vec<MountEntry> = mounts
+        .into_iter()
+        .filter(|mount| {
+            mount.removable
+                || (!is_virtual_filesystem(&mount.fs_type)
+                    && (mount.device.starts_with("/dev/") || mount.mount_point == Path::new("/")))
+        })
+        .collect();
+
+    filtered.sort_by(|a, b| {
+        b.removable
+            .cmp(&a.removable)
+            .then_with(|| a.mount_point.cmp(&b.mount_point))
+            .then_with(|| a.device.cmp(&b.device))
+    });
+
+    filtered
 }
 
 pub fn discover_mounts(
@@ -1241,5 +1293,70 @@ mod tests {
             runner.eject_device("/dev/sdb1;rm -rf /"),
             Err(FilesError::Mount(_))
         ));
+    }
+
+    #[test]
+    fn tycho_files_tar_early_stop_and_mount_prioritization() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let tgz_path = tmp.path().join("twelve.tar.gz");
+
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            for idx in 1..=12 {
+                let name = format!("dir/file_{idx:02}.txt");
+                let body = format!("payload-{idx}");
+                let mut header = tar::Header::new_gnu();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder
+                    .append_data(&mut header, &name, body.as_bytes())
+                    .expect("append tar entry");
+            }
+            builder.finish().expect("finish tar");
+        }
+        {
+            let file = File::create(&tgz_path).expect("create tar.gz");
+            let mut encoder = GzEncoder::new(file, Compression::default());
+            encoder.write_all(&tar_bytes).expect("write gzip");
+            encoder.finish().expect("finish gzip");
+        }
+
+        let summary = inspect_archive(&tgz_path, 2).expect("inspect 12-entry tar.gz");
+        assert_eq!(summary.format, "tar.gz");
+        assert_eq!(summary.entries.len(), 2);
+        assert!(summary.truncated);
+        assert_eq!(summary.total_entries, 3);
+
+        assert!(is_virtual_filesystem("proc"));
+        assert!(is_virtual_filesystem("TMPFS"));
+        assert!(is_virtual_filesystem("cgroup2"));
+        assert!(!is_virtual_filesystem("ext4"));
+        assert!(!is_virtual_filesystem("exfat"));
+        assert!(!is_virtual_filesystem("fuse.sshfs"));
+
+        let proc_mounts = "\
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+tmpfs /run tmpfs rw,nosuid,nodev 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec 0 0
+/dev/nvme0n1p2 / ext4 rw,relatime 0 0
+/dev/sdb1 /run/media/testuser/USB exfat rw,nosuid,nodev 0 0
+";
+        let parsed = parse_proc_mounts(proc_mounts, Path::new("/run/media"));
+        assert_eq!(parsed.len(), 6);
+
+        let ui_mounts = prioritize_mounts_for_ui(parsed);
+        assert_eq!(ui_mounts.len(), 2);
+        assert!(ui_mounts[0].removable);
+        assert_eq!(ui_mounts[0].device, "/dev/sdb1");
+        assert_eq!(
+            ui_mounts[0].mount_point,
+            PathBuf::from("/run/media/testuser/USB")
+        );
+        assert!(!ui_mounts[1].removable);
+        assert_eq!(ui_mounts[1].device, "/dev/nvme0n1p2");
+        assert_eq!(ui_mounts[1].mount_point, PathBuf::from("/"));
     }
 }
