@@ -10,5 +10,18 @@ description = "Session lifecycle menu (logout, lock, suspend, reboot, shutdown v
 bound_component = "power-session"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0179"
+title = "power-session: Default lock_command bypasses tycho-lock, destructive actions lack confirmation, and --key does not send to tycho-osd.sock"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:35Z"
+
+[[items.bugs]]
+id = "BUG-0180"
+title = "power-session: Unprivileged sysfs platform_profile writes, no default config auto-load, and dead key_controller match arms"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:35Z"

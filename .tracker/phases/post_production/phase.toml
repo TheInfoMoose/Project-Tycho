@@ -165,5 +165,5 @@ type = "rust_crate"
 path = "domains/tycho-files"
 
 [summary]
-total_items = 24
+total_items = 74
 completed_items = 24

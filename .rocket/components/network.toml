@@ -38,3 +38,13 @@ external_id = "FEAT-0029"
 external_id = "FEAT-0029"
 title = "Replaceable networking and Bluetooth backend (systemd-networkd + iwd default, WireGuard .conf and OpenVPN .ovpn manual/file ingestion, bluetui/bluez, Polkit helper)"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0183"
+title = "network: Unprivileged tycho-network-ctl vpn list invokes pkexec auth_admin_keep on 0o700 /etc/wireguard during tycho-control startup"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0184"
+title = "network: snapshot() fails hard when networkctl is absent, reload-networkd is unused, and no interactive network_tui exists"
+status = "pending"

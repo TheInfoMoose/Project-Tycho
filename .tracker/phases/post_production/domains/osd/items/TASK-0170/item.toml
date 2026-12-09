@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0170"
+type = "task"
+title = "osd: Add systemd/tycho-osd.service and wire live volume/brightness/media/power-profile/NumLock event sources"
+status = "open"
+severity = "high"
+scope_ref = "osd"
+created_at = "2026-12-09T22:05:34Z"
+updated_at = "2026-12-09T22:05:34Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

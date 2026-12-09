@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0182"
+type = "bug"
+title = "tycho-files: Enter/l/Right on regular files never opens files, core ops.rs actions unwired in TUI, and missing tycho-files.desktop"
+status = "open"
+severity = "high"
+scope_ref = "tycho-files"
+created_at = "2026-12-09T22:05:53Z"
+updated_at = "2026-12-09T22:05:53Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

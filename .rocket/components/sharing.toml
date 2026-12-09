@@ -41,6 +41,16 @@ title = "Replaceable LAN discoverability (mDNS/wsdd), native wayvnc remote deskt
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0185"
+title = "sharing: tycho-sharing-helper omits smb.conf include and smbd reload, and no wayvnc.service unit exists"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0118"
 title = "sharing & network: add CLI execution (run_cli/execute_command) and unprivileged vpn list tests"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0174"
+title = "sharing: Wire sshd/vsftpd daemon config generation, add smbpasswd helper, and reduce sequential snapshot() calls"
 status = "pending"

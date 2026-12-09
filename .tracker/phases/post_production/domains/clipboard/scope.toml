@@ -6,5 +6,11 @@ description = "Wayland clipboard persistence and history picker (e.g., wl-clipbo
 bound_component = "clipboard"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0189"
+title = "clipboard: tycho-clipboard-ctl pick exits 1 out-of-the-box (empty TYCHO_CLIPBOARD_PICKER_CMD) and daemon omits primary selection watcher"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

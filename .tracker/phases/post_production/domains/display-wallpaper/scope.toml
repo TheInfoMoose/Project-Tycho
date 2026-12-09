@@ -6,5 +6,11 @@ description = "Monitor/output configuration (5120x1440 scale/refresh, hotplug pr
 bound_component = "display-wallpaper"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0186"
+title = "display-wallpaper: Uncommented hardware-specific DP-1 5120x1440 stanza in outputs.toml and live daemon ignores output profiles/hotplug"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:06:11Z"

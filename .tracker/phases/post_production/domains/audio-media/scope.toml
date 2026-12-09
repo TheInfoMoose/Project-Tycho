@@ -11,3 +11,10 @@ description = "User-session audio and media routing powered by PipeWire and Wire
 [items]
 bugs = []
 features = []
+
+[[items.tasks]]
+id = "TASK-0175"
+title = "audio-media: Add pipewire.socket ordering to tycho-audio.target, sink/source switching to tycho-audio-ctl, and review WirePlumber idle-suspend policy"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

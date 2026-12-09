@@ -9,5 +9,11 @@ description = "Wayland region, window, and full-screen screenshot capture (e.g.,
 bound_component = "screenshot-capture"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0192"
+title = "screenshot-capture: screenshot window falls back to slurp drag instead of window geometry IPC, sub-second filename overwrites, and no Print hotkey"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

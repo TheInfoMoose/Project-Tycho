@@ -9,8 +9,26 @@ tracked_files = [
     "TUI_DESKTOP_SUMMARY.md",
 ]
 
-[items]
-bugs = []
+[[items.bugs]]
+id = "BUG-0195"
+title = "desktop: scripts/verify-release.sh skips release_features/optional_features and ignores invalid manifest fields (false-green gate)"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:06:29Z"
+
+[[items.bugs]]
+id = "BUG-0196"
+title = "desktop: packaging/novos-manifest.toml omits libdrm, dbus-user-session, unit enablement symlinks, and runtime packages for 11 integrated components"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:06:29Z"
+
+[[items.bugs]]
+id = "BUG-0197"
+title = "desktop: scripts/measure-baseline.sh RETURN trap leaks tmp_dir on error and scripts/phased-step.sh invokes bare neb"
+status = "open"
+severity = "low"
+created_at = "2026-12-09T22:06:29Z"
 
 [[items.features]]
 id = "FEAT-0006"
@@ -102,3 +120,17 @@ title = "Reconcile docs/baselines/phase0-ram-vram.md ## 1. Test Matrix and ## 3.
 status = "closed"
 severity = "medium"
 created_at = "2026-12-09T12:14:27Z"
+
+[[items.tasks]]
+id = "TASK-0177"
+title = "desktop: Capture live hardware baseline metrics (tycho-compositor idle RAM/VRAM <= 150 MiB, DRM VRR/tearing, arm64) in docs/baselines/"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:06:29Z"
+
+[[items.tasks]]
+id = "TASK-0178"
+title = "desktop: Reconcile post-RC metadata drift (.rocket placeholder flags, .tracker/project.toml components, plan/orrery Up Next, README caveats)"
+status = "open"
+severity = "low"
+created_at = "2026-12-09T22:06:30Z"

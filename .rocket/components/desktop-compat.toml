@@ -46,3 +46,8 @@ status = "complete"
 external_id = "FEAT-0005"
 title = "Unified cursor, GTK/Qt dark-mode portal, font stack, and xdg-mime default handlers"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0187"
+title = "desktop-compat: tycho-mimeapps.list points to Nautilus/Thunar instead of tycho-files, TYCHO_XWAYLAND_* disconnected, and global GTK_THEME override"
+status = "pending"

@@ -9,5 +9,11 @@ description = "Consistent keyboard layout, repeat rate, pointer acceleration/sen
 bound_component = "input-config"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0188"
+title = "input-config: tycho-input-apply omits GTK_IM_MODULE without compositor zwp_text_input_v3 and spawns unsupervised fcitx5 in Type=oneshot"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

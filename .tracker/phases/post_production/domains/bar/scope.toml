@@ -9,5 +9,25 @@ description = "Thin ratatui status bar showing workspace state, active window, s
 bound_component = "bar"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0164"
+title = "bar: SwitchWorkspace IPC expects Ack while tycho-compositor returns GeometryCommits (masked by mock test)"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:04:32Z"
+
+[[items.bugs]]
+id = "BUG-0165"
+title = "bar: SNI tray protocol gaps, single-monitor windowing, and 100ms/2s polling overhead"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:04:59Z"
+
+[[items.tasks]]
+id = "TASK-0163"
+title = "bar: Add systemd user unit (tycho-bar.service), default /etc/tycho/bar.toml, and config auto-load"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:04:59Z"

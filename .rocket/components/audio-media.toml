@@ -33,3 +33,8 @@ external_id = "FEAT-0001"
 external_id = "FEAT-0001"
 title = "PipeWire + WirePlumber user session routing, compat bridges, and volume/sink control contract"
 status = "complete"
+
+[[external_tasks]]
+external_id = "TASK-0175"
+title = "audio-media: Add pipewire.socket ordering to tycho-audio.target, sink/source switching to tycho-audio-ctl, and review WirePlumber idle-suspend policy"
+status = "pending"

@@ -10,5 +10,60 @@ tech_stack = [
 description = "Custom Smithay-based Wayland compositor providing DRM/KMS and nested winit backends, unified input/seat routing, Wayland shell/capture/lock protocols, instant-snap tycho-tiler integration, and Unix-socket IPC. Zero animations and zero in-compositor media codecs."
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0171"
+title = "tycho-compositor: Drop PointerAxis scroll events on DRM/KMS and winit (and PointerMotion on winit)"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:05:17Z"
+
+[[items.bugs]]
+id = "BUG-0172"
+title = "tycho-compositor: No pointer cursor tracking or rendering on DRM/KMS"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:05:17Z"
+
+[[items.bugs]]
+id = "BUG-0173"
+title = "tycho-compositor: Wire input-config (repeat delay/rate, libinput pointer/touchpad options, runtime IPC reload) instead of hardcoded seat defaults"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:17Z"
+
+[[items.bugs]]
+id = "BUG-0174"
+title = "tycho-compositor: Physical DRM tearing (async pageflip) is telemetry-only; queue_buffer() always sync-flips"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:18Z"
+
+[[items.bugs]]
+id = "BUG-0175"
+title = "tycho-compositor: Protocol & state gaps (stale floating_drag, unwired EdgeBond resize, empty grab, headless frame callbacks, import_dmabuf check, sandbox XWayland test)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:18Z"
+
+[[items.tasks]]
+id = "TASK-0165"
+title = "tycho-compositor: Add keyboard WM actions (focus nav, send_close, move-to-workspace, app/launcher/lock/media hotkeys) and keybind config parser"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:05:17Z"
+
+[[items.tasks]]
+id = "TASK-0166"
+title = "tycho-compositor: Auto-load /etc/tycho/outputs.toml, add multi-output runtime, and implement DPMS, zwp_text_input_v3, and wlr-output-management"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:18Z"
+
+[[items.tasks]]
+id = "TASK-0167"
+title = "tycho-compositor: Replace 62.5 Hz IpcServer idle polling with calloop FD source and hoist z-order recomputation out of loops"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:18Z"

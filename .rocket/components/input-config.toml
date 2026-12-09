@@ -33,3 +33,8 @@ external_id = "FEAT-0009"
 external_id = "FEAT-0009"
 title = "tycho-control to tycho-compositor XKB keymap, repeat rate, libinput pointer accel/sensitivity, and optional fcitx5 IME config"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0188"
+title = "input-config: tycho-input-apply omits GTK_IM_MODULE without compositor zwp_text_input_v3 and spawns unsupervised fcitx5 in Type=oneshot"
+status = "pending"

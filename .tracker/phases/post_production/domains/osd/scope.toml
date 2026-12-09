@@ -9,5 +9,18 @@ tech_stack = [
 description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire, backlight, and tycho-compositor IPC."
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0178"
+title = "osd: Missing main_loop.quit(), 40 Hz idle polling in both backends, and rust-ui uppercase-only/no-icon rendering"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:35Z"
+
+[[items.tasks]]
+id = "TASK-0170"
+title = "osd: Add systemd/tycho-osd.service and wire live volume/brightness/media/power-profile/NumLock event sources"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:34Z"

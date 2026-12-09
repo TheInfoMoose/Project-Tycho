@@ -25,3 +25,10 @@ title = "Fix BUG-0163: eliminate mock_cli_comp startup/SIGTERM PID-recording rac
 status = "closed"
 severity = "medium"
 created_at = "2026-12-09T16:34:58Z"
+
+[[items.tasks]]
+id = "TASK-0176"
+title = "greeter: Add ReGreet theme/CSS defaults and review GDK_BACKEND=wayland and fallback wayland-* socket scan"
+status = "open"
+severity = "low"
+created_at = "2026-12-09T22:06:29Z"

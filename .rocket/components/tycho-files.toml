@@ -49,3 +49,13 @@ status = "complete"
 external_id = "BUG-0160"
 title = "tycho-files: prioritize_mounts_for_ui leaks fuse.portal, fuse.gvfsd-fuse, and nfsd pseudo-mounts into Mounts UI"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0182"
+title = "tycho-files: Enter/l/Right on regular files never opens files, core ops.rs actions unwired in TUI, and missing tycho-files.desktop"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0173"
+title = "tycho-files: Move synchronous refresh_preview off UI loop and add missing daily-driver TUI actions and ? help overlay"
+status = "pending"

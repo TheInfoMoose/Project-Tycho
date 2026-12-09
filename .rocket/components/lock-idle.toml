@@ -32,3 +32,8 @@ external_id = "FEAT-0012"
 external_id = "FEAT-0012"
 title = "ext-session-lock-v1 screen locker and ext-idle-notify-v1 idle/DPMS daemon over tycho-compositor"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0191"
+title = "lock-idle: Unconfigured white swaylock screen, disabled DPMS hooks (TYCHO_DPMS_OFF_CMD empty), and no Meta+L binding"
+status = "pending"

@@ -9,5 +9,11 @@ description = "Automatic mounting and safe ejection of USB and external drives (
 bound_component = "removable-media"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0190"
+title = "removable-media: Default /run/media mount root mismatches Debian udisks2 /media/$USER without UDISKS_FILESYSTEM_SHARED udev rule"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

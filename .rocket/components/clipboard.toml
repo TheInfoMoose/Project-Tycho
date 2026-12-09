@@ -29,3 +29,8 @@ external_id = "FEAT-0003"
 external_id = "FEAT-0003"
 title = "wlr-data-control-v1/ext-data-control-v1 clipboard persistence and history picker over tycho-compositor"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0189"
+title = "clipboard: tycho-clipboard-ctl pick exits 1 out-of-the-box (empty TYCHO_CLIPBOARD_PICKER_CMD) and daemon omits primary selection watcher"
+status = "pending"

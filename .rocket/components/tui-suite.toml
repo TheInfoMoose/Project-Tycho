@@ -40,3 +40,8 @@ status = "complete"
 external_id = "BUG-0159"
 title = "tui-suite / novos-manifest: chromium-flags.conf mapped verbatim to Debian /etc/chromium.d/tycho-wayland shell drop-in"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0166"
+title = "tui-suite: /etc/tycho/slots.toml omits launcher and 8 other default slots (breaks bar Apps with exit 2) and hardcodes -e for --in-terminal"
+status = "pending"

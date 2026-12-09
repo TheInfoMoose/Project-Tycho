@@ -10,5 +10,25 @@ description = "Side-by-side Wayland desktop session entry, systemd/D-Bus environ
 bound_component = "session-entry"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0168"
+title = "session-entry: Incomplete session autostart (target omits shell/plumbing units, tycho.desktop omits --xwayland, missing --outputs-config and startup.toml)"
+status = "open"
+severity = "critical"
+created_at = "2026-12-09T22:04:59Z"
+
+[[items.bugs]]
+id = "BUG-0169"
+title = "session-entry: Startup profile SwitchWorkspace races async spawn_detached and main.rs lacks SIGTERM/SIGHUP teardown handler"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:04:59Z"
+
+[[items.bugs]]
+id = "BUG-0170"
+title = "session-entry: Reconcile stale nebulous.component.toml metadata (shell/custom vs Rust crate)"
+status = "open"
+severity = "low"
+created_at = "2026-12-09T22:04:59Z"

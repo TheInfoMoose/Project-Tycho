@@ -53,6 +53,31 @@ title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hoo
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0171"
+title = "tycho-compositor: Drop PointerAxis scroll events on DRM/KMS and winit (and PointerMotion on winit)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0172"
+title = "tycho-compositor: No pointer cursor tracking or rendering on DRM/KMS"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0173"
+title = "tycho-compositor: Wire input-config (repeat delay/rate, libinput pointer/touchpad options, runtime IPC reload) instead of hardcoded seat defaults"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0174"
+title = "tycho-compositor: Physical DRM tearing (async pageflip) is telemetry-only; queue_buffer() always sync-flips"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0175"
+title = "tycho-compositor: Protocol & state gaps (stale floating_drag, unwired EdgeBond resize, empty grab, headless frame callbacks, import_dmabuf check, sandbox XWayland test)"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"
 status = "pending"
@@ -60,4 +85,19 @@ status = "pending"
 [[external_tasks]]
 external_id = "TASK-0073"
 title = "Log/expose XWayland DISPLAY number, guard duplicate spawn_xwayland, and wire X11<->Wayland selection bridge"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0165"
+title = "tycho-compositor: Add keyboard WM actions (focus nav, send_close, move-to-workspace, app/launcher/lock/media hotkeys) and keybind config parser"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0166"
+title = "tycho-compositor: Auto-load /etc/tycho/outputs.toml, add multi-output runtime, and implement DPMS, zwp_text_input_v3, and wlr-output-management"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0167"
+title = "tycho-compositor: Replace 62.5 Hz IpcServer idle polling with calloop FD source and hoist z-order recomputation out of loops"
 status = "pending"

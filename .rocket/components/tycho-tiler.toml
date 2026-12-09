@@ -44,3 +44,13 @@ status = "complete"
 external_id = "FEAT-0028"
 title = "Sticky Tiles modifier-activated floating snap, optional EdgeBond/group coupled resize, startup profile resolver, and property tests"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0167"
+title = "tycho-tiler: ZonePreset::rects() hardcodes 12-col coordinates without 6x6 Standard16x9 layout (InvalidRect on 16:9)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0164"
+title = "tycho-tiler: Add directional/cycle focus primitives, unbond helper, and align Pushed vs Slid settle semantics"
+status = "pending"

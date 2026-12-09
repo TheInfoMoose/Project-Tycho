@@ -1,0 +1,19 @@
+schema_version = 2
+
+[item]
+id = "TASK-0174"
+type = "task"
+title = "sharing: Wire sshd/vsftpd daemon config generation, add smbpasswd helper, and reduce sequential snapshot() calls"
+status = "open"
+severity = "medium"
+scope_ref = "sharing"
+created_at = "2026-12-09T22:05:53Z"
+updated_at = "2026-12-09T22:05:53Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

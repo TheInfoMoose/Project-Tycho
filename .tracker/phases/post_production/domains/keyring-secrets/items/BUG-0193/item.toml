@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0193"
+type = "bug"
+title = "keyring-secrets: tycho-keyring.service (Type=oneshot) spawns unsupervised background daemon without Restart="
+status = "open"
+severity = "low"
+scope_ref = "keyring-secrets"
+created_at = "2026-12-09T22:06:29Z"
+updated_at = "2026-12-09T22:06:29Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

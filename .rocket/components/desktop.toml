@@ -34,3 +34,28 @@ status = "complete"
 external_id = "FEAT-0006"
 title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0195"
+title = "desktop: scripts/verify-release.sh skips release_features/optional_features and ignores invalid manifest fields (false-green gate)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0196"
+title = "desktop: packaging/novos-manifest.toml omits libdrm, dbus-user-session, unit enablement symlinks, and runtime packages for 11 integrated components"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0197"
+title = "desktop: scripts/measure-baseline.sh RETURN trap leaks tmp_dir on error and scripts/phased-step.sh invokes bare neb"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0177"
+title = "desktop: Capture live hardware baseline metrics (tycho-compositor idle RAM/VRAM <= 150 MiB, DRM VRR/tearing, arm64) in docs/baselines/"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0178"
+title = "desktop: Reconcile post-RC metadata drift (.rocket placeholder flags, .tracker/project.toml components, plan/orrery Up Next, README caveats)"
+status = "pending"

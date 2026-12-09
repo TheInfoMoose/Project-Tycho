@@ -37,3 +37,13 @@ status = "complete"
 external_id = "FEAT-0011"
 title = "GTK 4 port of sway-apps-menu (categorized App Menu + --spotlight launcher) with gtk4-layer-shell, XDG .desktop/$XDG_CURRENT_DESKTOP support, Unix toggle socket, and tycho-control slot config"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0176"
+title = "launcher: Capture-phase arrow trap, silent launch errors, .desktop parser gaps, and missing --dmenu / /etc/tycho/launcher.toml"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0168"
+title = "launcher: Defer .desktop scan past toggle check, avoid full ListBoxRow rebuild per keystroke, and evaluate Layer::Overlay"
+status = "pending"

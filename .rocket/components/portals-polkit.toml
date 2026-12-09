@@ -36,6 +36,11 @@ title = "xdg-desktop-portal + xdg-desktop-portal-gtk (GTK 4) + screencast captur
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0194"
+title = "portals-polkit: tycho-polkit-agent.service fails after 5 retries when no Polkit agent package is installed"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0093"
 title = "Add resolve_standard_agent auto-discovery and missing-agent tests to tycho-portals-verify.sh"
 status = "pending"

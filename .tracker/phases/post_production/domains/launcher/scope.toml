@@ -9,5 +9,18 @@ description = "Desktop launcher for applications, commands, and TUI popovers. Us
 bound_component = "launcher"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0176"
+title = "launcher: Capture-phase arrow trap, silent launch errors, .desktop parser gaps, and missing --dmenu / /etc/tycho/launcher.toml"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:34Z"
+
+[[items.tasks]]
+id = "TASK-0168"
+title = "launcher: Defer .desktop scan past toggle check, avoid full ListBoxRow rebuild per keystroke, and evaluate Layer::Overlay"
+status = "open"
+severity = "low"
+created_at = "2026-12-09T22:05:34Z"

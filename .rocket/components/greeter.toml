@@ -44,3 +44,8 @@ status = "complete"
 external_id = "BUG-0163"
 title = "greeter: tycho-greeter-verify.sh mock_cli_comp races SIGTERM before recording PID"
 status = "complete"
+
+[[external_tasks]]
+external_id = "TASK-0176"
+title = "greeter: Add ReGreet theme/CSS defaults and review GDK_BACKEND=wayland and fallback wayland-* socket scan"
+status = "pending"

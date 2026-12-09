@@ -32,3 +32,8 @@ external_id = "FEAT-0018"
 external_id = "FEAT-0018"
 title = "Headless udisks2 + Polkit USB/external drive automount and safe ejection"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0190"
+title = "removable-media: Default /run/media mount root mismatches Debian udisks2 /media/$USER without UDISKS_FILESYSTEM_SHARED udev rule"
+status = "pending"

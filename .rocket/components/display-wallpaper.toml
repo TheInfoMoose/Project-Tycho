@@ -29,3 +29,8 @@ external_id = "FEAT-0007"
 external_id = "FEAT-0007"
 title = "Multi-aspect output profiles (32:9, 21:9, 16:9/16:10) and wlr-layer-shell background surface over tycho-compositor"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0186"
+title = "display-wallpaper: Uncommented hardware-specific DP-1 5120x1440 stanza in outputs.toml and live daemon ignores output profiles/hotplug"
+status = "pending"

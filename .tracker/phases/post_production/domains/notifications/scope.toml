@@ -10,5 +10,18 @@ tech_stack = [
 description = "Desktop notification daemon implementing org.freedesktop.Notifications over D-Bus rendered on wlr-layer-shell (GTK 4 first or slot-swappable via tycho-control)."
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0177"
+title = "notifications: Missing connect_destroy, replaces_id history dupes, image-data/image-path ignored, no history UI, and 4 Hz idle polling"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:34Z"
+
+[[items.tasks]]
+id = "TASK-0169"
+title = "notifications: Add systemd/tycho-notifications.service and org.freedesktop.Notifications D-Bus activation file"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:34Z"

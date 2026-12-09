@@ -6,5 +6,11 @@ description = "Wayland idle management (DPMS/suspend) and screen locking daemon 
 bound_component = "lock-idle"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0191"
+title = "lock-idle: Unconfigured white swaylock screen, disabled DPMS hooks (TYCHO_DPMS_OFF_CMD empty), and no Meta+L binding"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:06:11Z"

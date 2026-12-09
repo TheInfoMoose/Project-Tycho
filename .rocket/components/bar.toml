@@ -34,3 +34,18 @@ external_id = "FEAT-0002"
 external_id = "FEAT-0002"
 title = "GTK 4 wlr-layer-shell status bar with tycho-compositor IPC workspaces, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray"
 status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0164"
+title = "bar: SwitchWorkspace IPC expects Ack while tycho-compositor returns GeometryCommits (masked by mock test)"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0165"
+title = "bar: SNI tray protocol gaps, single-monitor windowing, and 100ms/2s polling overhead"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0163"
+title = "bar: Add systemd user unit (tycho-bar.service), default /etc/tycho/bar.toml, and config auto-load"
+status = "pending"

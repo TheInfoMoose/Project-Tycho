@@ -24,9 +24,23 @@ status = "closed"
 severity = "medium"
 created_at = "2026-12-09T12:05:46Z"
 
+[[items.bugs]]
+id = "BUG-0182"
+title = "tycho-files: Enter/l/Right on regular files never opens files, core ops.rs actions unwired in TUI, and missing tycho-files.desktop"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:53Z"
+
 [[items.features]]
 id = "FEAT-0031"
 title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"
 status = "closed"
 severity = "medium"
 created_at = "2026-12-09T11:47:20Z"
+
+[[items.tasks]]
+id = "TASK-0173"
+title = "tycho-files: Move synchronous refresh_preview off UI loop and add missing daily-driver TUI actions and ? help overlay"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:53Z"

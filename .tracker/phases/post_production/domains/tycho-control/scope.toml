@@ -11,5 +11,25 @@ bound_component = "tycho-control"
 tracked_files = ["TUI_DESKTOP_SUMMARY.md"]
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0181"
+title = "tycho-control: Missing /etc/tycho/sharing.toml fallback and broken network_tui slot binding"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:52Z"
+
+[[items.tasks]]
+id = "TASK-0171"
+title = "tycho-control: Wire dead backend methods and Display/Input/Network/Sharing/Slots controls into TUI & GUI, add GUI Refresh and .desktop file"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:05:53Z"
+
+[[items.tasks]]
+id = "TASK-0172"
+title = "tycho-control: Move blocking IPC/CLI calls off TUI event thread and parallelize snapshot() queries"
+status = "open"
+severity = "medium"
+created_at = "2026-12-09T22:05:53Z"

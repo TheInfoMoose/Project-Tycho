@@ -10,5 +10,11 @@ description = "Graphical and gaming compatibility layer: XWayland DPI/scaling fo
 bound_component = "desktop-compat"
 
 [items]
-bugs = []
 features = []
+
+[[items.bugs]]
+id = "BUG-0187"
+title = "desktop-compat: tycho-mimeapps.list points to Nautilus/Thunar instead of tycho-files, TYCHO_XWAYLAND_* disconnected, and global GTK_THEME override"
+status = "open"
+severity = "high"
+created_at = "2026-12-09T22:06:11Z"
