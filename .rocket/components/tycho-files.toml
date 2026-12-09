@@ -29,4 +29,37 @@ id = "tycho_files_f1"
 title = "Stripped Yazi-inspired pure-Rust TUI file manager (async indexing, Miller columns, bulk ops, udisks2 mounts, Kitty Graphics previews; zero Lua/DDS bloat)"
 pushed = false
 
-external_tasks = []
+[[external_tasks]]
+external_id = "BUG-0142"
+title = "tycho-files: default relative '.' path breaks Parent Miller column and h/Left parent navigation"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0143"
+title = "tycho-files: ConfirmDelete re-reads active_targets() on y and mouse events bypass modal modes"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0144"
+title = "tycho-files: run_tui discards IndexWorker generation ID allowing stale snapshots to overwrite navigation"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0145"
+title = "tycho-files: refresh_preview runs sync dir/archive/special-file I/O on UI thread and tar scan runs past max_entries"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0146"
+title = "tycho-files: Kitty Graphics preview uses stale dimensions on startup and Event::Resize"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0147"
+title = "tycho-files: Mounts drawer allows ejecting fixed mounts and buries removable drives under virtual mounts"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0150"
+title = "tycho-files & osd: add Phase 5A.1 regression tests for relative startup, modal mouse guard, stale gen drop, Kitty resize dims, fixed-mount eject guard, and OSD Media glyph bounds"
+status = "pending"

@@ -1,0 +1,8 @@
+[scope]
+id = "tycho-files"
+target = "crates/tycho-files"
+tech_stack = []
+
+[items]
+bugs = []
+features = []

@@ -15,6 +15,13 @@ status = "closed"
 severity = "high"
 created_at = "2026-12-09T02:00:21Z"
 
+[[items.bugs]]
+id = "BUG-0148"
+title = "osd: pure-Rust render_osd_pill_argb8888 clips value_label at usable_w/2 even when text fits at scale=2"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T04:16:22Z"
+
 [[items.features]]
 id = "FEAT-0014"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"

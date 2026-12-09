@@ -1,0 +1,56 @@
+[scope]
+id = "tycho-files"
+target = "crates/tycho-files"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0142"
+title = "tycho-files: default relative '.' path breaks Parent Miller column and h/Left parent navigation"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T04:16:17Z"
+
+[[items.bugs]]
+id = "BUG-0143"
+title = "tycho-files: ConfirmDelete re-reads active_targets() on y and mouse events bypass modal modes"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T04:16:18Z"
+
+[[items.bugs]]
+id = "BUG-0144"
+title = "tycho-files: run_tui discards IndexWorker generation ID allowing stale snapshots to overwrite navigation"
+status = "pending"
+severity = "high"
+created_at = "2026-12-09T04:16:19Z"
+
+[[items.bugs]]
+id = "BUG-0145"
+title = "tycho-files: refresh_preview runs sync dir/archive/special-file I/O on UI thread and tar scan runs past max_entries"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T04:16:20Z"
+
+[[items.bugs]]
+id = "BUG-0146"
+title = "tycho-files: Kitty Graphics preview uses stale dimensions on startup and Event::Resize"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T04:16:21Z"
+
+[[items.bugs]]
+id = "BUG-0147"
+title = "tycho-files: Mounts drawer allows ejecting fixed mounts and buries removable drives under virtual mounts"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T04:16:22Z"
+
+[[items.tasks]]
+id = "TASK-0150"
+title = "tycho-files & osd: add Phase 5A.1 regression tests for relative startup, modal mouse guard, stale gen drop, Kitty resize dims, fixed-mount eject guard, and OSD Media glyph bounds"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T04:16:23Z"

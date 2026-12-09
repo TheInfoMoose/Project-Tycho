@@ -32,6 +32,13 @@ status = "pending"
 severity = "low"
 created_at = "2026-12-09T02:56:02Z"
 
+[[items.bugs]]
+id = "BUG-0151"
+title = "osd: --benchmark-frames ignores --dry-run/--backend gtk4 and rust-ui daemon uses static config width"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T04:16:48Z"
+
 [[items.tasks]]
 id = "TASK-0143"
 title = "osd: unify next_reconnect_backoff_ms with production IPC loop and test valid-frame backoff reset"

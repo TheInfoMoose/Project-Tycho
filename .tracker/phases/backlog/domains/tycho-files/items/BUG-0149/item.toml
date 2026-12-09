@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0149"
+type = "bug"
+title = "tycho-files: Parent pane mouse scroll snaps back to current_dir on next redraw"
+status = "pending"
+severity = "low"
+scope_ref = "tycho-files"
+created_at = "2026-12-09T04:16:46Z"
+updated_at = "2026-12-09T04:17:41Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

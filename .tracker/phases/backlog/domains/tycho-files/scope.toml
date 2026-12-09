@@ -1,0 +1,35 @@
+[scope]
+id = "tycho-files"
+target = "crates/tycho-files"
+tech_stack = []
+
+[items]
+features = []
+
+[[items.bugs]]
+id = "BUG-0149"
+title = "tycho-files: Parent pane mouse scroll snaps back to current_dir on next redraw"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T04:16:46Z"
+
+[[items.bugs]]
+id = "BUG-0150"
+title = "tycho-files: single-file rename splits on commas and truncates active input tail in footer"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T04:16:46Z"
+
+[[items.bugs]]
+id = "BUG-0152"
+title = "tycho-files: CopyConflictPolicy::Overwrite conflates symlink-to-source and deletes target before verifying move"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T04:16:50Z"
+
+[[items.bugs]]
+id = "BUG-0153"
+title = "tycho-files: index_directory aborts entire listing on per-entry PermissionDenied from symlink_metadata"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T04:16:51Z"

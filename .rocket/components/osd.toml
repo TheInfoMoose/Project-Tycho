@@ -39,6 +39,16 @@ title = "osd: tight 100% CPU reconnect spin loop when compositor IPC connects th
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0148"
+title = "osd: pure-Rust render_osd_pill_argb8888 clips value_label at usable_w/2 even when text fits at scale=2"
+status = "pending"
+
+[[external_tasks]]
 external_id = "TASK-0143"
 title = "osd: unify next_reconnect_backoff_ms with production IPC loop and test valid-frame backoff reset"
+status = "pending"
+
+[[external_tasks]]
+external_id = "TASK-0149"
+title = "Fix STEP 5E POST_GATE grep missing -- before --benchmark-frames"
 status = "pending"
