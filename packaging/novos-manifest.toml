@@ -1,0 +1,598 @@
+# Project-Tycho Declarative NovOS Release Manifest
+# Consumed by NovOS build pipelines targeting amd64 and arm64.
+# Validated offline by: scripts/verify-release.sh --check-manifest
+
+schema_version = 1
+project = "Project-Tycho"
+target_release = "v1.0.0-rc1"
+architectures = ["amd64", "arm64"]
+excluded_subsystems = ["cups", "sane"]
+
+[slots]
+terminal = "rio"
+browser = "chromium"
+browser_novos_override = "ungoogled-chromium"
+system_monitor = "btop"
+bluetooth = "bluetui"
+file_manager = "tycho-files"
+
+# ==============================================================================
+# Independent Rust Packages (13 crates, 14 binaries, zero root Cargo workspace)
+# ==============================================================================
+
+[[rust_crates]]
+id = "tycho-tiler"
+manifest_path = "components/tycho-tiler/Cargo.toml"
+package = "tycho-tiler"
+kind = "lib"
+binaries = []
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = []
+
+[[rust_crates]]
+id = "tycho-compositor"
+manifest_path = "components/tycho-compositor/Cargo.toml"
+package = "tycho-compositor"
+kind = "bin"
+binaries = [
+  { name = "tycho-compositor", install_path = "/usr/bin/tycho-compositor" },
+]
+release_features = ["drm-kms", "xwayland"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libwayland-dev",
+  "libxkbcommon-dev",
+  "libinput-dev",
+  "libudev-dev",
+  "libseat-dev",
+  "libgbm-dev",
+  "libegl-dev",
+  "libpixman-1-dev",
+  "libdisplay-info-dev",
+]
+debian_runtime_deps = [
+  "libwayland-server0",
+  "libxkbcommon0",
+  "libinput10",
+  "libudev1",
+  "libseat1",
+  "libgbm1",
+  "libegl1",
+  "libpixman-1-0",
+  "libdisplay-info2",
+  "xwayland",
+]
+
+[[rust_crates]]
+id = "session-entry"
+manifest_path = "components/session-entry/Cargo.toml"
+package = "tycho-session"
+kind = "bin"
+binaries = [
+  { name = "tycho-session", install_path = "/usr/bin/tycho-session" },
+]
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = ["systemd", "dbus-user-session"]
+
+[[rust_crates]]
+id = "audio-media"
+manifest_path = "components/audio-media/Cargo.toml"
+package = "tycho-audio-ctl"
+kind = "bin"
+binaries = [
+  { name = "tycho-audio-ctl", install_path = "/usr/bin/tycho-audio-ctl" },
+]
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = [
+  "pipewire",
+  "wireplumber",
+  "pipewire-pulse",
+  "pipewire-alsa",
+  "libspa-0.2-bluetooth",
+]
+
+[[rust_crates]]
+id = "power-session"
+manifest_path = "components/power-session/Cargo.toml"
+package = "tycho-power-session"
+kind = "bin"
+binaries = [
+  { name = "tycho-power-session", install_path = "/usr/bin/tycho-power-session" },
+]
+release_features = ["gtk4-ui"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libgtk-4-dev",
+  "libgtk4-layer-shell-dev",
+]
+debian_runtime_deps = [
+  "libgtk-4-1",
+  "libgtk4-layer-shell0",
+  "systemd",
+  "power-profiles-daemon",
+]
+
+[[rust_crates]]
+id = "network"
+manifest_path = "components/network/Cargo.toml"
+package = "tycho-network"
+kind = "bin"
+binaries = [
+  { name = "tycho-network-ctl", install_path = "/usr/bin/tycho-network-ctl" },
+  { name = "tycho-network-helper", install_path = "/usr/libexec/tycho-network-helper" },
+]
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = [
+  "systemd",
+  "iwd",
+  "wireguard-tools",
+  "openvpn",
+  "bluez",
+  "polkitd",
+]
+
+[[rust_crates]]
+id = "sharing"
+manifest_path = "components/sharing/Cargo.toml"
+package = "tycho-sharing"
+kind = "bin"
+binaries = [
+  { name = "tycho-sharing-ctl", install_path = "/usr/bin/tycho-sharing-ctl" },
+  { name = "tycho-sharing-helper", install_path = "/usr/libexec/tycho-sharing-helper" },
+]
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = [
+  "systemd-resolved",
+  "wsdd",
+  "wayvnc",
+  "openssh-server",
+  "samba",
+  "ufw",
+  "polkitd",
+]
+
+[[rust_crates]]
+id = "tycho-control"
+manifest_path = "components/tycho-control/Cargo.toml"
+package = "tycho-control"
+kind = "bin"
+binaries = [
+  { name = "tycho-control", install_path = "/usr/bin/tycho-control" },
+]
+release_features = ["gtk4-ui"]
+debian_build_deps = ["cargo", "rustc", "pkg-config", "libgtk-4-dev"]
+debian_runtime_deps = ["libgtk-4-1"]
+
+[[rust_crates]]
+id = "bar"
+manifest_path = "components/bar/Cargo.toml"
+package = "tycho-bar"
+kind = "bin"
+binaries = [
+  { name = "tycho-bar", install_path = "/usr/bin/tycho-bar" },
+]
+release_features = ["gtk4-ui"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libgtk-4-dev",
+  "libgtk4-layer-shell-dev",
+]
+debian_runtime_deps = ["libgtk-4-1", "libgtk4-layer-shell0"]
+
+[[rust_crates]]
+id = "launcher"
+manifest_path = "components/launcher/Cargo.toml"
+package = "tycho-launcher"
+kind = "bin"
+binaries = [
+  { name = "tycho-launcher", install_path = "/usr/bin/tycho-launcher" },
+]
+release_features = ["gtk4-ui"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libgtk-4-dev",
+  "libgtk4-layer-shell-dev",
+]
+debian_runtime_deps = ["libgtk-4-1", "libgtk4-layer-shell0"]
+
+[[rust_crates]]
+id = "notifications"
+manifest_path = "components/notifications/Cargo.toml"
+package = "tycho-notifications"
+kind = "bin"
+binaries = [
+  { name = "tycho-notifications", install_path = "/usr/bin/tycho-notifications" },
+]
+release_features = ["gtk4-ui"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libgtk-4-dev",
+  "libgtk4-layer-shell-dev",
+]
+debian_runtime_deps = ["libgtk-4-1", "libgtk4-layer-shell0", "dbus-user-session"]
+
+[[rust_crates]]
+id = "osd"
+manifest_path = "components/osd/Cargo.toml"
+package = "tycho-osd"
+kind = "bin"
+binaries = [
+  { name = "tycho-osd", install_path = "/usr/bin/tycho-osd" },
+]
+release_features = ["gtk4-ui"]
+optional_features = ["rust-ui"]
+debian_build_deps = [
+  "cargo",
+  "rustc",
+  "pkg-config",
+  "libgtk-4-dev",
+  "libgtk4-layer-shell-dev",
+]
+debian_runtime_deps = ["libgtk-4-1", "libgtk4-layer-shell0"]
+
+[[rust_crates]]
+id = "tycho-files"
+manifest_path = "components/tycho-files/Cargo.toml"
+package = "tycho-files"
+kind = "bin"
+binaries = [
+  { name = "tycho-files", install_path = "/usr/bin/tycho-files" },
+]
+release_features = []
+debian_build_deps = ["cargo", "rustc"]
+debian_runtime_deps = ["udisks2"]
+
+# ==============================================================================
+# Runtime Scripts (components/*/bin/* excluding *-verify.sh)
+# ==============================================================================
+
+[[install_files]]
+source = "components/clipboard/bin/tycho-clipboard-ctl"
+target = "/usr/bin/tycho-clipboard-ctl"
+mode = "0755"
+
+[[install_files]]
+source = "components/clipboard/bin/tycho-clipboard-daemon"
+target = "/usr/bin/tycho-clipboard-daemon"
+mode = "0755"
+
+[[install_files]]
+source = "components/desktop-compat/bin/tycho-desktop-compat-init"
+target = "/usr/bin/tycho-desktop-compat-init"
+mode = "0755"
+
+[[install_files]]
+source = "components/display-wallpaper/bin/tycho-wallpaper-daemon"
+target = "/usr/bin/tycho-wallpaper-daemon"
+mode = "0755"
+
+[[install_files]]
+source = "components/greeter/bin/tycho-greeter-session"
+target = "/usr/bin/tycho-greeter-session"
+mode = "0755"
+
+[[install_files]]
+source = "components/input-config/bin/tycho-input-apply"
+target = "/usr/bin/tycho-input-apply"
+mode = "0755"
+
+[[install_files]]
+source = "components/keyring-secrets/bin/tycho-keyring-init"
+target = "/usr/bin/tycho-keyring-init"
+mode = "0755"
+
+[[install_files]]
+source = "components/lock-idle/bin/tycho-idle-daemon"
+target = "/usr/bin/tycho-idle-daemon"
+mode = "0755"
+
+[[install_files]]
+source = "components/lock-idle/bin/tycho-lock"
+target = "/usr/bin/tycho-lock"
+mode = "0755"
+
+[[install_files]]
+source = "components/portals-polkit/bin/tycho-polkit-agent"
+target = "/usr/bin/tycho-polkit-agent"
+mode = "0755"
+
+[[install_files]]
+source = "components/removable-media/bin/tycho-removable-media-ctl"
+target = "/usr/bin/tycho-removable-media-ctl"
+mode = "0755"
+
+[[install_files]]
+source = "components/removable-media/bin/tycho-removable-media-daemon"
+target = "/usr/bin/tycho-removable-media-daemon"
+mode = "0755"
+
+[[install_files]]
+source = "components/screenshot-capture/bin/tycho-capture"
+target = "/usr/bin/tycho-capture"
+mode = "0755"
+
+[[install_files]]
+source = "components/tui-suite/bin/tycho-slot-launch"
+target = "/usr/bin/tycho-slot-launch"
+mode = "0755"
+
+# ==============================================================================
+# Systemd User Units (components/*/systemd/*)
+# ==============================================================================
+
+[[install_files]]
+source = "components/audio-media/systemd/tycho-audio.target"
+target = "/usr/lib/systemd/user/tycho-audio.target"
+mode = "0644"
+
+[[install_files]]
+source = "components/clipboard/systemd/tycho-clipboard.service"
+target = "/usr/lib/systemd/user/tycho-clipboard.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/desktop-compat/systemd/tycho-desktop-compat.service"
+target = "/usr/lib/systemd/user/tycho-desktop-compat.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/display-wallpaper/systemd/tycho-wallpaper.service"
+target = "/usr/lib/systemd/user/tycho-wallpaper.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/input-config/systemd/tycho-input.service"
+target = "/usr/lib/systemd/user/tycho-input.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/keyring-secrets/systemd/tycho-keyring.service"
+target = "/usr/lib/systemd/user/tycho-keyring.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/lock-idle/systemd/tycho-idle.service"
+target = "/usr/lib/systemd/user/tycho-idle.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/portals-polkit/systemd/tycho-polkit-agent.service"
+target = "/usr/lib/systemd/user/tycho-polkit-agent.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/removable-media/systemd/tycho-removable-media.service"
+target = "/usr/lib/systemd/user/tycho-removable-media.service"
+mode = "0644"
+
+[[install_files]]
+source = "components/session-entry/systemd/tycho-session.target"
+target = "/usr/lib/systemd/user/tycho-session.target"
+mode = "0644"
+
+# ==============================================================================
+# Wayland Session Desktop Entry
+# ==============================================================================
+
+[[install_files]]
+source = "components/session-entry/wayland-sessions/tycho.desktop"
+target = "/usr/share/wayland-sessions/tycho.desktop"
+mode = "0644"
+
+# ==============================================================================
+# Polkit Policy XML (components/*/polkit/*.policy)
+# ==============================================================================
+
+[[install_files]]
+source = "components/network/polkit/org.tycho.network.policy"
+target = "/usr/share/polkit-1/actions/org.tycho.network.policy"
+mode = "0644"
+
+[[install_files]]
+source = "components/sharing/polkit/org.tycho.sharing.policy"
+target = "/usr/share/polkit-1/actions/org.tycho.sharing.policy"
+mode = "0644"
+
+# ==============================================================================
+# PAM Configuration (components/*/pam/*)
+# ==============================================================================
+
+[[install_files]]
+source = "components/greeter/pam/greetd"
+target = "/etc/pam.d/greetd"
+mode = "0644"
+
+[[install_files]]
+source = "components/keyring-secrets/pam/tycho-keyring-handoff.conf"
+target = "/etc/tycho/pam/tycho-keyring-handoff.conf"
+mode = "0644"
+
+# ==============================================================================
+# Configuration Templates (components/*/config/*)
+# ==============================================================================
+
+[[install_files]]
+source = "components/audio-media/config/pipewire-client-tycho.conf"
+target = "/etc/pipewire/client.conf.d/50-tycho.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/audio-media/config/pipewire-tycho.conf"
+target = "/etc/pipewire/pipewire.conf.d/50-tycho-gaming.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/audio-media/config/wireplumber-bluetooth-tycho.conf"
+target = "/etc/wireplumber/wireplumber.conf.d/51-tycho-bluetooth.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/audio-media/config/wireplumber-tycho.conf"
+target = "/etc/wireplumber/wireplumber.conf.d/50-tycho.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/clipboard/config/clipboard.conf"
+target = "/etc/tycho/clipboard.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/desktop-compat/config/60-tycho-fonts.conf"
+target = "/etc/fonts/conf.d/60-tycho-fonts.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/desktop-compat/config/desktop-compat.conf"
+target = "/etc/tycho/desktop-compat.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/desktop-compat/config/tycho-mimeapps.list"
+target = "/etc/xdg/tycho-mimeapps.list"
+mode = "0644"
+
+[[install_files]]
+source = "components/display-wallpaper/config/display-wallpaper.conf"
+target = "/etc/tycho/display-wallpaper.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/display-wallpaper/config/outputs.toml"
+target = "/etc/tycho/outputs.toml"
+mode = "0644"
+
+[[install_files]]
+source = "components/greeter/config/greetd.toml"
+target = "/etc/greetd/config.toml"
+mode = "0644"
+
+[[install_files]]
+source = "components/greeter/config/regreet.toml"
+target = "/etc/greetd/regreet.toml"
+mode = "0644"
+
+[[install_files]]
+source = "components/input-config/config/input.conf"
+target = "/etc/tycho/input.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/keyring-secrets/config/keyring.conf"
+target = "/etc/tycho/keyring.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/lock-idle/config/lock-idle.conf"
+target = "/etc/tycho/lock-idle.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/portals-polkit/config/tycho-portals.conf"
+target = "/usr/share/xdg-desktop-portal/tycho-portals.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/portals-polkit/config/xdg-desktop-portal-wlr.conf"
+target = "/etc/xdg/xdg-desktop-portal-wlr/config"
+mode = "0644"
+
+[[install_files]]
+source = "components/removable-media/config/removable-media.conf"
+target = "/etc/tycho/removable-media.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/screenshot-capture/config/screenshot-capture.conf"
+target = "/etc/tycho/screenshot-capture.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/sharing/config/sharing.toml"
+target = "/etc/tycho/sharing.toml"
+mode = "0644"
+
+[[install_files]]
+source = "components/tui-suite/config/chromium-flags.conf"
+target = "/etc/chromium.d/tycho-wayland"
+mode = "0644"
+
+[[install_files]]
+source = "components/tui-suite/config/chromium-policy.json"
+target = "/etc/chromium/policies/managed/tycho-policy.json"
+mode = "0644"
+
+[[install_files]]
+source = "components/tui-suite/config/slots.toml"
+target = "/etc/tycho/slots.toml"
+mode = "0644"
+
+# ==============================================================================
+# Verification Scripts (12 component self-tests + baseline harness)
+# ==============================================================================
+
+[[verify_scripts]]
+source = "components/audio-media/bin/tycho-audio-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/clipboard/bin/tycho-clipboard-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/desktop-compat/bin/tycho-desktop-compat-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/display-wallpaper/bin/tycho-display-wallpaper-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/greeter/bin/tycho-greeter-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/input-config/bin/tycho-input-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/keyring-secrets/bin/tycho-keyring-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/lock-idle/bin/tycho-lock-idle-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/portals-polkit/bin/tycho-portals-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/removable-media/bin/tycho-removable-media-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/screenshot-capture/bin/tycho-capture-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "components/tui-suite/bin/tycho-tui-suite-verify.sh"
+args = ["--self-test"]
+
+[[verify_scripts]]
+source = "scripts/measure-baseline.sh"
+args = ["--self-test"]
