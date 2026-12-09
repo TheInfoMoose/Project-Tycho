@@ -46,6 +46,6 @@ created_at = "2026-11-24T02:53:17Z"
 [[items.tasks]]
 id = "TASK-0140"
 title = "Harden components/launcher: sync list_box row selection with AppMenuState/Spotlight index & auto-scroll viewport on Up/Down (BUG-0122), let focused category/footer gtk4::Button handle Return in App Menu (BUG-0123), and load absolute file-path .desktop Icon= via from_file (BUG-0124) (closes FEAT-0011, TASK-0004)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:18:26Z"
