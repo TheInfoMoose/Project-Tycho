@@ -57,6 +57,8 @@ pub struct MillerSnapshot {
     pub parent: Option<DirListing>,
     pub current: DirListing,
     pub preview_dir: Option<DirListing>,
+    #[serde(default)]
+    pub preview_error: Option<(PathBuf, String)>,
 }
 
 fn system_time_to_epoch_secs(time: SystemTime) -> i64 {
@@ -249,24 +251,34 @@ pub async fn index_miller_columns(
     let current_fut = index_directory(&resolved_current, query);
 
     let preview_fut = async {
-        let sel = selected_path?;
-        let is_dir = tokio::fs::metadata(sel)
-            .await
-            .map(|m| m.is_dir())
-            .unwrap_or(false);
-        if !is_dir {
-            return None;
+        let Some(sel) = selected_path else {
+            return (None, None);
+        };
+        match tokio::fs::metadata(sel).await {
+            Err(err) => (
+                None,
+                Some((sel.to_path_buf(), format!("cannot read directory: {err}"))),
+            ),
+            Ok(meta) if !meta.is_dir() => (None, None),
+            Ok(_) => match index_directory(sel, &context_query).await {
+                Ok(listing) => (Some(listing), None),
+                Err(err) => (
+                    None,
+                    Some((sel.to_path_buf(), format!("cannot read directory: {err}"))),
+                ),
+            },
         }
-        index_directory(sel, &context_query).await.ok()
     };
 
-    let (parent, current_res, preview_dir) = tokio::join!(parent_fut, current_fut, preview_fut);
+    let (parent, current_res, (preview_dir, preview_error)) =
+        tokio::join!(parent_fut, current_fut, preview_fut);
     let current = current_res?;
 
     Ok(MillerSnapshot {
         parent,
         current,
         preview_dir,
+        preview_error,
     })
 }
 

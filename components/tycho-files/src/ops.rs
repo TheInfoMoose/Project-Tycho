@@ -975,8 +975,8 @@ pub fn prioritize_mounts_for_ui(mounts: Vec<MountEntry>) -> Vec<MountEntry> {
         .into_iter()
         .filter(|mount| {
             mount.removable
-                || (!is_virtual_filesystem(&mount.fs_type)
-                    && (mount.device.starts_with("/dev/") || mount.mount_point == Path::new("/")))
+                || mount.mount_point == Path::new("/")
+                || !is_virtual_filesystem(&mount.fs_type)
         })
         .collect();
 
@@ -1358,5 +1358,45 @@ cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec 0 0
         assert!(!ui_mounts[1].removable);
         assert_eq!(ui_mounts[1].device, "/dev/nvme0n1p2");
         assert_eq!(ui_mounts[1].mount_point, PathBuf::from("/"));
+    }
+
+    #[test]
+    fn tycho_files_prioritize_mounts_retains_network_zfs_and_overlay_root() {
+        let proc_mounts = "\
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+tmpfs /run tmpfs rw,nosuid,nodev 0 0
+overlay /var/lib/containers/overlay overlay rw,relatime 0 0
+overlay / overlay rw,relatime 0 0
+/dev/sdb1 /run/media/testuser/USB exfat rw,nosuid,nodev 0 0
+//192.0.2.10/share /mnt/nas cifs rw,relatime 0 0
+192.0.2.10:/export/media /mnt/nfs nfs4 rw,relatime 0 0
+testuser@example.com:/data /mnt/sshfs fuse.sshfs rw,nosuid,nodev 0 0
+tank/home /home zfs rw,xattr,noacl 0 0
+hostshare /mnt/host virtiofs rw,relatime 0 0
+";
+        let parsed = parse_proc_mounts(proc_mounts, Path::new("/run/media"));
+        assert_eq!(parsed.len(), 10);
+
+        let ui_mounts = prioritize_mounts_for_ui(parsed);
+        let mount_points: Vec<&Path> = ui_mounts.iter().map(|m| m.mount_point.as_path()).collect();
+        assert!(!mount_points.contains(&Path::new("/proc")));
+        assert!(!mount_points.contains(&Path::new("/run")));
+        assert!(!mount_points.contains(&Path::new("/var/lib/containers/overlay")));
+
+        assert_eq!(
+            mount_points,
+            vec![
+                Path::new("/run/media/testuser/USB"),
+                Path::new("/"),
+                Path::new("/home"),
+                Path::new("/mnt/host"),
+                Path::new("/mnt/nas"),
+                Path::new("/mnt/nfs"),
+                Path::new("/mnt/sshfs"),
+            ]
+        );
+        assert!(ui_mounts[0].removable);
+        assert!(ui_mounts[1..].iter().all(|m| !m.removable));
+        assert_eq!(ui_mounts[1].fs_type, "overlay");
     }
 }

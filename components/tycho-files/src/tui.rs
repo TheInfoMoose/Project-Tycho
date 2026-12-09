@@ -268,6 +268,12 @@ impl FilesApp {
                     return;
                 }
             }
+            if let Some((ref err_path, ref msg)) = self.snapshot.preview_error {
+                if err_path == &entry.path {
+                    self.preview = PreviewContent::Error(msg.clone());
+                    return;
+                }
+            }
             self.preview = PreviewContent::Empty;
             self.needs_reindex = true;
             return;
@@ -1300,6 +1306,7 @@ pub fn run_tui(
                 filtered_count: 0,
             },
             preview_dir: None,
+            preview_error: None,
         });
 
     let mut app = FilesApp::new(
@@ -1575,6 +1582,7 @@ mod tests {
             parent: Some(parent_listing),
             current: current_listing,
             preview_dir: Some(preview_dir),
+            preview_error: None,
         };
         let mounts = vec![MountEntry {
             device: "/dev/sdb1".to_string(),
@@ -1721,6 +1729,7 @@ mod tests {
                 filtered_count: 0,
             },
             preview_dir: None,
+            preview_error: None,
         };
         let mut rel_app = FilesApp::new(
             PathBuf::from("."),
@@ -1785,6 +1794,7 @@ mod tests {
                 filtered_count: 4,
             },
             preview_dir: None,
+            preview_error: None,
         };
 
         let mut app = FilesApp::new(
@@ -1995,6 +2005,7 @@ mod tests {
                 filtered_count: 0,
             },
             preview_dir: None,
+            preview_error: None,
         };
         let fresh_snapshot = MillerSnapshot {
             parent: None,
@@ -2005,11 +2016,172 @@ mod tests {
                 filtered_count: 0,
             },
             preview_dir: None,
+            preview_error: None,
         };
         app.record_index_request(2);
         assert!(!app.accept_index_result(1, Ok(stale_snapshot)));
         assert_eq!(app.current_dir, work);
         assert!(app.accept_index_result(2, Ok(fresh_snapshot)));
         assert_eq!(app.current_dir, fresh_dir);
+    }
+
+    #[tokio::test]
+    async fn tycho_files_unreadable_dir_preview_error_no_reindex_loop() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let work = tmp.path().join("work");
+        std::fs::create_dir_all(&work).expect("create work");
+        let locked_dir = work.join("locked_dir");
+
+        let initial_snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: work.clone(),
+                entries: vec![make_entry(&work, "locked_dir", true, 0)],
+                total_count: 1,
+                filtered_count: 1,
+            },
+            preview_dir: None,
+            preview_error: None,
+        };
+
+        let mut app = FilesApp::new(
+            work.clone(),
+            initial_snapshot,
+            FilesConfig::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        assert!(app.take_needs_reindex());
+
+        let error_snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: work.clone(),
+                entries: vec![make_entry(&work, "locked_dir", true, 0)],
+                total_count: 1,
+                filtered_count: 1,
+            },
+            preview_dir: None,
+            preview_error: Some((
+                locked_dir.clone(),
+                "cannot read directory: permission denied".to_string(),
+            )),
+        };
+
+        app.record_index_request(1);
+        assert!(app.accept_index_result(1, Ok(error_snapshot)));
+        assert!(matches!(
+            app.preview,
+            PreviewContent::Error(ref m) if m.contains("cannot read directory")
+        ));
+        assert!(!app.take_needs_reindex());
+
+        let mut term = Terminal::new(TestBackend::new(120, 36)).expect("term 120x36");
+        term.draw(|f| draw_files_app(f, &mut app))
+            .expect("draw preview error");
+        let rendered = buffer_text(&term);
+        assert!(rendered.contains("cannot read directory"));
+
+        // Real index_miller_columns with a vanished selected_path
+        let vanished_dir = work.join("vanished_dir");
+        let mut vanished_snap =
+            index_miller_columns(&work, Some(&vanished_dir), &FilterQuery::default())
+                .await
+                .expect("index_miller_columns vanished");
+        assert!(vanished_snap.preview_dir.is_none());
+        assert!(matches!(
+            vanished_snap.preview_error,
+            Some((ref p, ref m)) if p == &vanished_dir && m.contains("cannot read directory")
+        ));
+
+        // Apply vanished snapshot to FilesApp selecting vanished_dir
+        vanished_snap
+            .current
+            .entries
+            .push(make_entry(&work, "vanished_dir", true, 0));
+        vanished_snap.current.total_count = vanished_snap.current.entries.len();
+        vanished_snap.current.filtered_count = vanished_snap.current.entries.len();
+
+        let mut vanished_app = FilesApp::new(
+            work.clone(),
+            MillerSnapshot {
+                parent: None,
+                current: DirListing {
+                    dir: work.clone(),
+                    entries: vec![make_entry(&work, "vanished_dir", true, 0)],
+                    total_count: 1,
+                    filtered_count: 1,
+                },
+                preview_dir: None,
+                preview_error: None,
+            },
+            FilesConfig::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        let _ = vanished_app.take_needs_reindex();
+        vanished_app.record_index_request(1);
+        assert!(vanished_app.accept_index_result(1, Ok(vanished_snap)));
+        assert!(matches!(
+            vanished_app.preview,
+            PreviewContent::Error(ref m) if m.contains("cannot read directory")
+        ));
+        assert!(!vanished_app.take_needs_reindex());
+
+        // On Unix non-root where chmod 0o000 denies read_dir, verify real unreadable directory
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let unreadable_dir = work.join("unreadable_dir");
+            std::fs::create_dir_all(&unreadable_dir).expect("create unreadable_dir");
+            std::fs::set_permissions(&unreadable_dir, std::fs::Permissions::from_mode(0o000))
+                .expect("chmod 0o000");
+
+            let read_denied = std::fs::read_dir(&unreadable_dir).is_err();
+            if read_denied {
+                let real_snap =
+                    index_miller_columns(&work, Some(&unreadable_dir), &FilterQuery::default())
+                        .await
+                        .expect("index_miller_columns unreadable");
+                assert!(real_snap.preview_dir.is_none());
+                assert!(matches!(
+                    real_snap.preview_error,
+                    Some((ref p, ref m))
+                        if p == &unreadable_dir && m.contains("cannot read directory")
+                ));
+
+                let mut unreadable_app = FilesApp::new(
+                    work.clone(),
+                    MillerSnapshot {
+                        parent: None,
+                        current: DirListing {
+                            dir: work.clone(),
+                            entries: vec![make_entry(&work, "unreadable_dir", true, 0)],
+                            total_count: 1,
+                            filtered_count: 1,
+                        },
+                        preview_dir: None,
+                        preview_error: None,
+                    },
+                    FilesConfig::default(),
+                    Vec::new(),
+                    false,
+                    false,
+                );
+                let _ = unreadable_app.take_needs_reindex();
+                unreadable_app.record_index_request(1);
+                assert!(unreadable_app.accept_index_result(1, Ok(real_snap)));
+                assert!(matches!(
+                    unreadable_app.preview,
+                    PreviewContent::Error(ref m) if m.contains("cannot read directory")
+                ));
+                assert!(!unreadable_app.take_needs_reindex());
+            }
+
+            let _ =
+                std::fs::set_permissions(&unreadable_dir, std::fs::Permissions::from_mode(0o755));
+        }
     }
 }
