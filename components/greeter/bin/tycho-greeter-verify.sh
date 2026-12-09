@@ -249,7 +249,9 @@ EOF
     cat >"$mock_cli_comp" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "\$$" >"$mock_cli_comp_pid_file"
+sleep 0.05
+printf '%s\n' "\$$" >"${mock_cli_comp_pid_file}.tmp"
+mv -f "${mock_cli_comp_pid_file}.tmp" "$mock_cli_comp_pid_file"
 sleep 0.5
 exit 1
 EOF
@@ -261,6 +263,26 @@ EOF
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "\$*" >"$mock_cli_args_file"
+comp_pid=""
+while [[ \$# -gt 0 ]]; do
+    if [[ "\$1" == "--pid" && \$# -ge 2 ]]; then
+        comp_pid="\$2"
+        shift 2
+        continue
+    fi
+    shift
+done
+wait_ticks=0
+while [[ "\$wait_ticks" -lt 200 ]]; do
+    if [[ -s "$mock_cli_comp_pid_file" ]]; then
+        break
+    fi
+    if [[ "\$comp_pid" =~ ^[0-9]+\$ ]] && ! kill -0 "\$comp_pid" 2>/dev/null; then
+        break
+    fi
+    sleep 0.01
+    wait_ticks=\$((wait_ticks + 1))
+done
 exit 1
 EOF
     chmod +x "$mock_session_cli"
@@ -286,7 +308,7 @@ EOF
         fail "greeter unexpectedly succeeded when mock wait-ready exited non-zero"
     fi
 
-    [[ -f "$mock_cli_comp_pid_file" ]] || fail "mock-cli compositor did not record its PID"
+    [[ -s "$mock_cli_comp_pid_file" ]] || fail "mock-cli compositor did not record its PID"
     local expected_mock_cli_args="wait-ready --socket ${mock_cli_sock} --pid $(cat "$mock_cli_comp_pid_file") --timeout-ms 2000"
     [[ "$(cat "$mock_cli_args_file")" == "$expected_mock_cli_args" ]] \
         || fail "unexpected wait-ready args: got '$(cat "$mock_cli_args_file")', expected '$expected_mock_cli_args'"
