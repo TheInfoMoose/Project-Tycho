@@ -85,6 +85,6 @@ created_at = "2026-12-09T05:03:20Z"
 [[items.tasks]]
 id = "TASK-0158"
 title = "Add declarative NovOS amd64+arm64 release manifest (packaging/novos-manifest.toml covering all 13 Rust crates, 14 binaries, install assets, and 12 verify scripts) and zero-Python scripts/verify-release.sh release gate (FEAT-0006, TASK-0003, D5)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T05:03:20Z"
