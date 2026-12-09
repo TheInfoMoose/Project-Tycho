@@ -81,6 +81,6 @@ created_at = "2026-12-08T14:19:34Z"
 [[items.tasks]]
 id = "TASK-0142"
 title = "Harden components/osd: add bounded exponential reconnect backoff on compositor IPC EOF/write/read/frame errors (BUG-0119) and add binary CLI parser tests + --send/--once conflict rejection (BUG-0128) (closes FEAT-0014)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:18:26Z"
