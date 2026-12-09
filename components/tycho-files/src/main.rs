@@ -3,8 +3,8 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use tycho_files::fs_core::{index_directory, FilterQuery};
-use tycho_files::ops::{discover_mounts, inspect_archive};
+use tycho_files::fs_core::{index_directory, resolve_start_dir, FilterQuery};
+use tycho_files::ops::{discover_mounts, inspect_archive, prioritize_mounts_for_ui};
 use tycho_files::preview::detect_kitty_graphics_support;
 use tycho_files::tui::run_tui;
 use tycho_files::{FilesConfig, FilesError};
@@ -178,6 +178,8 @@ fn run_cli(args: CliArgs) -> Result<(), FilesError> {
         return Ok(());
     }
 
+    let start_dir = resolve_start_dir(&args.path)?;
+
     if args.list_json || args.dry_run {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -189,7 +191,7 @@ fn run_cli(args: CliArgs) -> Result<(), FilesError> {
             sort_descending: config.sort_descending,
             dirs_first: config.dirs_first,
         };
-        let listing = rt.block_on(index_directory(&args.path, &query))?;
+        let listing = rt.block_on(index_directory(&start_dir, &query))?;
 
         if args.list_json {
             println!("{}", serde_json::to_string_pretty(&listing)?);
@@ -199,7 +201,7 @@ fn run_cli(args: CliArgs) -> Result<(), FilesError> {
         let kitty_detected =
             config.kitty_graphics && detect_kitty_graphics_support(|k| std::env::var(k).ok());
         let mounts_discovered = discover_mounts(Path::new(PROC_MOUNTS_PATH), &config.mount_root)
-            .map(|m| m.len())
+            .map(|m| prioritize_mounts_for_ui(m).len())
             .unwrap_or(0);
         let summary = DryRunSummary {
             config,
@@ -214,7 +216,7 @@ fn run_cli(args: CliArgs) -> Result<(), FilesError> {
     }
 
     let chooser_mode = args.chooser_file.is_some();
-    let chosen = run_tui(args.path, config, chooser_mode, Path::new(PROC_MOUNTS_PATH))?;
+    let chosen = run_tui(start_dir, config, chooser_mode, Path::new(PROC_MOUNTS_PATH))?;
 
     if let Some(ref chooser_path) = args.chooser_file {
         let body = chosen

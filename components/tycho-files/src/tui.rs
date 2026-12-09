@@ -20,12 +20,13 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
 use crate::fs_core::{
-    index_miller_columns, DirListing, FileEntry, FilterQuery, IndexWorker, MillerSnapshot,
+    index_miller_columns, resolve_start_dir, DirListing, FileEntry, FilterQuery, IndexWorker,
+    MillerSnapshot,
 };
 use crate::ops::{
     copy_entries, delete_entries_permanent, discover_mounts, execute_bulk_rename, move_entries,
-    plan_bulk_rename, trash_entries, CopyConflictPolicy, MountActionRunner, MountEntry,
-    RenamePlanEntry, SystemMountRunner,
+    plan_bulk_rename, prioritize_mounts_for_ui, trash_entries, CopyConflictPolicy,
+    MountActionRunner, MountEntry, RenamePlanEntry, SystemMountRunner,
 };
 use crate::preview::{
     build_preview, clear_kitty_graphics_sequence, detect_kitty_graphics_support, PreviewContent,
@@ -44,7 +45,9 @@ pub struct LayoutRegions {
 pub enum InputMode {
     Normal,
     Filter,
-    ConfirmDelete,
+    ConfirmDelete {
+        targets: Vec<PathBuf>,
+    },
     Rename {
         targets: Vec<PathBuf>,
         input: String,
@@ -107,6 +110,8 @@ pub struct FilesApp {
     current_scroll: usize,
     parent_scroll: usize,
     mounts_scroll: usize,
+    latest_index_gen: u64,
+    last_preview_dims: Option<(u16, u16)>,
 }
 
 impl FilesApp {
@@ -118,6 +123,12 @@ impl FilesApp {
         kitty_enabled: bool,
         chooser_mode: bool,
     ) -> Self {
+        let current_dir = if current_dir.is_absolute() {
+            current_dir
+        } else {
+            resolve_start_dir(&current_dir).unwrap_or(current_dir)
+        };
+        let mounts = prioritize_mounts_for_ui(mounts);
         let filter = FilterQuery {
             text: String::new(),
             show_hidden: config.show_hidden,
@@ -149,6 +160,8 @@ impl FilesApp {
             current_scroll: 0,
             parent_scroll: 0,
             mounts_scroll: 0,
+            latest_index_gen: 0,
+            last_preview_dims: None,
         };
         app.refresh_preview();
         app
@@ -178,6 +191,49 @@ impl FilesApp {
 
     pub fn take_pending_action(&mut self) -> Option<PendingAction> {
         self.pending_action.take()
+    }
+
+    pub fn record_index_request(&mut self, generation: u64) {
+        self.latest_index_gen = generation;
+    }
+
+    pub fn accept_index_result(
+        &mut self,
+        generation: u64,
+        result: Result<MillerSnapshot, FilesError>,
+    ) -> bool {
+        if generation < self.latest_index_gen {
+            return false;
+        }
+        match result {
+            Ok(snapshot) => self.apply_snapshot(snapshot),
+            Err(err) => self.status_message = format!("Index error: {err}"),
+        }
+        true
+    }
+
+    fn current_preview_inner_dims(&self) -> Option<(u16, u16)> {
+        self.last_regions
+            .preview
+            .map(|r| (r.width.saturating_sub(2), r.height.saturating_sub(2)))
+    }
+
+    pub fn sync_preview_to_layout(&mut self) -> bool {
+        let current_dims = self.current_preview_inner_dims();
+        if current_dims == self.last_preview_dims {
+            return false;
+        }
+        if let Some((cols, rows)) = current_dims {
+            if cols > 0
+                && rows > 0
+                && self.kitty_enabled
+                && matches!(self.preview, PreviewContent::Image { .. })
+            {
+                self.refresh_preview();
+                return true;
+            }
+        }
+        false
     }
 
     pub fn apply_snapshot(&mut self, snapshot: MillerSnapshot) {
@@ -212,13 +268,14 @@ impl FilesApp {
                     return;
                 }
             }
+            self.preview = PreviewContent::Empty;
+            self.needs_reindex = true;
+            return;
         }
 
-        let (cols, rows) = self
-            .last_regions
-            .preview
-            .map(|r| (r.width.saturating_sub(2), r.height.saturating_sub(2)))
-            .unwrap_or((36, 18));
+        let dims = self.current_preview_inner_dims();
+        self.last_preview_dims = dims;
+        let (cols, rows) = dims.unwrap_or((36, 18));
 
         let mut effective_cfg = self.config.clone();
         effective_cfg.show_hidden = self.filter.show_hidden;
@@ -312,7 +369,7 @@ impl FilesApp {
         match &mut self.mode {
             InputMode::Normal => self.handle_normal_key(key),
             InputMode::Filter => self.handle_filter_key(key),
-            InputMode::ConfirmDelete => self.handle_confirm_delete_key(key),
+            InputMode::ConfirmDelete { .. } => self.handle_confirm_delete_key(key),
             InputMode::Rename { .. } => self.handle_rename_key(key),
             InputMode::Mounts => self.handle_mounts_key(key),
         }
@@ -409,9 +466,18 @@ impl FilesApp {
             KeyCode::Char('D') => {
                 let targets = self.active_targets();
                 if !targets.is_empty() {
-                    self.mode = InputMode::ConfirmDelete;
-                    self.status_message =
-                        format!("Permanently delete {} item(s)? [y/N]", targets.len());
+                    let count = targets.len();
+                    let prompt = if count == 1 {
+                        let name = targets[0]
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| targets[0].display().to_string());
+                        format!("Permanently delete 1 item ({name})? [y/N]")
+                    } else {
+                        format!("Permanently delete {count} items? [y/N]")
+                    };
+                    self.mode = InputMode::ConfirmDelete { targets };
+                    self.status_message = prompt;
                 }
             }
             KeyCode::Char('r') => {
@@ -473,12 +539,14 @@ impl FilesApp {
     fn handle_confirm_delete_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
-                let targets = self.active_targets();
-                if !targets.is_empty() {
-                    self.pending_action = Some(PendingAction::DeletePermanent { paths: targets });
-                    self.status_message = "Deleting permanently...".to_string();
+                let mode = std::mem::replace(&mut self.mode, InputMode::Normal);
+                if let InputMode::ConfirmDelete { targets } = mode {
+                    if !targets.is_empty() {
+                        self.pending_action =
+                            Some(PendingAction::DeletePermanent { paths: targets });
+                        self.status_message = "Deleting permanently...".to_string();
+                    }
                 }
-                self.mode = InputMode::Normal;
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.mode = InputMode::Normal;
@@ -552,10 +620,15 @@ impl FilesApp {
             }
             KeyCode::Char('e') => {
                 if let Some(mount) = self.mounts.get(self.mounts_selected).cloned() {
-                    self.pending_action = Some(PendingAction::EjectMount {
-                        device: mount.device.clone(),
-                    });
-                    self.status_message = format!("Ejecting {}...", mount.device);
+                    if !mount.removable {
+                        self.status_message =
+                            format!("Cannot eject fixed mount: {}", mount.mount_point.display());
+                    } else {
+                        self.pending_action = Some(PendingAction::EjectMount {
+                            device: mount.device.clone(),
+                        });
+                        self.status_message = format!("Ejecting {}...", mount.device);
+                    }
                 }
             }
             KeyCode::Char('q') => self.should_quit = true,
@@ -564,6 +637,13 @@ impl FilesApp {
     }
 
     pub fn handle_mouse_event(&mut self, mouse: MouseEvent) {
+        if matches!(
+            self.mode,
+            InputMode::ConfirmDelete { .. } | InputMode::Rename { .. } | InputMode::Filter
+        ) {
+            return;
+        }
+
         let col = mouse.column;
         let row = mouse.row;
 
@@ -591,9 +671,9 @@ impl FilesApp {
                         }
                         _ => {}
                     }
-                    return;
                 }
             }
+            return;
         }
 
         if rect_contains(self.last_regions.current, col, row) {
@@ -618,11 +698,15 @@ impl FilesApp {
                         clicked_list_index(self.last_regions.current, row, self.current_scroll)
                     {
                         if let Some(entry) = self.snapshot.current.entries.get(idx).cloned() {
+                            let changed = idx != self.selected_index;
                             self.selected_index = idx;
                             if !self.marked.remove(&entry.path) {
                                 self.marked.insert(entry.path);
                             }
                             self.status_message = format!("Marked: {}", self.marked.len());
+                            if changed || entry.is_dir {
+                                self.needs_reindex = true;
+                            }
                             self.refresh_preview();
                         }
                     }
@@ -829,7 +913,7 @@ pub fn draw_files_app(frame: &mut Frame<'_>, app: &mut FilesApp) {
     };
     let footer_text = match &app.mode {
         InputMode::Filter => format!("Filter: /{} (Enter keep, Esc clear)", app.filter.text),
-        InputMode::ConfirmDelete => app.status_message.clone(),
+        InputMode::ConfirmDelete { .. } => app.status_message.clone(),
         InputMode::Rename { input, .. } => format!("Rename: {input} (Enter apply, Esc cancel)"),
         InputMode::Mounts => app.status_message.clone(),
         InputMode::Normal => {
@@ -1010,12 +1094,14 @@ fn render_preview_pane(frame: &mut Frame<'_>, rect: Rect, app: &FilesApp) {
             out
         }
         PreviewContent::Archive(summary) => {
+            let count_label = if summary.truncated {
+                format!("{}+ entries", summary.entries.len())
+            } else {
+                format!("{} entries", summary.total_entries)
+            };
             let mut out = vec![Line::from(Span::styled(
                 truncate_ellipsis(
-                    &format!(
-                        "Archive ({}, {} entries)",
-                        summary.format, summary.total_entries
-                    ),
+                    &format!("Archive ({}, {count_label})", summary.format),
                     inner_w,
                 ),
                 Style::default()
@@ -1185,6 +1271,7 @@ pub fn run_tui(
     chooser_mode: bool,
     proc_mounts_path: &Path,
 ) -> Result<Vec<PathBuf>, FilesError> {
+    let start_dir = resolve_start_dir(&start_dir)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -1239,14 +1326,12 @@ pub fn run_tui(
     let mut last_kitty_drawn: Option<(PathBuf, Rect)> = None;
 
     while !app.should_quit {
-        while let Some((_gen, result)) = worker.try_recv() {
-            match result {
-                Ok(snapshot) => app.apply_snapshot(snapshot),
-                Err(err) => app.status_message = format!("Index error: {err}"),
-            }
+        while let Some((generation, result)) = worker.try_recv() {
+            app.accept_index_result(generation, result);
         }
 
         terminal.draw(|frame| draw_files_app(frame, &mut app))?;
+        app.sync_preview_to_layout();
 
         if kitty_enabled {
             sync_kitty_preview(&app, &mut last_kitty_drawn)?;
@@ -1258,7 +1343,6 @@ pub fn run_tui(
                 Event::Mouse(mouse) => app.handle_mouse_event(mouse),
                 Event::Resize(_, _) => {
                     last_kitty_drawn = None;
-                    app.refresh_preview();
                 }
                 _ => {}
             }
@@ -1270,11 +1354,12 @@ pub fn run_tui(
         }
 
         if app.take_needs_reindex() {
-            let _ = worker.request(
+            let generation = worker.request(
                 app.current_dir.clone(),
                 app.selected_path(),
                 app.filter.clone(),
             );
+            app.record_index_request(generation);
         }
     }
 
@@ -1396,7 +1481,7 @@ fn execute_pending_action(
                 };
                 match discover_mounts(proc_mounts_path, &app.config.mount_root) {
                     Ok(mounts) => {
-                        app.mounts = mounts;
+                        app.mounts = prioritize_mounts_for_ui(mounts);
                         app.clamp_selection();
                         app.status_message = base_status;
                     }
@@ -1603,5 +1688,328 @@ mod tests {
         // Quit
         app.handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn tycho_files_tui_modal_safety_stale_gen_kitty_resize_and_mounts_guard() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        let work = root.join("work");
+        let sub_dir = work.join("unloaded_dir");
+        std::fs::create_dir_all(&sub_dir).expect("create sub_dir");
+        std::fs::write(
+            sub_dir.join("secret.txt"),
+            "should not be read synchronously",
+        )
+        .expect("write secret");
+        let alpha_path = work.join("alpha.txt");
+        let beta_path = work.join("beta.txt");
+        let png_path = work.join("sample.png");
+        std::fs::write(&alpha_path, "alpha\n").expect("write alpha");
+        std::fs::write(&beta_path, "beta\n").expect("write beta");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 128, 255]))
+            .save(&png_path)
+            .expect("save synthetic png");
+
+        // 1. Relative "." init resolves absolute current_dir and 'h' navigates to parent
+        let rel_snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: PathBuf::from("."),
+                entries: Vec::new(),
+                total_count: 0,
+                filtered_count: 0,
+            },
+            preview_dir: None,
+        };
+        let mut rel_app = FilesApp::new(
+            PathBuf::from("."),
+            rel_snapshot,
+            FilesConfig::default(),
+            Vec::new(),
+            false,
+            false,
+        );
+        assert!(rel_app.current_dir.is_absolute());
+        let expected_parent = rel_app.current_dir.parent().map(Path::to_path_buf);
+        rel_app.handle_key_event(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        if let Some(parent) = expected_parent {
+            if !parent.as_os_str().is_empty() {
+                assert_eq!(rel_app.current_dir, parent);
+            }
+        }
+
+        // 6. Mixed mounts filtered & prioritized; fixed mount eject blocked, removable allowed
+        let mixed_mounts = vec![
+            MountEntry {
+                device: "proc".to_string(),
+                mount_point: PathBuf::from("/proc"),
+                fs_type: "proc".to_string(),
+                label: "proc".to_string(),
+                removable: false,
+            },
+            MountEntry {
+                device: "tmpfs".to_string(),
+                mount_point: PathBuf::from("/tmp"),
+                fs_type: "tmpfs".to_string(),
+                label: "tmp".to_string(),
+                removable: false,
+            },
+            MountEntry {
+                device: "/dev/nvme0n1p2".to_string(),
+                mount_point: PathBuf::from("/"),
+                fs_type: "ext4".to_string(),
+                label: "/".to_string(),
+                removable: false,
+            },
+            MountEntry {
+                device: "/dev/sdb1".to_string(),
+                mount_point: PathBuf::from("/run/media/testuser/USB"),
+                fs_type: "vfat".to_string(),
+                label: "USB".to_string(),
+                removable: true,
+            },
+        ];
+
+        let snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: work.clone(),
+                entries: vec![
+                    make_entry(&work, "alpha.txt", false, 6),
+                    make_entry(&work, "beta.txt", false, 5),
+                    make_entry(&work, "unloaded_dir", true, 0),
+                    make_entry(&work, "sample.png", false, 128),
+                ],
+                total_count: 4,
+                filtered_count: 4,
+            },
+            preview_dir: None,
+        };
+
+        let mut app = FilesApp::new(
+            work.clone(),
+            snapshot,
+            FilesConfig::default(),
+            mixed_mounts,
+            true,
+            false,
+        );
+
+        assert_eq!(app.mounts.len(), 2);
+        assert!(app.mounts[0].removable);
+        assert_eq!(
+            app.mounts[0].mount_point,
+            PathBuf::from("/run/media/testuser/USB")
+        );
+        assert!(!app.mounts[1].removable);
+        assert_eq!(app.mounts[1].mount_point, PathBuf::from("/"));
+
+        let mut term_120 = Terminal::new(TestBackend::new(120, 36)).expect("term 120x36");
+        term_120
+            .draw(|f| draw_files_app(f, &mut app))
+            .expect("draw 120x36");
+
+        // Verify fixed mount eject refused and removable mount eject queued
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert_eq!(app.mode, InputMode::Mounts);
+        term_120
+            .draw(|f| draw_files_app(f, &mut app))
+            .expect("draw mounts overlay");
+
+        // Mouse click/scroll outside mounts overlay does not mutate selected_index
+        let outside_col = app.last_regions.current.x + 1;
+        let outside_row = app.last_regions.current.y + 1;
+        assert!(app.last_regions.mounts.is_some_and(|m| !rect_contains(
+            m,
+            outside_col,
+            outside_row
+        )));
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: outside_col,
+            row: outside_row + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: outside_col,
+            row: outside_row,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.selected_index, 0);
+
+        // Move to fixed mount (index 1) and press 'e'
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.mounts_selected, 1);
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert!(app.status_message.contains("Cannot eject fixed mount"));
+        assert!(app.take_pending_action().is_none());
+
+        // Move to removable mount (index 0) and press 'e'
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.mounts_selected, 0);
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert_eq!(
+            app.take_pending_action(),
+            Some(PendingAction::EjectMount {
+                device: "/dev/sdb1".to_string()
+            })
+        );
+        app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.mode, InputMode::Normal);
+
+        // 2. Modal delete snapshot & mouse isolation across ConfirmDelete, Rename, Filter
+        let cur_rect = app.last_regions.current;
+        let click_col = cur_rect.x + 2;
+        let row1 = cur_rect.y + 2; // entry 1 ("beta.txt")
+
+        // Filter mode blocks mouse events
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.mode, InputMode::Filter);
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: click_col,
+            row: row1,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: click_col,
+            row: row1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.selected_index, 0);
+        app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Rename mode blocks mouse events
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert!(matches!(app.mode, InputMode::Rename { .. }));
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: click_col,
+            row: row1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.selected_index, 0);
+        app.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // ConfirmDelete snapshots entry 0, blocks mouse, and deletes snapshotted target even if selection changes
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::NONE));
+        assert_eq!(
+            app.mode,
+            InputMode::ConfirmDelete {
+                targets: vec![alpha_path.clone()]
+            }
+        );
+        assert!(app.status_message.contains("alpha.txt"));
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: click_col,
+            row: row1,
+            modifiers: KeyModifiers::NONE,
+        });
+        app.handle_mouse_event(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: click_col,
+            row: row1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.selected_index, 0);
+
+        // Mutate selection before confirming with 'y'
+        app.selected_index = 1;
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(app.mode, InputMode::Normal);
+        assert_eq!(
+            app.take_pending_action(),
+            Some(PendingAction::DeletePermanent {
+                paths: vec![alpha_path.clone()]
+            })
+        );
+
+        // 4. Moving selection onto a directory absent from preview_dir does not read synchronously
+        let _ = app.take_needs_reindex();
+        app.selected_index = 1;
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.selected_index, 2); // unloaded_dir
+        assert_eq!(app.preview, PreviewContent::Empty);
+        assert!(app.take_needs_reindex());
+
+        // 5. Kitty Graphics preview dimensions sync after layout and after resize
+        app.handle_key_event(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.selected_index, 3); // sample.png
+        term_120
+            .draw(|f| draw_files_app(f, &mut app))
+            .expect("draw png 120x36");
+        let _ = app.sync_preview_to_layout();
+        let rect_120 = app.last_regions.preview.expect("preview rect 120x36");
+        let expected_120 = format!(
+            "c={},r={}",
+            rect_120.width.saturating_sub(2),
+            rect_120.height.saturating_sub(2)
+        );
+        match &app.preview {
+            PreviewContent::Image {
+                kitty_sequence: Some(seq),
+                ..
+            } => assert!(
+                seq.contains(&expected_120),
+                "expected {expected_120} in {seq}"
+            ),
+            other => panic!("expected kitty image preview at 120x36, got {other:?}"),
+        }
+
+        let mut term_160 = Terminal::new(TestBackend::new(160, 48)).expect("term 160x48");
+        term_160
+            .draw(|f| draw_files_app(f, &mut app))
+            .expect("draw png 160x48");
+        assert!(app.sync_preview_to_layout());
+        let rect_160 = app.last_regions.preview.expect("preview rect 160x48");
+        let expected_160 = format!(
+            "c={},r={}",
+            rect_160.width.saturating_sub(2),
+            rect_160.height.saturating_sub(2)
+        );
+        assert_ne!(expected_120, expected_160);
+        match &app.preview {
+            PreviewContent::Image {
+                kitty_sequence: Some(seq),
+                ..
+            } => assert!(
+                seq.contains(&expected_160),
+                "expected {expected_160} in {seq}"
+            ),
+            other => panic!("expected kitty image preview at 160x48, got {other:?}"),
+        }
+
+        // 3. Stale IndexWorker generation rejected, fresh generation accepted
+        let stale_dir = root.join("stale_dir");
+        let fresh_dir = root.join("fresh_dir");
+        let stale_snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: stale_dir.clone(),
+                entries: Vec::new(),
+                total_count: 0,
+                filtered_count: 0,
+            },
+            preview_dir: None,
+        };
+        let fresh_snapshot = MillerSnapshot {
+            parent: None,
+            current: DirListing {
+                dir: fresh_dir.clone(),
+                entries: Vec::new(),
+                total_count: 0,
+                filtered_count: 0,
+            },
+            preview_dir: None,
+        };
+        app.record_index_request(2);
+        assert!(!app.accept_index_result(1, Ok(stale_snapshot)));
+        assert_eq!(app.current_dir, work);
+        assert!(app.accept_index_result(2, Ok(fresh_snapshot)));
+        assert_eq!(app.current_dir, fresh_dir);
     }
 }
