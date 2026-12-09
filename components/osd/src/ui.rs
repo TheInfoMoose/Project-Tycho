@@ -1,11 +1,136 @@
 use std::env;
 use std::fmt::Write as _;
+use std::io::{BufReader, ErrorKind, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
-use crate::{OsdConfig, OsdError, OsdEvent, MIN_OSD_WIDTH_PX};
+use crate::{
+    read_bounded_line, CapsLockTracker, OsdConfig, OsdError, OsdEvent, IPC_PROTOCOL_VERSION,
+    MAX_OSD_LINE_BYTES, MIN_OSD_WIDTH_PX,
+};
 
 /// Wayland layer-shell namespace for the transient OSD overlay surface.
 pub const OSD_NAMESPACE: &str = "tycho-osd";
+
+/// Initial reconnect backoff (in milliseconds) for the `TYCHO_COMPOSITOR_SOCK` subscriber loop.
+pub const IPC_RECONNECT_INITIAL_MS: u64 = 250;
+
+/// Maximum reconnect backoff (in milliseconds) for the `TYCHO_COMPOSITOR_SOCK` subscriber loop.
+pub const IPC_RECONNECT_MAX_MS: u64 = 2_000;
+
+/// Computes the next reconnect backoff delay in milliseconds.
+///
+/// Resets to [`IPC_RECONNECT_INITIAL_MS`] only if at least one valid JSON frame was received
+/// during the session; otherwise doubles up to [`IPC_RECONNECT_MAX_MS`].
+#[must_use]
+pub fn next_reconnect_backoff_ms(current_ms: u64, received_valid_frame: bool) -> u64 {
+    if received_valid_frame {
+        IPC_RECONNECT_INITIAL_MS
+    } else {
+        current_ms
+            .max(IPC_RECONNECT_INITIAL_MS)
+            .saturating_mul(2)
+            .min(IPC_RECONNECT_MAX_MS)
+    }
+}
+
+fn sleep_interruptible(stop: &AtomicBool, total: Duration) {
+    let mut remaining = total;
+    let step = Duration::from_millis(20);
+    while !remaining.is_zero() && !stop.load(Ordering::Acquire) {
+        let chunk = remaining.min(step);
+        thread::sleep(chunk);
+        remaining = remaining.saturating_sub(chunk);
+    }
+}
+
+/// Subscribes to `tycho-compositor` IPC events with bounded exponential reconnect backoff.
+///
+/// Exits promptly when `stop` becomes `true` or when `on_event` returns `false`.
+pub fn run_compositor_ipc_session_loop_with_backoff<F>(
+    comp_sock: &Path,
+    stop: &AtomicBool,
+    initial_backoff: Duration,
+    max_backoff: Duration,
+    mut on_event: F,
+) where
+    F: FnMut(OsdEvent) -> bool,
+{
+    let effective_initial = initial_backoff.max(Duration::from_millis(1));
+    let effective_max = max_backoff.max(effective_initial);
+    let mut backoff = effective_initial;
+    let mut tracker = CapsLockTracker::new();
+    let subscribe_payload =
+        format!(r#"{{"version":{IPC_PROTOCOL_VERSION},"command":"SubscribeEvents"}}"#);
+    let subscribe_line = format!("{subscribe_payload}\n");
+
+    while !stop.load(Ordering::Acquire) {
+        let mut received_valid_frame = false;
+
+        if let Ok(mut stream) = UnixStream::connect(comp_sock) {
+            let timeouts_ok = stream
+                .set_write_timeout(Some(Duration::from_secs(2)))
+                .is_ok()
+                && stream
+                    .set_read_timeout(Some(Duration::from_millis(250)))
+                    .is_ok();
+            let write_ok = timeouts_ok
+                && stream
+                    .write_all(subscribe_line.as_bytes())
+                    .and_then(|()| stream.flush())
+                    .is_ok();
+
+            if write_ok {
+                let mut reader = BufReader::new(stream);
+                while !stop.load(Ordering::Acquire) {
+                    match read_bounded_line(&mut reader, MAX_OSD_LINE_BYTES) {
+                        Ok(Some(line)) => {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
+                                received_valid_frame = true;
+                            }
+                            if let Some(envelope) = tracker.handle_compositor_event_line(trimmed) {
+                                if !on_event(envelope.event) {
+                                    return;
+                                }
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(OsdError::Io(err))
+                            if matches!(
+                                err.kind(),
+                                ErrorKind::WouldBlock
+                                    | ErrorKind::TimedOut
+                                    | ErrorKind::Interrupted
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+
+        if received_valid_frame {
+            backoff = effective_initial;
+            sleep_interruptible(stop, backoff);
+        } else {
+            sleep_interruptible(stop, backoff);
+            backoff = backoff.saturating_mul(2).min(effective_max);
+        }
+    }
+}
 
 /// Zero-animation GTK 4 stylesheet for the transient OSD overlay pill.
 pub const OSD_CSS: &str = r#"
@@ -325,21 +450,16 @@ pub fn run_osd_daemon(
     read_stdin: bool,
 ) -> Result<(), OsdError> {
     use std::cell::RefCell;
-    use std::io::{self, BufReader, Write};
-    use std::os::unix::net::UnixStream;
+    use std::io;
     use std::rc::Rc;
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::{Duration, Instant};
+    use std::sync::{mpsc, Arc};
+    use std::time::Instant;
 
     use gtk4::prelude::*;
     use gtk4::{gdk, glib, pango};
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-    use crate::{
-        parse_osd_envelope_line, read_bounded_line, CapsLockTracker, OsdDisplayState,
-        OsdSocketServer, IPC_PROTOCOL_VERSION, MAX_OSD_LINE_BYTES,
-    };
+    use crate::{parse_osd_envelope_line, OsdDisplayState, OsdSocketServer};
 
     config.validate()?;
 
@@ -414,46 +534,33 @@ pub fn run_osd_daemon(
         let _ = tx_socket.send(envelope.event);
     });
 
+    let stop_ipc = Arc::new(AtomicBool::new(false));
+    {
+        let stop_for_close = Arc::clone(&stop_ipc);
+        window.connect_close_request(move |_| {
+            stop_for_close.store(true, Ordering::Release);
+            glib::Propagation::Proceed
+        });
+        let stop_for_destroy = Arc::clone(&stop_ipc);
+        window.connect_destroy(move |_| {
+            stop_for_destroy.store(true, Ordering::Release);
+        });
+    }
+
     if config.subscribe_compositor_ipc {
         if let Some(comp_sock) = compositor_socket {
             let tx_comp = tx.clone();
+            let stop_for_thread = Arc::clone(&stop_ipc);
             let _ = thread::Builder::new()
                 .name("tycho-osd-compositor-ipc".to_owned())
                 .spawn(move || {
-                    let mut tracker = CapsLockTracker::new();
-                    let mut backoff_ms: u64 = 250;
-                    let subscribe_payload = format!(
-                        r#"{{"version":{IPC_PROTOCOL_VERSION},"command":"SubscribeEvents"}}"#
+                    run_compositor_ipc_session_loop_with_backoff(
+                        &comp_sock,
+                        &stop_for_thread,
+                        Duration::from_millis(IPC_RECONNECT_INITIAL_MS),
+                        Duration::from_millis(IPC_RECONNECT_MAX_MS),
+                        move |event| tx_comp.send(event).is_ok(),
                     );
-
-                    loop {
-                        match UnixStream::connect(&comp_sock) {
-                            Ok(mut stream) => {
-                                backoff_ms = 250;
-                                let write_ok = stream
-                                    .write_all(format!("{subscribe_payload}\n").as_bytes())
-                                    .and_then(|()| stream.flush());
-                                if write_ok.is_ok() {
-                                    let mut reader = BufReader::new(stream);
-                                    while let Ok(Some(line)) =
-                                        read_bounded_line(&mut reader, MAX_OSD_LINE_BYTES)
-                                    {
-                                        if let Some(envelope) =
-                                            tracker.handle_compositor_event_line(&line)
-                                        {
-                                            if tx_comp.send(envelope.event).is_err() {
-                                                return;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Err(_) => {
-                                thread::sleep(Duration::from_millis(backoff_ms));
-                                backoff_ms = (backoff_ms.saturating_mul(2)).min(2_000);
-                            }
-                        }
-                    }
                 });
         }
     }
@@ -530,6 +637,7 @@ pub fn run_osd_daemon(
 
     let main_loop = glib::MainLoop::new(None, false);
     main_loop.run();
+    stop_ipc.store(true, Ordering::Release);
 
     Ok(())
 }
@@ -551,7 +659,9 @@ pub fn run_osd_daemon(
 mod tests {
     use std::fs;
     use std::os::unix::fs::{symlink, PermissionsExt};
-    use std::thread;
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
@@ -705,6 +815,70 @@ mod tests {
         ));
 
         drop(server);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn osd_compositor_ipc_eof_backoff_avoids_spin_loop() {
+        assert_eq!(next_reconnect_backoff_ms(250, false), 500);
+        assert_eq!(next_reconnect_backoff_ms(500, false), 1_000);
+        assert_eq!(next_reconnect_backoff_ms(1_000, false), 2_000);
+        assert_eq!(next_reconnect_backoff_ms(2_000, false), 2_000);
+        assert_eq!(next_reconnect_backoff_ms(2_000, true), 250);
+        assert_eq!(next_reconnect_backoff_ms(500, true), 250);
+
+        let dir = unique_test_dir("ipc-eof");
+        let sock_path = dir.join("compositor.sock");
+        let listener = UnixListener::bind(&sock_path).expect("bind compositor test listener");
+        listener
+            .set_nonblocking(true)
+            .expect("set nonblocking listener");
+
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let accepted_server = Arc::clone(&accepted);
+        let stop_server_flag = Arc::clone(&stop_server);
+        let server_handle = thread::spawn(move || {
+            while !stop_server_flag.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        accepted_server.fetch_add(1, Ordering::AcqRel);
+                        drop(stream);
+                    }
+                    Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let stop_client = Arc::new(AtomicBool::new(false));
+        let stop_client_flag = Arc::clone(&stop_client);
+        let sock_for_client = sock_path.clone();
+        let client_handle = thread::spawn(move || {
+            run_compositor_ipc_session_loop_with_backoff(
+                &sock_for_client,
+                &stop_client_flag,
+                Duration::from_millis(30),
+                Duration::from_millis(120),
+                |_| true,
+            );
+        });
+
+        thread::sleep(Duration::from_millis(140));
+        stop_client.store(true, Ordering::Release);
+        client_handle.join().expect("join client backoff thread");
+
+        stop_server.store(true, Ordering::Release);
+        server_handle.join().expect("join eof listener thread");
+
+        let count = accepted.load(Ordering::Acquire);
+        assert!(
+            (1..=4).contains(&count),
+            "expected bounded reconnects (1..=4), observed {count}"
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

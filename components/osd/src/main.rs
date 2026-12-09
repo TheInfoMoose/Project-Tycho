@@ -21,6 +21,7 @@ Options:
   -h, --help                  Print this help message and exit
 ";
 
+#[derive(Debug, PartialEq, Eq)]
 struct CliArgs {
     config_path: Option<PathBuf>,
     socket_path: Option<PathBuf>,
@@ -96,6 +97,12 @@ where
         }
     }
 
+    if parsed.send_json.is_some() && parsed.once_json.is_some() {
+        return Err(OsdError::Validation(
+            "--send and --once cannot be used together".to_owned(),
+        ));
+    }
+
     Ok(parsed)
 }
 
@@ -167,5 +174,103 @@ fn main() -> ExitCode {
             eprintln!("tycho-osd: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<CliArgs, OsdError> {
+        parse_args(args.iter().map(|arg| (*arg).to_owned()))
+    }
+
+    #[test]
+    fn osd_cli_parses_flags_and_rejects_conflicts() {
+        assert_eq!(
+            parse(&[]).expect("default args"),
+            CliArgs {
+                config_path: None,
+                socket_path: None,
+                compositor_socket: None,
+                send_json: None,
+                once_json: None,
+                read_stdin: false,
+                dry_run: false,
+                show_help: false,
+            }
+        );
+
+        assert!(parse(&["-h"]).expect("-h").show_help);
+        assert!(parse(&["--help"]).expect("--help").show_help);
+
+        let send_json = r#"{"version":1,"event":{"kind":"caps_lock","active":true}}"#;
+        let parsed_send = parse(&[
+            "--config",
+            "/tmp/osd.toml",
+            "--socket",
+            "/tmp/osd.sock",
+            "--compositor-socket",
+            "/tmp/comp.sock",
+            "--send",
+            send_json,
+            "--stdin",
+        ])
+        .expect("parse send and paths");
+        assert_eq!(
+            parsed_send.config_path,
+            Some(PathBuf::from("/tmp/osd.toml"))
+        );
+        assert_eq!(
+            parsed_send.socket_path,
+            Some(PathBuf::from("/tmp/osd.sock"))
+        );
+        assert_eq!(
+            parsed_send.compositor_socket,
+            Some(PathBuf::from("/tmp/comp.sock"))
+        );
+        assert_eq!(parsed_send.send_json.as_deref(), Some(send_json));
+        assert_eq!(parsed_send.once_json, None);
+        assert!(parsed_send.read_stdin);
+        assert!(!parsed_send.dry_run);
+        assert!(!parsed_send.show_help);
+
+        let once_json = r#"{"version":1,"event":{"kind":"volume","volume_pct":65,"muted":false}}"#;
+        let parsed_once = parse(&["--once", once_json]).expect("parse --once");
+        assert_eq!(parsed_once.once_json.as_deref(), Some(once_json));
+        assert_eq!(parsed_once.send_json, None);
+        assert!(!parsed_once.dry_run);
+
+        let parsed_dry_once =
+            parse(&["--dry-run", "--once", once_json]).expect("parse --dry-run --once");
+        assert!(parsed_dry_once.dry_run);
+        assert_eq!(parsed_dry_once.once_json.as_deref(), Some(once_json));
+
+        assert!(matches!(
+            parse(&["--send", send_json, "--once", once_json]),
+            Err(OsdError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--once", once_json, "--send", send_json]),
+            Err(OsdError::Validation(_))
+        ));
+
+        for flag in [
+            "--config",
+            "--socket",
+            "--compositor-socket",
+            "--send",
+            "--once",
+        ] {
+            assert!(
+                matches!(parse(&[flag]), Err(OsdError::Validation(_))),
+                "expected missing value error for {flag}"
+            );
+        }
+
+        assert!(matches!(
+            parse(&["--unknown-flag"]),
+            Err(OsdError::Validation(_))
+        ));
     }
 }
