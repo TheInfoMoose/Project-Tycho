@@ -110,6 +110,7 @@ struct CaptureGeometry {
 struct ScreencopyFrameInner {
     used_or_terminated: bool,
     geometry: Option<CaptureGeometry>,
+    overlay_cursor: bool,
 }
 
 /// Per-resource state attached to each `zwlr_screencopy_frame_v1` object.
@@ -118,11 +119,12 @@ pub struct ScreencopyFrameData {
 }
 
 impl ScreencopyFrameData {
-    fn new(geometry: Option<CaptureGeometry>, terminated: bool) -> Self {
+    fn new(geometry: Option<CaptureGeometry>, terminated: bool, overlay_cursor: bool) -> Self {
         Self {
             inner: Mutex::new(ScreencopyFrameInner {
                 used_or_terminated: terminated,
                 geometry,
+                overlay_cursor,
             }),
         }
     }
@@ -147,6 +149,7 @@ struct PendingScreencopy {
     phys_w: u32,
     phys_h: u32,
     wait_for_damage: bool,
+    overlay_cursor: bool,
 }
 
 impl FractionalScaleHandler for TychoCompositorState {
@@ -253,6 +256,7 @@ fn start_capture_frame(
     data_init: &mut DataInit<'_, TychoCompositorState>,
     wl_output: &smithay::reexports::wayland_server::protocol::wl_output::WlOutput,
     requested: Rectangle<i32, Logical>,
+    overlay_cursor: bool,
 ) {
     let matches_output =
         Output::from_resource(wl_output).is_some_and(|bound| bound == state.output);
@@ -263,7 +267,10 @@ fn start_capture_frame(
     };
 
     let terminated = geometry.is_none();
-    let frame = data_init.init(frame_new, ScreencopyFrameData::new(geometry, terminated));
+    let frame = data_init.init(
+        frame_new,
+        ScreencopyFrameData::new(geometry, terminated, overlay_cursor),
+    );
 
     let Some(geom) = geometry else {
         frame.failed();
@@ -307,7 +314,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
         match request {
             zwlr_screencopy_manager_v1::Request::CaptureOutput {
                 frame,
-                overlay_cursor: _,
+                overlay_cursor,
                 output,
             } => {
                 let (out_w, out_h) = state.workspaces.output_dimensions();
@@ -315,11 +322,18 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
                     Point::from((0, 0)),
                     Size::from((out_w as i32, out_h as i32)),
                 );
-                start_capture_frame(state, frame, data_init, &output, requested);
+                start_capture_frame(
+                    state,
+                    frame,
+                    data_init,
+                    &output,
+                    requested,
+                    overlay_cursor != 0,
+                );
             }
             zwlr_screencopy_manager_v1::Request::CaptureOutputRegion {
                 frame,
-                overlay_cursor: _,
+                overlay_cursor,
                 output,
                 x,
                 y,
@@ -327,7 +341,14 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
                 height,
             } => {
                 let requested = Rectangle::new(Point::from((x, y)), Size::from((width, height)));
-                start_capture_frame(state, frame, data_init, &output, requested);
+                start_capture_frame(
+                    state,
+                    frame,
+                    data_init,
+                    &output,
+                    requested,
+                    overlay_cursor != 0,
+                );
             }
             zwlr_screencopy_manager_v1::Request::Destroy => {}
             _ => {}
@@ -417,7 +438,7 @@ fn handle_copy_request(
     buffer: WlBuffer,
     wait_for_damage: bool,
 ) {
-    let geometry = {
+    let (geometry, overlay_cursor) = {
         let Ok(guard) = data.inner.lock() else {
             frame.failed();
             return;
@@ -429,7 +450,7 @@ fn handle_copy_request(
             );
             return;
         }
-        guard.geometry
+        (guard.geometry, guard.overlay_cursor)
     };
 
     let Some(geom) = geometry else {
@@ -459,6 +480,7 @@ fn handle_copy_request(
         phys_w: geom.phys_w,
         phys_h: geom.phys_h,
         wait_for_damage,
+        overlay_cursor,
     });
 }
 
@@ -810,6 +832,27 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
                 for layer in &surfaces {
                     composite_surface_tree_software(&layer.surface, layer.location, &mut canvas);
                 }
+                if capture.overlay_cursor {
+                    if let smithay::input::pointer::CursorImageStatus::Surface(cursor_surface) =
+                        state.cursor_status()
+                    {
+                        let (px, py) = state.input_router.pointer_position();
+                        let hotspot =
+                            smithay::wayland::compositor::with_states(&cursor_surface, |states| {
+                                states
+                                    .data_map
+                                    .get::<smithay::input::pointer::CursorImageSurfaceData>()
+                                    .and_then(|data| data.lock().ok())
+                                    .map(|attrs| attrs.hotspot)
+                                    .unwrap_or_default()
+                            });
+                        let cursor_loc = Point::from((
+                            (px - f64::from(hotspot.x)).round() as i32,
+                            (py - f64::from(hotspot.y)).round() as i32,
+                        ));
+                        composite_surface_tree_software(&cursor_surface, cursor_loc, &mut canvas);
+                    }
+                }
 
                 if write_bgra_pixels_to_shm(
                     &buffer,
@@ -839,11 +882,87 @@ pub type GlowRenderError = smithay::backend::renderer::damage::Error<
     <smithay::backend::renderer::glow::GlowRenderer as smithay::backend::renderer::RendererSuper>::Error,
 >;
 
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+mod cursor_elements {
+    use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
+    use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+    use smithay::backend::renderer::{ImportAll, ImportMem};
+
+    smithay::backend::renderer::element::render_elements! {
+        pub CursorRenderElement<R> where R: ImportAll + ImportMem;
+        Surface = WaylandSurfaceRenderElement<R>,
+        Memory = MemoryRenderBufferRenderElement<R>,
+    }
+}
+
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+use cursor_elements::CursorRenderElement;
+
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+fn build_cursor_elements_glow(
+    state: &mut TychoCompositorState,
+    renderer: &mut smithay::backend::renderer::glow::GlowRenderer,
+) -> Vec<CursorRenderElement<smithay::backend::renderer::glow::GlowRenderer>> {
+    use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
+    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
+    use smithay::backend::renderer::element::Kind;
+    use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+    use smithay::utils::Scale;
+    use smithay::wayland::compositor::with_states;
+
+    let cursor_status = state.refresh_cursor_status();
+    let (px, py) = state.input_router.pointer_position();
+    let scale = Scale::from(state.output.current_scale().fractional_scale());
+
+    match cursor_status {
+        CursorImageStatus::Hidden => Vec::new(),
+        CursorImageStatus::Named(_) => {
+            let phys_pos: Point<i32, Physical> =
+                Point::<f64, Logical>::from((px, py)).to_physical_precise_round(scale);
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                phys_pos.to_f64(),
+                &state.default_cursor_buffer,
+                None,
+                None,
+                None,
+                Kind::Cursor,
+            )
+            .map(|elem| vec![CursorRenderElement::Memory(elem)])
+            .unwrap_or_default()
+        }
+        CursorImageStatus::Surface(cursor_surface) => {
+            let hotspot = with_states(&cursor_surface, |states| {
+                states
+                    .data_map
+                    .get::<CursorImageSurfaceData>()
+                    .and_then(|data| data.lock().ok())
+                    .map(|attrs| attrs.hotspot)
+                    .unwrap_or_default()
+            });
+            let logical_origin =
+                Point::<f64, Logical>::from((px - f64::from(hotspot.x), py - f64::from(hotspot.y)));
+            let phys_pos: Point<i32, Physical> = logical_origin.to_physical_precise_round(scale);
+            render_elements_from_surface_tree(
+                renderer,
+                &cursor_surface,
+                phys_pos,
+                scale,
+                1.0,
+                Kind::Cursor,
+            )
+        }
+    }
+}
+
 /// Renders either the active `ext-session-lock-v1` [`LockSurface`] over solid black
 /// (when the session is locked) or the full desktop `Space` + layer-shell scene
 /// (when unlocked) into `framebuffer` using [`GlowRenderer`].
 ///
-/// When `damage_tracker_override` is `None`, renders against `state.damage_tracker`.
+/// When `draw_cursor` is `true`, software pointer cursor elements (client surface
+/// cursor or built-in default arrow fallback) are composited in front of the scene
+/// and lock surface. When `damage_tracker_override` is `None`, renders against
+/// `state.damage_tracker`.
 #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
 pub fn render_output_or_lock_glow(
     state: &mut TychoCompositorState,
@@ -851,20 +970,23 @@ pub fn render_output_or_lock_glow(
     framebuffer: &mut <smithay::backend::renderer::glow::GlowRenderer as smithay::backend::renderer::RendererSuper>::Framebuffer<'_>,
     age: usize,
     damage_tracker_override: Option<&mut smithay::backend::renderer::damage::OutputDamageTracker>,
+    draw_cursor: bool,
 ) -> Result<Option<Vec<Rectangle<i32, Physical>>>, GlowRenderError> {
-    use smithay::backend::renderer::element::surface::{
-        render_elements_from_surface_tree, WaylandSurfaceRenderElement,
-    };
+    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
     use smithay::backend::renderer::element::Kind;
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::desktop::space::render_output;
     use smithay::utils::Scale;
 
     if state.is_session_locked() {
-        let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> = state
-            .active_lock_surface()
-            .map(|lock_surface| {
-                let scale = Scale::from(state.output.current_scale().fractional_scale());
+        let mut elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
+            build_cursor_elements_glow(state, renderer)
+        } else {
+            Vec::new()
+        };
+        if let Some(lock_surface) = state.active_lock_surface() {
+            let scale = Scale::from(state.output.current_scale().fractional_scale());
+            let lock_elements: Vec<CursorRenderElement<GlowRenderer>> =
                 render_elements_from_surface_tree(
                     renderer,
                     lock_surface.wl_surface(),
@@ -872,9 +994,9 @@ pub fn render_output_or_lock_glow(
                     scale,
                     1.0,
                     Kind::Unspecified,
-                )
-            })
-            .unwrap_or_default();
+                );
+            elements.extend(lock_elements);
+        }
         let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
         let res = damage_tracker.render_output(
             renderer,
@@ -885,20 +1007,24 @@ pub fn render_output_or_lock_glow(
         )?;
         Ok(res.damage.cloned())
     } else {
+        let cursor_elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
+            build_cursor_elements_glow(state, renderer)
+        } else {
+            Vec::new()
+        };
         let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
         // `smithay::desktop::space::render_output` (with `wayland_frontend`
         // enabled) already partitions and renders `layer_map_for_output(&state.output)`
         // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
-        // so `custom_elements` must stay `&[]` to avoid duplicate or inverted layer
-        // rendering.
-        let res = render_output::<GlowRenderer, WaylandSurfaceRenderElement<GlowRenderer>, _, _>(
+        // and composites `custom_elements` in front of all layers/space elements.
+        let res = render_output::<GlowRenderer, CursorRenderElement<GlowRenderer>, _, _>(
             &state.output,
             renderer,
             framebuffer,
             1.0,
             age,
             [&state.space],
-            &[],
+            &cursor_elements,
             damage_tracker,
             CLEAR_COLOR_F32,
         )?;
@@ -947,6 +1073,7 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                                 &mut fb,
                                 0,
                                 Some(&mut capture_tracker),
+                                capture.overlay_cursor,
                             )
                             .ok()
                         })
@@ -968,6 +1095,7 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                             &mut offscreen_fb,
                             0,
                             Some(&mut capture_tracker),
+                            capture.overlay_cursor,
                         )
                         .ok()?;
 
@@ -1015,6 +1143,7 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                         &mut offscreen_fb,
                         0,
                         Some(&mut capture_tracker),
+                        capture.overlay_cursor,
                     )
                     .ok()?;
 

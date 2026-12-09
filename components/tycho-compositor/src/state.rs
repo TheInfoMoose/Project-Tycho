@@ -7,14 +7,18 @@ use std::time::{Duration, Instant};
 use calloop::generic::Generic;
 use calloop::{EventLoop, Interest, LoopHandle, Mode as CalloopMode, PostAction};
 use smithay::backend::allocator::{Format as DrmFormat, Fourcc};
-use smithay::backend::input::{ButtonState, KeyState, TouchSlot};
+use smithay::backend::input::{
+    Axis, AxisSource, ButtonState, Event as InputEventTrait, InputBackend, KeyState,
+    PointerAxisEvent, TouchSlot,
+};
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{layer_map_for_output, PopupManager, Space, Window, WindowSurfaceType};
 use smithay::input::keyboard::{
     xkb, FilterResult, KeyboardTarget, Keycode, Keysym, ModifiersState,
 };
-use smithay::input::pointer::{ButtonEvent, MotionEvent};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent};
 use smithay::input::touch::{
     DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent,
     OrientationEvent as TouchOrientationEvent, ShapeEvent as TouchShapeEvent, TouchGrab,
@@ -204,6 +208,58 @@ impl TouchGrab<TychoCompositorState> for ActiveTouchCancelGrab {
     fn unset(&mut self, _data: &mut TychoCompositorState) {}
 }
 
+const DEFAULT_CURSOR_SIZE: usize = 24;
+
+#[rustfmt::skip]
+const DEFAULT_CURSOR_BITMAP: [&str; DEFAULT_CURSOR_SIZE] = [
+    "#.......................",
+    "##......................",
+    "#@#.....................",
+    "#@@#....................",
+    "#@@@#...................",
+    "#@@@@#..................",
+    "#@@@@@#.................",
+    "#@@@@@@#................",
+    "#@@@@@@@#...............",
+    "#@@@@@@@@#..............",
+    "#@@@@@@@@@#.............",
+    "#@@@@@@@@@@#............",
+    "#@@@@@@@@@@@#...........",
+    "#@@@@@@@#####...........",
+    "#@@@@@@#................",
+    "#@@@#@@#................",
+    "#@@##@@@#...............",
+    "#@#..#@@#...............",
+    "##...#@@@#..............",
+    "#.....#@@#..............",
+    "......#@@@#.............",
+    ".......#@@#.............",
+    "........##..............",
+    "........................",
+];
+
+fn build_default_cursor_buffer() -> MemoryRenderBuffer {
+    let mut pixels = Vec::with_capacity(DEFAULT_CURSOR_SIZE * DEFAULT_CURSOR_SIZE * 4);
+    for row in DEFAULT_CURSOR_BITMAP {
+        for ch in row.bytes().take(DEFAULT_CURSOR_SIZE) {
+            let rgba = match ch {
+                b'#' => [0u8, 0, 0, 255],
+                b'@' => [255u8, 255, 255, 255],
+                _ => [0u8, 0, 0, 0],
+            };
+            pixels.extend_from_slice(&rgba);
+        }
+    }
+    MemoryRenderBuffer::from_slice(
+        &pixels,
+        Fourcc::Argb8888,
+        (DEFAULT_CURSOR_SIZE as i32, DEFAULT_CURSOR_SIZE as i32),
+        1,
+        Transform::Normal,
+        None,
+    )
+}
+
 pub(crate) fn deduplicate_commits(
     commits: impl IntoIterator<Item = (TileId, u32, PixelRect)>,
 ) -> Vec<(TileId, PixelRect)> {
@@ -282,6 +338,8 @@ pub struct TychoCompositorState {
     fractional_scale_surfaces: HashMap<ObjectId, Weak<WlSurface>>,
     pub(crate) session_lock_status: SessionLockStatus,
     pub(crate) lock_surfaces: HashMap<String, LockSurface>,
+    cursor_status: CursorImageStatus,
+    pub(crate) default_cursor_buffer: MemoryRenderBuffer,
 }
 
 impl TychoCompositorState {
@@ -414,6 +472,8 @@ impl TychoCompositorState {
             fractional_scale_surfaces: HashMap::new(),
             session_lock_status: SessionLockStatus::Unlocked,
             lock_surfaces: HashMap::new(),
+            cursor_status: CursorImageStatus::default_named(),
+            default_cursor_buffer: build_default_cursor_buffer(),
         }
     }
 
@@ -1491,12 +1551,57 @@ impl TychoCompositorState {
         None
     }
 
+    /// Returns the active [`CursorImageStatus`], falling back to
+    /// [`CursorImageStatus::default_named`] if a client cursor surface is no longer alive.
+    pub fn cursor_status(&self) -> CursorImageStatus {
+        match &self.cursor_status {
+            CursorImageStatus::Surface(surface) if !surface.is_alive() => {
+                CursorImageStatus::default_named()
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// Updates the tracked [`CursorImageStatus`], reverting dead client cursor surfaces
+    /// to [`CursorImageStatus::default_named`], and schedules a compositor redraw.
+    pub fn set_cursor_status(&mut self, image: CursorImageStatus) {
+        let resolved = match image {
+            CursorImageStatus::Surface(surface) if !surface.is_alive() => {
+                CursorImageStatus::default_named()
+            }
+            other => other,
+        };
+        self.cursor_status = resolved;
+        self.request_redraw();
+    }
+
+    /// Validates cursor surface liveness in place (reverting dead client surfaces to
+    /// [`CursorImageStatus::default_named`]) and returns the live [`CursorImageStatus`].
+    pub fn refresh_cursor_status(&mut self) -> CursorImageStatus {
+        if let CursorImageStatus::Surface(surface) = &self.cursor_status {
+            if !surface.is_alive() {
+                self.cursor_status = CursorImageStatus::default_named();
+            }
+        }
+        self.cursor_status.clone()
+    }
+
+    /// Returns the pre-initialized default software pointer cursor buffer (`24×24` ARGB8888).
+    pub fn default_cursor_buffer(&self) -> &MemoryRenderBuffer {
+        &self.default_cursor_buffer
+    }
+
     /// Processes absolute logical pointer motion, updating any active floating
     /// window Sticky-drag grab and forwarding [`MotionEvent`] + `frame` through
     /// the seat pointer.
     pub fn handle_pointer_motion_logical(&mut self, pos: (f64, f64), time_msec: u32) {
         self.notify_idle_activity();
+        let prev_pos = self.input_router.pointer_position();
         self.input_router.handle_pointer_motion(pos.0, pos.1);
+        let new_pos = self.input_router.pointer_position();
+        if new_pos != prev_pos && !matches!(self.cursor_status(), CursorImageStatus::Hidden) {
+            self.request_redraw();
+        }
 
         if let Some(drag) = self.floating_drag {
             let dx = (pos.0 - drag.start_pointer.0).round() as i32;
@@ -1542,6 +1647,56 @@ impl TychoCompositorState {
         let next_x = (x + delta.0).clamp(0.0, output_w as f64);
         let next_y = (y + delta.1).clamp(0.0, output_h as f64);
         self.handle_pointer_motion_logical((next_x, next_y), time_msec);
+    }
+
+    /// Processes a physical pointer axis (scroll wheel / touchpad) event from any
+    /// Smithay [`InputBackend`], constructing an [`AxisFrame`] and forwarding it to
+    /// the seat pointer via [`Self::handle_pointer_axis_frame`].
+    pub fn handle_pointer_axis<B: InputBackend>(&mut self, event: &B::PointerAxisEvent) {
+        self.notify_idle_activity();
+        let source = event.source();
+        let mut frame = AxisFrame::new(event.time_msec()).source(source);
+        let mut has_axis_data = false;
+
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let rel_dir = event.relative_direction(axis);
+            frame = frame.relative_direction(axis, rel_dir);
+
+            let v120 = event.amount_v120(axis);
+            let amount = event
+                .amount(axis)
+                .or_else(|| v120.map(|value| value * 15.0 / 120.0));
+            let is_finger_stop = source == AxisSource::Finger && amount == Some(0.0);
+            let has_value = amount.is_some_and(|value| value != 0.0);
+            let has_v120 = v120.is_some_and(|value| value != 0.0);
+
+            if has_value || has_v120 || is_finger_stop {
+                has_axis_data = true;
+                if let Some(val) = amount {
+                    frame = frame.value(axis, val);
+                }
+                if let Some(step) = v120.filter(|value| *value != 0.0) {
+                    frame = frame.v120(axis, step as i32);
+                }
+                if is_finger_stop {
+                    frame = frame.stop(axis);
+                }
+            }
+        }
+
+        if has_axis_data {
+            self.handle_pointer_axis_frame(frame);
+        }
+    }
+
+    /// Forwards a pre-built [`AxisFrame`] followed by a pointer `frame` event to
+    /// the active seat pointer (including to a focused lock surface while locked).
+    pub fn handle_pointer_axis_frame(&mut self, frame: AxisFrame) {
+        self.notify_idle_activity();
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.axis(self, frame);
+            pointer.frame(self);
+        }
     }
 
     /// Processes a pointer button press or release: hit-tests active-workspace
@@ -6845,6 +7000,744 @@ mod tests {
 
         drop(sub_reader);
         drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pointer_axis_frame_delivers_wl_pointer_axis_and_v120_to_client() {
+        use std::io::Write as _;
+        use std::os::fd::AsFd;
+
+        use wayland_client::protocol::{
+            wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+            wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        #[derive(Default)]
+        struct AxisTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            configured: bool,
+            entered: bool,
+            axis_sources: Vec<wl_pointer::AxisSource>,
+            axes: Vec<(wl_pointer::Axis, f64)>,
+            axis_v120s: Vec<(wl_pointer::Axis, i32)>,
+            axis_stops: Vec<wl_pointer::Axis>,
+            frames: usize,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for AxisTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(8), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for AxisTestClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for AxisTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                match event {
+                    wl_pointer::Event::Enter { .. } => state.entered = true,
+                    wl_pointer::Event::AxisSource {
+                        axis_source: WEnum::Value(source),
+                    } => state.axis_sources.push(source),
+                    wl_pointer::Event::Axis {
+                        axis: WEnum::Value(axis),
+                        value,
+                        ..
+                    } => state.axes.push((axis, value)),
+                    wl_pointer::Event::AxisValue120 {
+                        axis: WEnum::Value(axis),
+                        value120,
+                    } => state.axis_v120s.push((axis, value120)),
+                    wl_pointer::Event::AxisStop {
+                        axis: WEnum::Value(axis),
+                        ..
+                    } => state.axis_stops.push(axis),
+                    wl_pointer::Event::Frame => state.frames += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for AxisTestClient {
+            fn event(
+                state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    state.configured = true;
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for AxisTestClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                _: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn pump(
+            bootstrap: &mut HeadlessBootstrap,
+            conn: &Connection,
+            event_queue: &mut EventQueue<AxisTestClient>,
+            client: &mut AxisTestClient,
+        ) {
+            conn.flush().expect("client flush failed");
+            for _ in 0..10 {
+                bootstrap
+                    .event_loop
+                    .dispatch(Some(Duration::from_millis(2)), &mut bootstrap.state)
+                    .expect("event_loop dispatch failed");
+                bootstrap.state.space.refresh();
+                let _ = bootstrap.state.display_handle.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("client dispatch_pending failed");
+                conn.flush().expect("client flush failed");
+            }
+        }
+
+        let _guard = TEST_ENV_LOCK.lock().expect("env mutex poisoned");
+        let dir = unique_temp_dir("pointer-axis-frame");
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let init_result =
+            init_headless_compositor(DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT, ipc_path);
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = init_result.expect("init_headless_compositor should succeed");
+        let stream = UnixStream::connect(dir.join(&bootstrap.wayland_socket_name))
+            .expect("failed to connect to headless Wayland socket");
+        stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let conn = Connection::from_socket(stream).expect("failed to construct Connection");
+        let mut event_queue: EventQueue<AxisTestClient> = conn.new_event_queue();
+        let qh = event_queue.handle();
+        let mut client = AxisTestClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor bound");
+        let shm = client.shm.clone().expect("wl_shm bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base bound");
+        assert!(client.pointer.is_some(), "wl_pointer must be bound");
+
+        let surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+        let _toplevel = xdg_surface.get_toplevel(&qh, ());
+        surface.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(client.configured, "xdg_surface must be configured");
+
+        let shm_path = dir.join("axis-test.shm");
+        let mut shm_file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&shm_path)
+            .expect("failed to open shm file");
+        let width = 64i32;
+        let height = 64i32;
+        let stride = width * 4;
+        shm_file
+            .write_all(&vec![0xFFu8; (stride * height) as usize])
+            .expect("failed to write shm pixels");
+        let pool = shm.create_pool(shm_file.as_fd(), stride * height, &qh, ());
+        let buffer =
+            pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, &qh, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        bootstrap
+            .state
+            .handle_pointer_motion_logical((32.0, 32.0), 10);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(client.entered, "pointer must enter mapped surface");
+
+        let frames_before = client.frames;
+        let wheel_frame = AxisFrame::new(20)
+            .source(AxisSource::Wheel)
+            .value(Axis::Vertical, 15.0)
+            .v120(Axis::Vertical, 120);
+        bootstrap.state.handle_pointer_axis_frame(wheel_frame);
+
+        let stop_frame = AxisFrame::new(30)
+            .source(AxisSource::Finger)
+            .stop(Axis::Vertical);
+        bootstrap.state.handle_pointer_axis_frame(stop_frame);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        assert!(
+            client.axis_sources.contains(&wl_pointer::AxisSource::Wheel),
+            "expected Wheel AxisSource, got {:?}",
+            client.axis_sources
+        );
+        assert!(
+            client
+                .axis_sources
+                .contains(&wl_pointer::AxisSource::Finger),
+            "expected Finger AxisSource, got {:?}",
+            client.axis_sources
+        );
+        assert!(
+            client
+                .axes
+                .iter()
+                .any(|(axis, val)| *axis == wl_pointer::Axis::VerticalScroll
+                    && (*val - 15.0).abs() < f64::EPSILON),
+            "expected vertical Axis value 15.0, got {:?}",
+            client.axes
+        );
+        assert!(
+            client
+                .axis_v120s
+                .contains(&(wl_pointer::Axis::VerticalScroll, 120)),
+            "expected vertical AxisValue120 120, got {:?}",
+            client.axis_v120s
+        );
+        assert!(
+            client
+                .axis_stops
+                .contains(&wl_pointer::Axis::VerticalScroll),
+            "expected vertical AxisStop, got {:?}",
+            client.axis_stops
+        );
+        assert!(
+            client.frames >= frames_before + 2,
+            "expected at least 2 wl_pointer::Frame events, got {} (before: {frames_before})",
+            client.frames
+        );
+
+        drop(buffer);
+        drop(pool);
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cursor_image_handler_tracks_named_hidden_and_dead_surface_fallback() {
+        use std::io::Write as _;
+        use std::os::fd::AsFd;
+
+        use smithay::input::pointer::{CursorIcon, CursorImageSurfaceData};
+        use wayland_client::protocol::{
+            wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+            wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        #[derive(Default)]
+        struct CursorTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            configured: bool,
+            enter_serial: Option<u32>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for CursorTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(8), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for CursorTestClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for CursorTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Enter { serial, .. } = event {
+                    state.enter_serial = Some(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for CursorTestClient {
+            fn event(
+                state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    state.configured = true;
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for CursorTestClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                _: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn pump(
+            bootstrap: &mut HeadlessBootstrap,
+            conn: &Connection,
+            event_queue: &mut EventQueue<CursorTestClient>,
+            client: &mut CursorTestClient,
+        ) {
+            conn.flush().expect("client flush failed");
+            for _ in 0..10 {
+                bootstrap
+                    .event_loop
+                    .dispatch(Some(Duration::from_millis(2)), &mut bootstrap.state)
+                    .expect("event_loop dispatch failed");
+                bootstrap.state.space.refresh();
+                let _ = bootstrap.state.display_handle.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                event_queue
+                    .dispatch_pending(client)
+                    .expect("client dispatch_pending failed");
+                conn.flush().expect("client flush failed");
+            }
+        }
+
+        let _guard = TEST_ENV_LOCK.lock().expect("env mutex poisoned");
+        let dir = unique_temp_dir("cursor-image-handler");
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let init_result =
+            init_headless_compositor(DEFAULT_OUTPUT_WIDTH, DEFAULT_OUTPUT_HEIGHT, ipc_path);
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = init_result.expect("init_headless_compositor should succeed");
+        assert_eq!(
+            bootstrap.state.cursor_status(),
+            CursorImageStatus::default_named()
+        );
+
+        let stream = UnixStream::connect(dir.join(&bootstrap.wayland_socket_name))
+            .expect("failed to connect to headless Wayland socket");
+        stream
+            .set_nonblocking(true)
+            .expect("failed to set client stream nonblocking");
+
+        let conn = Connection::from_socket(stream).expect("failed to construct Connection");
+        let mut event_queue: EventQueue<CursorTestClient> = conn.new_event_queue();
+        let qh = event_queue.handle();
+        let mut client = CursorTestClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor bound");
+        let shm = client.shm.clone().expect("wl_shm bound");
+        let pointer = client.pointer.clone().expect("wl_pointer bound");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base bound");
+
+        let surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+        let _toplevel = xdg_surface.get_toplevel(&qh, ());
+        surface.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(client.configured, "xdg_surface must be configured");
+
+        let shm_path = dir.join("cursor-test.shm");
+        let mut shm_file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&shm_path)
+            .expect("failed to open shm file");
+        let width = 64i32;
+        let height = 64i32;
+        let stride = width * 4;
+        shm_file
+            .write_all(&vec![0xFFu8; (stride * height) as usize])
+            .expect("failed to write shm pixels");
+        let pool = shm.create_pool(shm_file.as_fd(), stride * height, &qh, ());
+        let main_buf =
+            pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, &qh, ());
+        surface.attach(Some(&main_buf), 0, 0);
+        surface.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        bootstrap
+            .state
+            .handle_pointer_motion_logical((32.0, 32.0), 10);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        let enter_serial = client
+            .enter_serial
+            .expect("pointer must enter surface with a serial");
+
+        // 1. Hidden cursor via wl_pointer.set_cursor(serial, None, 0, 0).
+        let _ = bootstrap.state.take_needs_redraw();
+        pointer.set_cursor(enter_serial, None, 0, 0);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert_eq!(bootstrap.state.cursor_status(), CursorImageStatus::Hidden);
+        assert!(
+            bootstrap.state.needs_redraw(),
+            "Hidden cursor update must request redraw"
+        );
+
+        // 2. Named cursor status.
+        let _ = bootstrap.state.take_needs_redraw();
+        bootstrap
+            .state
+            .set_cursor_status(CursorImageStatus::Named(CursorIcon::Pointer));
+        assert_eq!(
+            bootstrap.state.cursor_status(),
+            CursorImageStatus::Named(CursorIcon::Pointer)
+        );
+        assert!(
+            bootstrap.state.needs_redraw(),
+            "Named cursor update must request redraw"
+        );
+
+        // 3. Client wl_surface cursor with hotspot (4, 2).
+        let cursor_surface = compositor.create_surface(&qh, ());
+        let cursor_buf = pool.create_buffer(0, 16, 16, 16 * 4, wl_shm::Format::Argb8888, &qh, ());
+        cursor_surface.attach(Some(&cursor_buf), 0, 0);
+        cursor_surface.commit();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+
+        let _ = bootstrap.state.take_needs_redraw();
+        pointer.set_cursor(enter_serial, Some(&cursor_surface), 4, 2);
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert!(
+            bootstrap.state.needs_redraw(),
+            "Surface cursor update must request redraw"
+        );
+        match bootstrap.state.cursor_status() {
+            CursorImageStatus::Surface(server_cursor_surface) => {
+                let hotspot = with_states(&server_cursor_surface, |states| {
+                    states
+                        .data_map
+                        .get::<CursorImageSurfaceData>()
+                        .and_then(|data| data.lock().ok())
+                        .map(|attrs| attrs.hotspot)
+                })
+                .expect("CursorImageSurfaceData must be populated on cursor surface");
+                assert_eq!(hotspot, Point::from((4, 2)));
+            }
+            other => panic!("expected CursorImageStatus::Surface, got {other:?}"),
+        }
+
+        // 4. Destroy the client cursor wl_surface -> automatic fallback to default_named().
+        cursor_surface.destroy();
+        pump(&mut bootstrap, &conn, &mut event_queue, &mut client);
+        assert_eq!(
+            bootstrap.state.cursor_status(),
+            CursorImageStatus::default_named(),
+            "dead client cursor surface must automatically fall back to default_named()"
+        );
+        assert_eq!(
+            bootstrap.state.refresh_cursor_status(),
+            CursorImageStatus::default_named()
+        );
+
+        drop(cursor_buf);
+        drop(main_buf);
+        drop(pool);
+        drop(bootstrap);
         let _ = fs::remove_dir_all(&dir);
     }
 }

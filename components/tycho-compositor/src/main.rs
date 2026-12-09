@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use smithay::desktop::utils::send_frames_surface_tree;
+use smithay::input::pointer::CursorImageStatus;
 use tracing::{error, info};
 use tycho_compositor::drm_backend::{run_drm_compositor, DrmBackendConfig};
 use tycho_compositor::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
@@ -204,6 +205,17 @@ fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Resu
                 |_, _| Some(output.clone()),
             );
         }
+        if let CursorImageStatus::Surface(cursor_surface) = bootstrap.state.cursor_status() {
+            let elapsed = bootstrap.state.start_time.elapsed();
+            let output = bootstrap.state.output.clone();
+            send_frames_surface_tree(
+                &cursor_surface,
+                &output,
+                elapsed,
+                Some(Duration::ZERO),
+                |_, _| Some(output.clone()),
+            );
+        }
         let _ = bootstrap.state.display_handle.flush_clients();
     }
 
@@ -220,7 +232,7 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
     use calloop::{EventLoop, Interest, Mode as CalloopMode, PostAction};
     use smithay::backend::input::{
         AbsolutePositionEvent, Event as InputEventTrait, InputEvent, KeyboardKeyEvent,
-        PointerButtonEvent, TouchEvent,
+        PointerButtonEvent, PointerMotionEvent, TouchEvent,
     };
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::renderer::ImportDma;
@@ -334,6 +346,7 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
                             &mut framebuffer,
                             age,
                             None,
+                            false,
                         ) {
                             Ok(damage) => (true, damage),
                             Err(err) => {
@@ -394,6 +407,16 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
                         layer_map.cleanup();
                     }
                 }
+                if let CursorImageStatus::Surface(cursor_surface) = state.cursor_status() {
+                    let output = state.output.clone();
+                    send_frames_surface_tree(
+                        &cursor_surface,
+                        &output,
+                        elapsed,
+                        Some(Duration::ZERO),
+                        |_, _| Some(output.clone()),
+                    );
+                }
 
                 state.space.refresh();
                 state.popups.cleanup();
@@ -410,6 +433,15 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
                         event.time_msec(),
                     );
                 }
+                InputEvent::PointerMotion { event } => {
+                    state.handle_pointer_motion_delta(
+                        (
+                            PointerMotionEvent::<winit::WinitInput>::delta_x(&event),
+                            PointerMotionEvent::<winit::WinitInput>::delta_y(&event),
+                        ),
+                        InputEventTrait::<winit::WinitInput>::time_msec(&event),
+                    );
+                }
                 InputEvent::PointerMotionAbsolute { event } => {
                     let (w, h) = state.workspaces.output_dimensions();
                     let size = Size::<i32, Logical>::from((w as i32, h as i32));
@@ -422,6 +454,9 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
                         event.state(),
                         event.time_msec(),
                     );
+                }
+                InputEvent::PointerAxis { event } => {
+                    state.handle_pointer_axis::<winit::WinitInput>(&event);
                 }
                 InputEvent::TouchDown { event } => {
                     let (w, h) = state.workspaces.output_dimensions();

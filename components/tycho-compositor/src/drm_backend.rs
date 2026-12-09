@@ -668,6 +668,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::backend::udev::{primary_gpu, UdevBackend, UdevEvent};
     use smithay::desktop::layer_map_for_output;
     use smithay::desktop::utils::send_frames_surface_tree;
+    use smithay::input::pointer::CursorImageStatus;
     use smithay::output::{Mode as SmithayOutputMode, Output};
     use smithay::reexports::drm::control::{
         connector, crtc, Device as ControlDevice, Mode as DrmControlMode, ModeTypeFlags,
@@ -1267,6 +1268,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     &mut framebuffer,
                     render_age,
                     None,
+                    true,
                 ) {
                     Ok(damage) => damage,
                     Err(err) => {
@@ -1316,6 +1318,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                 Some(output.clone())
                             });
                         }
+                    }
+                    if let CursorImageStatus::Surface(cursor_surface) =
+                        self.bootstrap.state.cursor_status()
+                    {
+                        send_frames_surface_tree(
+                            &cursor_surface,
+                            &output,
+                            elapsed,
+                            refresh_interval,
+                            |_, _| Some(output.clone()),
+                        );
                     }
                     flip_damaged
                 }
@@ -1486,6 +1499,12 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     event.state(),
                     event.time_msec(),
                 );
+            }
+            InputEvent::PointerAxis { event } => {
+                runtime
+                    .bootstrap
+                    .state
+                    .handle_pointer_axis::<LibinputInputBackend>(&event);
             }
             InputEvent::TouchDown { event } => {
                 let (w, h) = runtime.bootstrap.state.workspaces.output_dimensions();

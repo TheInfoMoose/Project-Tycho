@@ -184,7 +184,9 @@ impl SeatHandler for TychoCompositorState {
         set_primary_focus(&self.display_handle, seat, client);
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.set_cursor_status(image);
+    }
 }
 
 impl SelectionHandler for TychoCompositorState {
