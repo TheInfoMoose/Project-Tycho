@@ -2,11 +2,11 @@
 id = "FEAT-0006"
 type = "feature"
 title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-09T04:52:03Z"
+updated_at = "2026-12-09T18:00:42Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "07a106f"
+summary = "Completed Phase 5B.2 final v1.0 DE release review; approved Option A after STEP 5S and [USER] 5T verification"

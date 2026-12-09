@@ -2,11 +2,11 @@
 id = "BUG-0163"
 type = "bug"
 title = "greeter: tycho-greeter-verify.sh mock_cli_comp races SIGTERM before recording PID"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "greeter"
 created_at = "2026-12-09T16:24:15Z"
-updated_at = "2026-12-09T16:24:34Z"
+updated_at = "2026-12-09T18:00:40Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "821b58b"
+summary = "Fixed by STEP 5S (821b58b): atomic PID write + startup-delay guard + bounded mock_session_cli poll loop in tycho-greeter-verify.sh"

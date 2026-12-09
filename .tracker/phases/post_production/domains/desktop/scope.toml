@@ -15,14 +15,14 @@ bugs = []
 [[items.features]]
 id = "FEAT-0006"
 title = "Umbrella non-workspace desktop architecture: tycho-compositor (smithay), tycho-tiler (instant snaps), decoupled greetd+ReGreet, GTK 4 first shell chrome, tycho-control slots, and amd64/arm64 NovOS baseline"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"
 
 [[items.tasks]]
 id = "TASK-0003"
 title = "Define & integrate top-level Desktop (desktop) architecture"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-11-24T02:53:16Z"
 
