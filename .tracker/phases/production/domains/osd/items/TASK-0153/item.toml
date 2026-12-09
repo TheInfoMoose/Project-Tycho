@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0153"
 type = "task"
 title = 'Fix components/osd pure-Rust render_osd_pill_argb8888 value_label horizontal budget so short titles yield unused space (rendering Media "play-pause" unclipped at 240px/260px) and add pixel-column non-clipping regression tests (BUG-0148, TASK-0150)'
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "osd"
 created_at = "2026-12-09T04:26:25Z"
-updated_at = "2026-12-09T04:26:25Z"
+updated_at = "2026-12-09T04:34:55Z"
 source_ref = "STEP 5H"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0153@2026-12-09T04:32:48Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "27fe712"
+summary = "STEP 5H: Fix Pure-Rust OSD `value_label` Horizontal Budget & Pixel-Bounds Regression Tests (phased check PASS)"
