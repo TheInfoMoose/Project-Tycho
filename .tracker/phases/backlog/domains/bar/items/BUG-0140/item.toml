@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0140"
+type = "bug"
+title = "bar: spawn_compositor_event_listener resets backoff to 250ms before reading a valid IPC frame"
+status = "pending"
+severity = "low"
+scope_ref = "bar"
+created_at = "2026-12-09T02:56:02Z"
+updated_at = "2026-12-09T02:56:22Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -2,11 +2,11 @@
 id = "BUG-0125"
 type = "bug"
 title = "notifications: ControlRequest::History fails with FrameTooLarge above 16 KiB under default max_history"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "notifications"
 created_at = "2026-12-09T02:00:50Z"
-updated_at = "2026-12-09T02:07:31Z"
+updated_at = "2026-12-09T02:56:23Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "32f03ae"
+summary = "STEP 4AB: separate MAX_CONTROL_RESPONSE_BYTES (512 KiB) for 50-entry History control responses"

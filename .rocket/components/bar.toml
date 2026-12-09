@@ -33,29 +33,24 @@ external_id = "FEAT-0002"
 [[external_tasks]]
 external_id = "FEAT-0002"
 title = "GTK 4 wlr-layer-shell status bar with tycho-compositor IPC workspaces, clock, and built-in D-Bus StatusNotifierItem (SNI) system tray"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0117"
 title = "bar: SNI host never registers itself (IsStatusNotifierHostRegistered stays false)"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0118"
 title = "bar: SNI items never fetch D-Bus metadata, tray buttons lack click handler, and NameOwnerChanged omits unregister signal"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0120"
 title = "bar: live UI hardcodes WIDE_BAR_WIDTH_PX (1920) and duplicates BT label next to bluetooth_btn"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0121"
 title = "bar: invalid strftime clock_format passes BarConfig::validate and panics at runtime"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0001"
-title = "Implement Status Bar (bar) component"
-status = "pending"
+status = "complete"

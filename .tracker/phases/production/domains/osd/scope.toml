@@ -11,13 +11,13 @@ description = "Transient wlr-layer-shell overlay pop-ups for volume, brightness,
 [[items.bugs]]
 id = "BUG-0119"
 title = "osd: tight 100% CPU reconnect spin loop when compositor IPC connects then closes or errors"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T02:00:21Z"
 
 [[items.features]]
 id = "FEAT-0014"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"

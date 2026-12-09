@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0135"
+type = "bug"
+title = "osd & bar: partial compositor IPC frame bytes dropped on read timeout or EINTR"
+status = "pending"
+severity = "medium"
+scope_ref = "osd"
+created_at = "2026-12-09T02:56:02Z"
+updated_at = "2026-12-09T02:56:22Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

@@ -12,34 +12,34 @@ description = "Desktop notification daemon implementing org.freedesktop.Notifica
 [[items.bugs]]
 id = "BUG-0125"
 title = "notifications: ControlRequest::History fails with FrameTooLarge above 16 KiB under default max_history"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0126"
 title = "notifications: multi-action horizontal Box overflows MIN_CARD_WIDTH_PX (320px)"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:00:50Z"
 
 [[items.bugs]]
 id = "BUG-0127"
 title = "notifications: GetCapabilities advertises icon-static without rendering app_icon in UI"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:00:51Z"
 
 [[items.bugs]]
 id = "BUG-0128"
 title = "notifications & osd: --notify-test greedily consumes following --flag as BODY and both binaries lack CLI unit tests"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T02:00:52Z"
 
 [[items.features]]
 id = "FEAT-0013"
 title = "D-Bus org.freedesktop.Notifications daemon rendered on wlr-layer-shell, GTK 4 first or slot-swappable"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T04:57:02Z"

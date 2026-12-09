@@ -2,11 +2,11 @@
 id = "BUG-0117"
 type = "bug"
 title = "bar: SNI host never registers itself (IsStatusNotifierHostRegistered stays false)"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "bar"
 created_at = "2026-12-09T02:00:19Z"
-updated_at = "2026-12-09T02:06:35Z"
+updated_at = "2026-12-09T02:56:22Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "98ec798"
+summary = "STEP 4Z: register local StatusNotifierHost on watcher startup so IsStatusNotifierHostRegistered is true"

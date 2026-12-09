@@ -2,11 +2,11 @@
 id = "FEAT-0014"
 type = "feature"
 title = "Transient wlr-layer-shell overlay pop-ups for volume, brightness, and Caps Lock driven by PipeWire/backlight/tycho-compositor IPC"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "osd"
 created_at = "2026-12-06T04:57:02Z"
-updated_at = "2026-12-06T23:00:16Z"
+updated_at = "2026-12-09T02:56:23Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-09"
+commit = "931d3b6"
+summary = "Phase 4C + 4C.1 complete: standalone GTK 4 gtk4-layer-shell transient OSD daemon tycho-osd"

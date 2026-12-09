@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0141"
+type = "bug"
+title = "osd: --help fails with conflicting flags and --send --dry-run is not rejected"
+status = "pending"
+severity = "low"
+scope_ref = "osd"
+created_at = "2026-12-09T02:56:02Z"
+updated_at = "2026-12-09T02:56:22Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

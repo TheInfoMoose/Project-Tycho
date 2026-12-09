@@ -17,3 +17,24 @@ title = "osd: no graceful shutdown hook to drop socket handle and set_permission
 status = "pending"
 severity = "low"
 created_at = "2026-12-09T02:01:11Z"
+
+[[items.bugs]]
+id = "BUG-0135"
+title = "osd & bar: partial compositor IPC frame bytes dropped on read timeout or EINTR"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-09T02:56:02Z"
+
+[[items.bugs]]
+id = "BUG-0141"
+title = "osd: --help fails with conflicting flags and --send --dry-run is not rejected"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:56:02Z"
+
+[[items.tasks]]
+id = "TASK-0143"
+title = "osd: unify next_reconnect_backoff_ms with production IPC loop and test valid-frame backoff reset"
+status = "pending"
+severity = "low"
+created_at = "2026-12-09T02:56:02Z"
