@@ -1,3 +1,4 @@
+pub mod rust_ui;
 pub mod ui;
 
 use std::fs;

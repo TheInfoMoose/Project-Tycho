@@ -2,10 +2,14 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use tycho_osd::rust_ui::{benchmark_osd_rasterization, run_rust_ui_osd_daemon, OSD_PILL_HEIGHT_PX};
 use tycho_osd::ui::{
     default_osd_socket_path, format_osd_dry_run_summary, present_osd_event, run_osd_daemon,
 };
-use tycho_osd::{parse_osd_envelope_line, send_osd_envelope, OsdConfig, OsdError, IPC_SOCKET_ENV};
+use tycho_osd::{
+    parse_osd_envelope_line, send_osd_envelope, OsdConfig, OsdError, OsdEvent, IPC_SOCKET_ENV,
+    MIN_OSD_WIDTH_PX,
+};
 
 const USAGE: &str = "\
 Usage: tycho-osd [OPTIONS]
@@ -14,23 +18,43 @@ Options:
   --config <PATH>             Load TOML configuration from PATH
   --socket <PATH>             Override OSD Unix socket path (default: $XDG_RUNTIME_DIR/tycho-osd.sock)
   --compositor-socket <PATH>  Override tycho-compositor IPC socket path (default: $TYCHO_COMPOSITOR_SOCK)
+  --backend <gtk4|rust>       Select OSD rendering backend (default: gtk4 when enabled, else rust)
+  --benchmark-frames <N>      Rasterize N frames via the pure-Rust backend, print JSON metrics, and exit
   --send <JSON>               Validate and send a versioned OsdEnvelope JSON line to a running tycho-osd
-  --once <JSON>               Validate a single OsdEnvelope JSON line (with --dry-run, prints rendered summary)
+  --once <JSON>               Validate a single OsdEnvelope JSON line (with --dry-run/--benchmark-frames, uses it as sample)
   --stdin                     Read newline-delimited OsdEnvelope JSON lines from stdin in daemon mode
   --dry-run                   Print effective layer-shell configuration (and --once presentation) and exit
   -h, --help                  Print this help message and exit
 ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OsdBackend {
+    Gtk4,
+    Rust,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct CliArgs {
     config_path: Option<PathBuf>,
     socket_path: Option<PathBuf>,
     compositor_socket: Option<PathBuf>,
+    backend: Option<OsdBackend>,
+    benchmark_frames: Option<u32>,
     send_json: Option<String>,
     once_json: Option<String>,
     read_stdin: bool,
     dry_run: bool,
     show_help: bool,
+}
+
+fn default_backend() -> OsdBackend {
+    if cfg!(feature = "gtk4-ui") {
+        OsdBackend::Gtk4
+    } else if cfg!(feature = "rust-ui") {
+        OsdBackend::Rust
+    } else {
+        OsdBackend::Gtk4
+    }
 }
 
 fn parse_args<I>(mut args: I) -> Result<CliArgs, OsdError>
@@ -41,6 +65,8 @@ where
         config_path: None,
         socket_path: None,
         compositor_socket: None,
+        backend: None,
+        benchmark_frames: None,
         send_json: None,
         once_json: None,
         read_stdin: false,
@@ -71,6 +97,38 @@ where
                 })?;
                 parsed.compositor_socket = Some(PathBuf::from(value));
             }
+            "--backend" => {
+                let value = args.next().ok_or_else(|| {
+                    OsdError::Validation("--backend requires `gtk4` or `rust`".to_owned())
+                })?;
+                parsed.backend = Some(match value.as_str() {
+                    "gtk4" => OsdBackend::Gtk4,
+                    "rust" => OsdBackend::Rust,
+                    other => {
+                        return Err(OsdError::Validation(format!(
+                            "invalid --backend `{other}` (expected `gtk4` or `rust`)"
+                        )));
+                    }
+                });
+            }
+            "--benchmark-frames" => {
+                let value = args.next().ok_or_else(|| {
+                    OsdError::Validation(
+                        "--benchmark-frames requires a positive integer frame count".to_owned(),
+                    )
+                })?;
+                let frames: u32 = value.parse().map_err(|_| {
+                    OsdError::Validation(format!(
+                        "invalid --benchmark-frames `{value}` (expected a positive u32)"
+                    ))
+                })?;
+                if frames == 0 {
+                    return Err(OsdError::Validation(
+                        "--benchmark-frames must be >= 1".to_owned(),
+                    ));
+                }
+                parsed.benchmark_frames = Some(frames);
+            }
             "--send" => {
                 let value = args.next().ok_or_else(|| {
                     OsdError::Validation("--send requires an OsdEnvelope JSON string".to_owned())
@@ -100,6 +158,12 @@ where
     if parsed.send_json.is_some() && parsed.once_json.is_some() {
         return Err(OsdError::Validation(
             "--send and --once cannot be used together".to_owned(),
+        ));
+    }
+
+    if parsed.send_json.is_some() && parsed.benchmark_frames.is_some() {
+        return Err(OsdError::Validation(
+            "--send and --benchmark-frames cannot be used together".to_owned(),
         ));
     }
 
@@ -134,6 +198,26 @@ fn run() -> Result<(), OsdError> {
             .map(PathBuf::from)
     });
 
+    if let Some(frames) = args.benchmark_frames {
+        let event = match args.once_json {
+            Some(json) => parse_osd_envelope_line(&json)?.event,
+            None => OsdEvent::Volume {
+                volume_pct: 75,
+                muted: false,
+            },
+        };
+        let effective_width = config.width_px.max(MIN_OSD_WIDTH_PX);
+        let presentation = present_osd_event(&event, effective_width);
+        let report = benchmark_osd_rasterization(
+            &presentation,
+            effective_width as u32,
+            OSD_PILL_HEIGHT_PX,
+            frames,
+        )?;
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }
+
     if let Some(json) = args.send_json {
         let envelope = parse_osd_envelope_line(&json)?;
         return send_osd_envelope(&osd_socket, &envelope);
@@ -164,7 +248,12 @@ fn run() -> Result<(), OsdError> {
         return send_osd_envelope(&osd_socket, &envelope);
     }
 
-    run_osd_daemon(config, osd_socket, compositor_socket, args.read_stdin)
+    match args.backend.unwrap_or_else(default_backend) {
+        OsdBackend::Gtk4 => run_osd_daemon(config, osd_socket, compositor_socket, args.read_stdin),
+        OsdBackend::Rust => {
+            run_rust_ui_osd_daemon(config, osd_socket, compositor_socket, args.read_stdin)
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -193,6 +282,8 @@ mod tests {
                 config_path: None,
                 socket_path: None,
                 compositor_socket: None,
+                backend: None,
+                benchmark_frames: None,
                 send_json: None,
                 once_json: None,
                 read_stdin: false,
@@ -229,6 +320,8 @@ mod tests {
             parsed_send.compositor_socket,
             Some(PathBuf::from("/tmp/comp.sock"))
         );
+        assert_eq!(parsed_send.backend, None);
+        assert_eq!(parsed_send.benchmark_frames, None);
         assert_eq!(parsed_send.send_json.as_deref(), Some(send_json));
         assert_eq!(parsed_send.once_json, None);
         assert!(parsed_send.read_stdin);
@@ -246,6 +339,36 @@ mod tests {
         assert!(parsed_dry_once.dry_run);
         assert_eq!(parsed_dry_once.once_json.as_deref(), Some(once_json));
 
+        assert_eq!(
+            parse(&["--backend", "gtk4"])
+                .expect("parse --backend gtk4")
+                .backend,
+            Some(OsdBackend::Gtk4)
+        );
+        assert_eq!(
+            parse(&["--backend", "rust"])
+                .expect("parse --backend rust")
+                .backend,
+            Some(OsdBackend::Rust)
+        );
+        assert!(matches!(
+            parse(&["--backend", "invalid"]),
+            Err(OsdError::Validation(_))
+        ));
+
+        let parsed_bench =
+            parse(&["--benchmark-frames", "50"]).expect("parse --benchmark-frames 50");
+        assert_eq!(parsed_bench.benchmark_frames, Some(50));
+
+        assert!(matches!(
+            parse(&["--benchmark-frames", "0"]),
+            Err(OsdError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--benchmark-frames", "abc"]),
+            Err(OsdError::Validation(_))
+        ));
+
         assert!(matches!(
             parse(&["--send", send_json, "--once", once_json]),
             Err(OsdError::Validation(_))
@@ -254,11 +377,21 @@ mod tests {
             parse(&["--once", once_json, "--send", send_json]),
             Err(OsdError::Validation(_))
         ));
+        assert!(matches!(
+            parse(&["--send", send_json, "--benchmark-frames", "10"]),
+            Err(OsdError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--benchmark-frames", "10", "--send", send_json]),
+            Err(OsdError::Validation(_))
+        ));
 
         for flag in [
             "--config",
             "--socket",
             "--compositor-socket",
+            "--backend",
+            "--benchmark-frames",
             "--send",
             "--once",
         ] {
