@@ -155,6 +155,14 @@ impl BarConfig {
                 "clock_format must not be empty".to_owned(),
             ));
         }
+        if chrono::format::StrftimeItems::new(&self.clock_format)
+            .any(|item| matches!(item, chrono::format::Item::Error))
+        {
+            return Err(BarError::Validation(format!(
+                "clock_format contains invalid strftime specifier: `{}`",
+                self.clock_format
+            )));
+        }
         for (name, value) in [
             ("audio_ctl_command", self.audio_ctl_command.as_str()),
             ("network_ctl_command", self.network_ctl_command.as_str()),
@@ -504,6 +512,37 @@ impl BarBackend for SystemBarBackend {
     }
 }
 
+/// Formats `dt` using `format_str` without panicking, falling back to `"%H:%M"` on invalid specifiers.
+#[must_use]
+pub fn format_clock_at<Tz: chrono::TimeZone>(dt: chrono::DateTime<Tz>, format_str: &str) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let mut out = String::new();
+    if std::fmt::Write::write_fmt(&mut out, format_args!("{}", dt.format(format_str))).is_ok() {
+        return out;
+    }
+    let mut fallback = String::new();
+    let _ = std::fmt::Write::write_fmt(&mut fallback, format_args!("{}", dt.format("%H:%M")));
+    fallback
+}
+
+/// Formats the current local time using `format_str` without panicking, falling back to `"%H:%M"`.
+#[must_use]
+pub fn format_clock_safe(format_str: &str) -> String {
+    format_clock_at(Local::now(), format_str)
+}
+
+/// Formats the dedicated Bluetooth button label from an optional [`NetworkIndicator`].
+#[must_use]
+pub fn format_bluetooth_label(network: Option<&NetworkIndicator>) -> &'static str {
+    match network {
+        Some(net) if net.bluetooth_powered => "BT On",
+        Some(_) => "BT Off",
+        None => "BT",
+    }
+}
+
 /// Collects a full [`BarSnapshot`], degrading any offline subsystem independently.
 pub fn collect_bar_snapshot<B: BarBackend>(
     backend: &B,
@@ -528,7 +567,7 @@ pub fn collect_bar_snapshot<B: BarBackend>(
         Vec::new()
     };
     let clock_text = if clock_text.is_empty() {
-        Local::now().format(&config.clock_format).to_string()
+        format_clock_safe(&config.clock_format)
     } else {
         clock_text
     };
@@ -627,23 +666,13 @@ pub fn format_bar_summary(
     };
     let network = match &snapshot.network {
         None => "Net: --".to_owned(),
-        Some(net) if !net.connected => {
-            if net.bluetooth_powered {
-                "Net: Off BT".to_owned()
-            } else {
-                "Net: Off".to_owned()
-            }
-        }
+        Some(net) if !net.connected => "Net: Off".to_owned(),
         Some(net) => {
             let label = match &net.wifi_ssid {
                 Some(ssid) => truncate_label(ssid, ssid_cap),
                 None => truncate_label(&net.link_summary, ssid_cap),
             };
-            if net.bluetooth_powered {
-                format!("Net: {label} BT")
-            } else {
-                format!("Net: {label}")
-            }
+            format!("Net: {label}")
         }
     };
 
@@ -1005,5 +1034,28 @@ mod tests {
             .expect("valid TOML should parse");
         assert_eq!(valid.position, BarPosition::Bottom);
         assert_eq!(valid.height_px, 36);
+    }
+
+    #[test]
+    fn bar_clock_format_validation_and_safe_formatting() {
+        assert!(matches!(
+            BarConfig::from_toml_str("clock_format = \"%Q\""),
+            Err(BarError::Validation(_))
+        ));
+        assert!(matches!(
+            BarConfig::from_toml_str("clock_format = \"bad %\""),
+            Err(BarError::Validation(_))
+        ));
+
+        let valid = BarConfig::from_toml_str("clock_format = \"%Y-%m-%d %H:%M\"")
+            .expect("valid strftime clock_format should pass validation");
+        assert_eq!(valid.clock_format, "%Y-%m-%d %H:%M");
+
+        let dt = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, 9, 14, 5, 0)
+            .single()
+            .expect("valid fixed UTC datetime");
+        assert_eq!(format_clock_at(dt, "%Y-%m-%d %H:%M"), "2026-12-09 14:05");
+        assert_eq!(format_clock_at(dt, "%Q"), "14:05");
+        assert_eq!(format_clock_at(dt, "bad %"), "14:05");
     }
 }

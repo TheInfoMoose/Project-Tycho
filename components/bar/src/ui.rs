@@ -114,6 +114,22 @@ pub fn compute_bar_anchors(position: BarPosition) -> (&'static str, &'static str
     }
 }
 
+/// Resolves the effective bar width in logical pixels from window allocation, monitor geometry, or wide fallback.
+#[must_use]
+pub fn resolve_effective_bar_width(allocated_width: i32, monitor_width: Option<i32>) -> u32 {
+    if let Ok(width) = u32::try_from(allocated_width) {
+        if width > 0 {
+            return width;
+        }
+    }
+    if let Some(width) = monitor_width.and_then(|w| u32::try_from(w).ok()) {
+        if width > 0 {
+            return width;
+        }
+    }
+    WIDE_BAR_WIDTH_PX
+}
+
 /// Formats a deterministic multi-line dry-run layout and binding summary for `--dry-run`.
 #[must_use]
 pub fn format_bar_dry_run_summary(
@@ -200,7 +216,6 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
     use std::thread;
     use std::time::Duration;
 
-    use chrono::Local;
     use gtk4::prelude::*;
     use gtk4::{gdk, gio, glib, pango};
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -208,8 +223,9 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
 
     use crate::sni::{spawn_sni_watcher, SniState, SniStatus};
     use crate::{
-        collect_bar_snapshot, truncate_label, BarBackend, QuickAction, SystemBarBackend,
-        IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
+        collect_bar_snapshot, format_bluetooth_label, format_clock_safe, truncate_label,
+        BarBackend, QuickAction, SystemBarBackend, IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV,
+        MAX_IPC_LINE_BYTES,
     };
 
     #[derive(Debug, Deserialize)]
@@ -430,7 +446,7 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
     left_box.append(&focused_label);
 
     // Center region: live local clock.
-    let initial_clock = Local::now().format(&config.clock_format).to_string();
+    let initial_clock = format_clock_safe(&config.clock_format);
     let clock_label = gtk4::Label::new(Some(&initial_clock));
     clock_label.add_css_class("bar-clock");
 
@@ -522,12 +538,27 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
 
     let apply_snapshot = {
         let widgets = widgets.clone();
+        let window_for_apply = window.clone();
         let config_rc = Rc::clone(&config_rc);
         let backend = Arc::clone(&backend);
         let refresh_slot = Rc::clone(&refresh_slot);
         Rc::new(move |snapshot: BarSnapshot| {
-            let labels =
-                format_bar_summary(&snapshot, WIDE_BAR_WIDTH_PX, config_rc.max_title_chars);
+            let monitor_width = window_for_apply.surface().and_then(|surface| {
+                gdk::Display::default()
+                    .and_then(|display| display.monitor_at_surface(&surface))
+                    .map(|monitor| monitor.geometry().width())
+            });
+            let bar_width = resolve_effective_bar_width(window_for_apply.width(), monitor_width);
+            let labels = format_bar_summary(&snapshot, bar_width, config_rc.max_title_chars);
+
+            let title_cap = if bar_width <= MIN_BAR_WIDTH_PX {
+                config_rc.max_title_chars.min(18)
+            } else {
+                config_rc.max_title_chars
+            };
+            widgets
+                .focused_label
+                .set_max_width_chars(i32::try_from(title_cap).unwrap_or(48));
 
             widgets.clock_label.set_text(&labels.clock);
             widgets.focused_label.set_text(&labels.focused_title);
@@ -595,7 +626,12 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                     let btn = gtk4::Button::builder().has_frame(false).build();
                     btn.add_css_class("tray-btn");
                     if !item.icon_name.is_empty() {
-                        let img = gtk4::Image::from_icon_name(&item.icon_name);
+                        let icon_path = Path::new(&item.icon_name);
+                        let img = if icon_path.is_absolute() && icon_path.is_file() {
+                            gtk4::Image::from_file(icon_path)
+                        } else {
+                            gtk4::Image::from_icon_name(&item.icon_name)
+                        };
                         img.set_pixel_size(16);
                         btn.set_child(Some(&img));
                     } else {
@@ -614,6 +650,34 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                         item.status == SniStatus::NeedsAttention,
                     );
                     set_class(&btn, "status-muted", item.status == SniStatus::Passive);
+
+                    let service = item.service.clone();
+                    let object_path = item.object_path.clone();
+                    btn.connect_clicked(move |_| {
+                        let service_job = service.clone();
+                        let object_path_job = object_path.clone();
+                        let service_log = service.clone();
+                        let object_path_log = object_path.clone();
+                        spawn_worker(
+                            move || {
+                                crate::sni::activate_sni_item(&service_job, &object_path_job, 0, 0)
+                            },
+                            move |outcome| match outcome {
+                                Some(Ok(())) => {}
+                                Some(Err(err)) => {
+                                    eprintln!(
+                                        "warning: failed to activate SNI item `{service_log}{object_path_log}`: {err}"
+                                    );
+                                }
+                                None => {
+                                    eprintln!(
+                                        "warning: SNI item activation worker failed for `{service_log}{object_path_log}`"
+                                    );
+                                }
+                            },
+                        );
+                    });
+
                     widgets.tray_box.append(&btn);
                 }
             }
@@ -627,20 +691,14 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                 .unwrap_or(true);
             set_class(&widgets.network_btn, "status-muted", net_offline);
 
-            match &snapshot.network {
-                Some(net) if net.bluetooth_powered => {
-                    widgets.bluetooth_btn.set_label("BT On");
-                    set_class(&widgets.bluetooth_btn, "status-muted", false);
-                }
-                Some(_) => {
-                    widgets.bluetooth_btn.set_label("BT Off");
-                    set_class(&widgets.bluetooth_btn, "status-muted", true);
-                }
-                None => {
-                    widgets.bluetooth_btn.set_label("BT");
-                    set_class(&widgets.bluetooth_btn, "status-muted", true);
-                }
-            }
+            widgets
+                .bluetooth_btn
+                .set_label(format_bluetooth_label(snapshot.network.as_ref()));
+            let bt_muted = !snapshot
+                .network
+                .as_ref()
+                .is_some_and(|net| net.bluetooth_powered);
+            set_class(&widgets.bluetooth_btn, "status-muted", bt_muted);
 
             // Audio indicator.
             widgets.audio_mute_btn.set_label(&labels.audio);
@@ -688,7 +746,7 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                             poisoned.into_inner().snapshot_items()
                         }
                     };
-                    let clock = Local::now().format(&config_job.clock_format).to_string();
+                    let clock = format_clock_safe(&config_job.clock_format);
                     collect_bar_snapshot(backend_job.as_ref(), &config_job, tray_items, clock)
                 },
                 move |outcome| {
@@ -856,7 +914,7 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         let clock_label = widgets.clock_label.clone();
         let clock_fmt = config.clock_format.clone();
         glib::timeout_add_seconds_local(1, move || {
-            clock_label.set_text(&Local::now().format(&clock_fmt).to_string());
+            clock_label.set_text(&format_clock_safe(&clock_fmt));
             glib::ControlFlow::Continue
         });
     }
@@ -1006,5 +1064,75 @@ mod tests {
         assert!(summary.contains("audio-mixer: tycho-slot-launch --in-terminal mixer"));
         assert!(summary.contains("system-monitor: tycho-slot-launch --in-terminal system_monitor"));
         assert!(summary.contains("power-menu: tycho-power-session --menu"));
+    }
+
+    #[test]
+    fn bar_dynamic_width_and_non_duplicate_network_label() {
+        assert_eq!(resolve_effective_bar_width(800, Some(2560)), 800);
+        assert_eq!(resolve_effective_bar_width(0, Some(800)), 800);
+        assert_eq!(resolve_effective_bar_width(-10, Some(1280)), 1280);
+        assert_eq!(resolve_effective_bar_width(0, Some(0)), WIDE_BAR_WIDTH_PX);
+        assert_eq!(resolve_effective_bar_width(0, Some(-1)), WIDE_BAR_WIDTH_PX);
+        assert_eq!(resolve_effective_bar_width(0, None), WIDE_BAR_WIDTH_PX);
+
+        let connected_bt_on = NetworkIndicator {
+            connected: true,
+            wifi_ssid: Some("HomeWiFi".to_owned()),
+            link_summary: "HomeWiFi".to_owned(),
+            bluetooth_powered: true,
+        };
+        let disconnected_bt_on = NetworkIndicator {
+            connected: false,
+            wifi_ssid: None,
+            link_summary: "offline".to_owned(),
+            bluetooth_powered: true,
+        };
+        let bt_off = NetworkIndicator {
+            connected: true,
+            wifi_ssid: Some("HomeWiFi".to_owned()),
+            link_summary: "HomeWiFi".to_owned(),
+            bluetooth_powered: false,
+        };
+
+        assert_eq!(
+            crate::format_bluetooth_label(Some(&connected_bt_on)),
+            "BT On"
+        );
+        assert_eq!(crate::format_bluetooth_label(Some(&bt_off)), "BT Off");
+        assert_eq!(crate::format_bluetooth_label(None), "BT");
+
+        let make_snapshot = |network: Option<NetworkIndicator>| BarSnapshot {
+            version: BAR_CONTRACT_VERSION,
+            workspaces: vec![WorkspaceItem {
+                index: 1,
+                active: true,
+                window_count: 1,
+            }],
+            active_workspace: 1,
+            focused_app_id: Some("rio".to_owned()),
+            clock_text: "12:00".to_owned(),
+            audio: None,
+            network,
+            power: None,
+            tray_items: Vec::new(),
+            compositor_connected: true,
+        };
+
+        let narrow_connected =
+            format_bar_summary(&make_snapshot(Some(connected_bt_on.clone())), 800, 48);
+        let wide_connected = format_bar_summary(&make_snapshot(Some(connected_bt_on)), 1920, 48);
+        assert_eq!(narrow_connected.network, "Net: HomeWiFi");
+        assert_eq!(wide_connected.network, "Net: HomeWiFi");
+        assert!(!narrow_connected.network.contains(" BT"));
+        assert!(!wide_connected.network.contains(" BT"));
+
+        let narrow_disconnected =
+            format_bar_summary(&make_snapshot(Some(disconnected_bt_on.clone())), 800, 48);
+        let wide_disconnected =
+            format_bar_summary(&make_snapshot(Some(disconnected_bt_on)), 1920, 48);
+        assert_eq!(narrow_disconnected.network, "Net: Off");
+        assert_eq!(wide_disconnected.network, "Net: Off");
+        assert!(!narrow_disconnected.network.contains(" BT"));
+        assert!(!wide_disconnected.network.contains(" BT"));
     }
 }
