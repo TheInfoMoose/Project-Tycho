@@ -528,6 +528,11 @@ mode = "0644"
 
 [[install_files]]
 source = "components/tui-suite/config/chromium-flags.conf"
+target = "/etc/tycho/chromium-flags.conf"
+mode = "0644"
+
+[[install_files]]
+source = "components/tui-suite/config/chromium-wayland.sh"
 target = "/etc/chromium.d/tycho-wayland"
 mode = "0644"
 

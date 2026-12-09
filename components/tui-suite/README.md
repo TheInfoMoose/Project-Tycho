@@ -29,10 +29,11 @@ Per-user overrides live in `${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml` and 
 
 ## Chromium Wayland Flags & Hardening Policy
 
-- **Wayland, PipeWire & Keyring Flags (`config/chromium-flags.conf`):**
+- **Wayland, PipeWire & Keyring Flags (`config/chromium-flags.conf` & `config/chromium-wayland.sh`):**
   - `--ozone-platform-hint=auto`
   - `--enable-features=UseOzonePlatform,WebRTCPipeWireCapturer`
   - `--password-store=gnome-libsecret`
+  - `config/chromium-wayland.sh` is a POSIX `sh` drop-in installed to `/etc/chromium.d/tycho-wayland` that appends these flags to `CHROMIUM_FLAGS` and exports it for Debian's `/usr/bin/chromium` wrapper. `config/chromium-flags.conf` provides the bare flag list for per-user `${XDG_CONFIG_HOME:-~/.config}/chromium-flags.conf` (shipped as a system reference at `/etc/tycho/chromium-flags.conf`).
 - **Managed Hardening Policy (`config/chromium-policy.json`):** Disables telemetry (`MetricsReportingEnabled`), background mode (`BackgroundModeEnabled`), Privacy Sandbox prompts/ad topics (`PrivacySandboxPromptEnabled`, `PrivacySandboxAdTopicsEnabled`), credit-card autofill (`AutofillCreditCardEnabled`), and blocks default web notification prompts (`DefaultNotificationsSetting: 2`) while preserving Wayland rendering and PipeWire WebRTC screen capture.
 
 ## Install Paths
@@ -40,8 +41,9 @@ Per-user overrides live in `${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml` and 
 | Repository Path | Target Install Path |
 |---|---|
 | `config/slots.toml` | `/etc/tycho/slots.toml` |
-| `config/chromium-flags.conf` | `${XDG_CONFIG_HOME:-~/.config}/chromium-flags.conf` (or `/etc/chromium.d/tycho-wayland`) |
-| `config/chromium-policy.json` | `/etc/chromium/policies/managed/tycho-hardening.json` |
+| `config/chromium-flags.conf` | `${XDG_CONFIG_HOME:-~/.config}/chromium-flags.conf` (system reference `/etc/tycho/chromium-flags.conf`) |
+| `config/chromium-wayland.sh` | `/etc/chromium.d/tycho-wayland` |
+| `config/chromium-policy.json` | `/etc/chromium/policies/managed/tycho-policy.json` |
 | `bin/tycho-slot-launch` | `/usr/bin/tycho-slot-launch` |
 
 ## `tycho-slot-launch` Usage

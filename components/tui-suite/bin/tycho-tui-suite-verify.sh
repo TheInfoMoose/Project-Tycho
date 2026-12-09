@@ -9,6 +9,7 @@ REPO_ROOT="$(cd -- "$COMP_DIR/../.." && pwd)"
 
 SLOTS_FILE="$COMP_DIR/config/slots.toml"
 CHROMIUM_FLAGS_FILE="$COMP_DIR/config/chromium-flags.conf"
+CHROMIUM_DROPIN_FILE="$COMP_DIR/config/chromium-wayland.sh"
 CHROMIUM_POLICY_FILE="$COMP_DIR/config/chromium-policy.json"
 LAUNCH_BIN="$COMP_DIR/bin/tycho-slot-launch"
 VERIFY_BIN="$COMP_DIR/bin/tycho-tui-suite-verify.sh"
@@ -19,11 +20,11 @@ usage() {
 Usage: tycho-tui-suite-verify.sh --self-test | --help
 
 Runs offline validation of the Project-Tycho tui-suite component:
-  - Required files, executable bits, bash -n, and zero-eval/zero-python/hygiene checks
+  - Required files, executable bits, sh -n / bash -n, and zero-eval/zero-python/hygiene checks
   - slots.toml pinned defaults (rio, chromium, tycho-files, btop, bluetui, wiremix,
     lazygit, nvim) and tycho-control SlotRegistry TOML compatibility
-  - chromium-flags.conf Wayland/PipeWire/keyring flags and chromium-policy.json
-    JSON validity and hardening defaults
+  - chromium-flags.conf, POSIX sh chromium-wayland.sh drop-in sourcing, and
+    chromium-policy.json JSON validity and hardening defaults
   - tycho-slot-launch --dry-run (direct, --in-terminal, custom --slots-file override,
     single/multi-line args, [slots.<id>.env], partial XDG overlay, user.d/*.toml
     precedence), real stub execution, and exit 2 on invalid/unknown inputs
@@ -70,7 +71,7 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Required files and executable permissions
-for f in "$SLOTS_FILE" "$CHROMIUM_FLAGS_FILE" "$CHROMIUM_POLICY_FILE" "$LAUNCH_BIN" "$VERIFY_BIN" "$README_FILE"; do
+for f in "$SLOTS_FILE" "$CHROMIUM_FLAGS_FILE" "$CHROMIUM_DROPIN_FILE" "$CHROMIUM_POLICY_FILE" "$LAUNCH_BIN" "$VERIFY_BIN" "$README_FILE"; do
     [[ -f "$f" ]] || fail "missing required file: $f"
 done
 [[ -x "$LAUNCH_BIN" ]] || fail "not executable: $LAUNCH_BIN"
@@ -78,9 +79,13 @@ done
 pass "required files present and scripts executable"
 
 # 2. Syntax and forbidden-construct checks
+sh -n "$CHROMIUM_DROPIN_FILE" || fail "sh -n failed on $CHROMIUM_DROPIN_FILE"
 bash -n "$LAUNCH_BIN" || fail "bash -n failed on $LAUNCH_BIN"
 bash -n "$VERIFY_BIN" || fail "bash -n failed on $VERIFY_BIN"
 
+if grep -nE '^[[:space:]]*[^#]*\b(eval|python3?)\b' "$CHROMIUM_DROPIN_FILE" >/dev/null 2>&1; then
+    fail "forbidden eval/python invocation detected in $CHROMIUM_DROPIN_FILE"
+fi
 if grep -nE '^[[:space:]]*[^#]*\b(eval|python3?)\b' "$LAUNCH_BIN" >/dev/null 2>&1; then
     fail "forbidden eval/python invocation detected in $LAUNCH_BIN"
 fi
@@ -88,12 +93,12 @@ if grep -nE '(^[[:space:]]*|[;|&(][[:space:]]*)(eval|python3?)([[:space:]]|$)' "
     fail "forbidden eval/python invocation detected in $VERIFY_BIN"
 fi
 
-for check_file in "$SLOTS_FILE" "$CHROMIUM_FLAGS_FILE" "$CHROMIUM_POLICY_FILE" "$LAUNCH_BIN" "$README_FILE"; do
+for check_file in "$SLOTS_FILE" "$CHROMIUM_FLAGS_FILE" "$CHROMIUM_DROPIN_FILE" "$CHROMIUM_POLICY_FILE" "$LAUNCH_BIN" "$README_FILE"; do
     if grep -nE '(/home/|\bsway\b|\bCOSMIC\b)' "$check_file" >/dev/null 2>&1; then
         fail "forbidden hardcoded /home/, sway, or COSMIC reference in $check_file"
     fi
 done
-pass "bash -n and zero-eval/zero-python/hygiene checks"
+pass "sh -n, bash -n, and zero-eval/zero-python/hygiene checks"
 
 # 3. Validate slots.toml pinned Phase 4 defaults and tycho-control compatibility
 grep -qE '^version[[:space:]]*=[[:space:]]*1$' "$SLOTS_FILE" || fail "slots.toml missing version = 1"
@@ -142,10 +147,18 @@ elif command -v cargo >/dev/null 2>&1 && [[ -f "$REPO_ROOT/components/tycho-cont
 fi
 pass "slots.toml pinned Phase 4 defaults and tycho-control compatibility validated"
 
-# 4. Validate chromium-flags.conf and chromium-policy.json
+# 4. Validate chromium-flags.conf, chromium-wayland.sh, and chromium-policy.json
 grep -qxF -- '--ozone-platform-hint=auto' "$CHROMIUM_FLAGS_FILE" || fail "chromium-flags.conf missing --ozone-platform-hint=auto"
 grep -qxF -- '--enable-features=UseOzonePlatform,WebRTCPipeWireCapturer' "$CHROMIUM_FLAGS_FILE" || fail "chromium-flags.conf missing --enable-features=UseOzonePlatform,WebRTCPipeWireCapturer"
 grep -qxF -- '--password-store=gnome-libsecret' "$CHROMIUM_FLAGS_FILE" || fail "chromium-flags.conf missing --password-store=gnome-libsecret"
+
+EXPECTED_CHROMIUM_FLAGS='--ozone-platform-hint=auto --enable-features=UseOzonePlatform,WebRTCPipeWireCapturer --password-store=gnome-libsecret'
+
+out_dropin_unset="$(env -i PATH="$PATH" sh -eu -c '. "$1" && sh -c '\''printf "%s" "${CHROMIUM_FLAGS-}"'\''' _ "$CHROMIUM_DROPIN_FILE")"
+[[ "$out_dropin_unset" == "$EXPECTED_CHROMIUM_FLAGS" ]] || fail "chromium-wayland.sh unset CHROMIUM_FLAGS mismatch: expected '$EXPECTED_CHROMIUM_FLAGS', got '$out_dropin_unset'"
+
+out_dropin_existing="$(env -i PATH="$PATH" CHROMIUM_FLAGS="--existing-flag" sh -eu -c '. "$1" && sh -c '\''printf "%s" "${CHROMIUM_FLAGS-}"'\''' _ "$CHROMIUM_DROPIN_FILE")"
+[[ "$out_dropin_existing" == "--existing-flag $EXPECTED_CHROMIUM_FLAGS" ]] || fail "chromium-wayland.sh existing CHROMIUM_FLAGS mismatch: expected '--existing-flag $EXPECTED_CHROMIUM_FLAGS', got '$out_dropin_existing'"
 
 if command -v jq >/dev/null 2>&1; then
     jq empty "$CHROMIUM_POLICY_FILE" || fail "jq empty failed on $CHROMIUM_POLICY_FILE"
@@ -156,7 +169,7 @@ grep -qE '"PrivacySandboxPromptEnabled"[[:space:]]*:[[:space:]]*false' "$CHROMIU
 grep -qE '"PrivacySandboxAdTopicsEnabled"[[:space:]]*:[[:space:]]*false' "$CHROMIUM_POLICY_FILE" || fail "chromium-policy.json missing PrivacySandboxAdTopicsEnabled: false"
 grep -qE '"AutofillCreditCardEnabled"[[:space:]]*:[[:space:]]*false' "$CHROMIUM_POLICY_FILE" || fail "chromium-policy.json missing AutofillCreditCardEnabled: false"
 grep -qE '"DefaultNotificationsSetting"[[:space:]]*:[[:space:]]*2' "$CHROMIUM_POLICY_FILE" || fail "chromium-policy.json missing DefaultNotificationsSetting: 2"
-pass "chromium-flags.conf and chromium-policy.json validated"
+pass "chromium-flags.conf, chromium-wayland.sh POSIX sourcing, and chromium-policy.json validated"
 
 # 5. Exercise tycho-slot-launch --dry-run (direct, --in-terminal, custom override)
 out_term="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run terminal)"
