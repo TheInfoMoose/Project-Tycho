@@ -110,6 +110,7 @@ struct CaptureGeometry {
 struct ScreencopyFrameInner {
     used_or_terminated: bool,
     geometry: Option<CaptureGeometry>,
+    output_name: Option<String>,
     overlay_cursor: bool,
 }
 
@@ -119,11 +120,17 @@ pub struct ScreencopyFrameData {
 }
 
 impl ScreencopyFrameData {
-    fn new(geometry: Option<CaptureGeometry>, terminated: bool, overlay_cursor: bool) -> Self {
+    fn new(
+        geometry: Option<CaptureGeometry>,
+        output_name: Option<String>,
+        terminated: bool,
+        overlay_cursor: bool,
+    ) -> Self {
         Self {
             inner: Mutex::new(ScreencopyFrameInner {
                 used_or_terminated: terminated,
                 geometry,
+                output_name,
                 overlay_cursor,
             }),
         }
@@ -144,6 +151,7 @@ enum CaptureTarget {
 
 struct PendingScreencopy {
     frame: ZwlrScreencopyFrameV1,
+    output_name: String,
     target: CaptureTarget,
     physical_region: Rectangle<i32, Physical>,
     phys_w: u32,
@@ -187,15 +195,65 @@ delegate_viewporter!(TychoCompositorState);
 delegate_fractional_scale!(TychoCompositorState);
 delegate_dmabuf!(TychoCompositorState);
 
+fn output_logical_dimensions(state: &TychoCompositorState, output: &Output) -> (u32, u32) {
+    if let Some(rect) = state.output_logical_rect(&output.name()) {
+        return (rect.width.max(1), rect.height.max(1));
+    }
+    if output == &state.output {
+        return state.workspaces.output_dimensions();
+    }
+    let scale = output.current_scale().fractional_scale();
+    let effective_scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    if let Some(mode) = output.current_mode() {
+        (
+            ((mode.size.w.max(1) as f64) / effective_scale)
+                .round()
+                .max(1.0) as u32,
+            ((mode.size.h.max(1) as f64) / effective_scale)
+                .round()
+                .max(1.0) as u32,
+        )
+    } else {
+        state.workspaces.output_dimensions()
+    }
+}
+
+fn output_logical_origin(state: &TychoCompositorState, output: &Output) -> Point<i32, Logical> {
+    if let Some(rect) = state.output_logical_rect(&output.name()) {
+        Point::from((rect.x, rect.y))
+    } else {
+        output.current_location()
+    }
+}
+
+fn output_physical_dimensions_for(state: &TychoCompositorState, output: &Output) -> (u32, u32) {
+    if let Some(mode) = output.current_mode() {
+        let w = u32::try_from(mode.size.w).unwrap_or(1).max(1);
+        let h = u32::try_from(mode.size.h).unwrap_or(1).max(1);
+        (w, h)
+    } else {
+        let (lw, lh) = output_logical_dimensions(state, output);
+        let scale = output.current_scale().fractional_scale();
+        let w = ((lw as f64) * scale).round().max(1.0) as u32;
+        let h = ((lh as f64) * scale).round().max(1.0) as u32;
+        (w, h)
+    }
+}
+
 fn compute_capture_geometry(
     state: &TychoCompositorState,
+    output: &Output,
     requested: Rectangle<i32, Logical>,
 ) -> Option<CaptureGeometry> {
     if requested.size.w <= 0 || requested.size.h <= 0 {
         return None;
     }
 
-    let (out_w, out_h) = state.workspaces.output_dimensions();
+    let (out_w, out_h) = output_logical_dimensions(state, output);
     let out_w_i32 = i32::try_from(out_w).unwrap_or(i32::MAX);
     let out_h_i32 = i32::try_from(out_h).unwrap_or(i32::MAX);
 
@@ -217,9 +275,9 @@ fn compute_capture_geometry(
 
     let clip_w = (x1 - x0) as u32;
     let clip_h = (y1 - y0) as u32;
-    let scale = state.output.current_scale().fractional_scale();
+    let scale = output.current_scale().fractional_scale();
 
-    let (out_phys_w, out_phys_h) = output_physical_dimensions(state);
+    let (out_phys_w, out_phys_h) = output_physical_dimensions_for(state, output);
     let max_x = out_phys_w.saturating_sub(1) as i32;
     let max_y = out_phys_h.saturating_sub(1) as i32;
 
@@ -240,40 +298,39 @@ fn compute_capture_geometry(
     })
 }
 
-fn output_physical_dimensions(state: &TychoCompositorState) -> (u32, u32) {
-    if let Some(mode) = state.output.current_mode() {
-        let w = u32::try_from(mode.size.w).unwrap_or(1).max(1);
-        let h = u32::try_from(mode.size.h).unwrap_or(1).max(1);
-        (w, h)
-    } else {
-        let (lw, lh) = state.workspaces.output_dimensions();
-        let scale = state.output.current_scale().fractional_scale();
-        let w = ((lw as f64) * scale).round().max(1.0) as u32;
-        let h = ((lh as f64) * scale).round().max(1.0) as u32;
-        (w, h)
-    }
-}
-
 fn start_capture_frame(
     state: &TychoCompositorState,
     frame_new: New<ZwlrScreencopyFrameV1>,
     data_init: &mut DataInit<'_, TychoCompositorState>,
     wl_output: &smithay::reexports::wayland_server::protocol::wl_output::WlOutput,
-    requested: Rectangle<i32, Logical>,
+    requested: Option<Rectangle<i32, Logical>>,
     overlay_cursor: bool,
 ) {
-    let matches_output =
-        Output::from_resource(wl_output).is_some_and(|bound| bound == state.output);
-    let geometry = if matches_output {
-        compute_capture_geometry(state, requested)
+    let target_output = Output::from_resource(wl_output).and_then(|bound| {
+        state
+            .active_outputs()
+            .into_iter()
+            .find(|active| active == &bound)
+    });
+    let (geometry, output_name) = if let Some(target_output) = target_output {
+        let req = requested.unwrap_or_else(|| {
+            let (out_w, out_h) = output_logical_dimensions(state, &target_output);
+            Rectangle::new(
+                Point::from((0, 0)),
+                Size::from((out_w as i32, out_h as i32)),
+            )
+        });
+        let geom = compute_capture_geometry(state, &target_output, req);
+        let name = geom.map(|_| target_output.name());
+        (geom, name)
     } else {
-        None
+        (None, None)
     };
 
     let terminated = geometry.is_none();
     let frame = data_init.init(
         frame_new,
-        ScreencopyFrameData::new(geometry, terminated, overlay_cursor),
+        ScreencopyFrameData::new(geometry, output_name, terminated, overlay_cursor),
     );
 
     let Some(geom) = geometry else {
@@ -321,19 +378,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
                 overlay_cursor,
                 output,
             } => {
-                let (out_w, out_h) = state.workspaces.output_dimensions();
-                let requested = Rectangle::new(
-                    Point::from((0, 0)),
-                    Size::from((out_w as i32, out_h as i32)),
-                );
-                start_capture_frame(
-                    state,
-                    frame,
-                    data_init,
-                    &output,
-                    requested,
-                    overlay_cursor != 0,
-                );
+                start_capture_frame(state, frame, data_init, &output, None, overlay_cursor != 0);
             }
             zwlr_screencopy_manager_v1::Request::CaptureOutputRegion {
                 frame,
@@ -350,7 +395,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for TychoCompositorState {
                     frame,
                     data_init,
                     &output,
-                    requested,
+                    Some(requested),
                     overlay_cursor != 0,
                 );
             }
@@ -442,7 +487,7 @@ fn handle_copy_request(
     buffer: WlBuffer,
     wait_for_damage: bool,
 ) {
-    let (geometry, overlay_cursor) = {
+    let (geometry, output_name, overlay_cursor) = {
         let Ok(guard) = data.inner.lock() else {
             frame.failed();
             return;
@@ -454,10 +499,14 @@ fn handle_copy_request(
             );
             return;
         }
-        (guard.geometry, guard.overlay_cursor)
+        (
+            guard.geometry,
+            guard.output_name.clone(),
+            guard.overlay_cursor,
+        )
     };
 
-    let Some(geom) = geometry else {
+    let (Some(geom), Some(output_name)) = (geometry, output_name) else {
         frame.post_error(
             zwlr_screencopy_frame_v1::Error::AlreadyUsed,
             "screencopy frame has already failed",
@@ -479,6 +528,7 @@ fn handle_copy_request(
 
     state.screencopy_state.push_pending(PendingScreencopy {
         frame: frame.clone(),
+        output_name,
         target,
         physical_region: geom.physical_region,
         phys_w: geom.phys_w,
@@ -531,11 +581,15 @@ fn push_surface_with_popups(
     }
 }
 
-fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfaceLayer> {
+fn collect_software_surfaces(
+    state: &TychoCompositorState,
+    output: &Output,
+) -> Vec<SoftwareSurfaceLayer> {
     let mut surfaces = Vec::new();
+    let out_origin = output_logical_origin(state, output);
 
     if state.is_session_locked() {
-        if let Some(lock_surface) = state.active_lock_surface() {
+        if let Some(lock_surface) = state.lock_surface_for_output(&output.name()) {
             surfaces.push(SoftwareSurfaceLayer {
                 surface: lock_surface.wl_surface().clone(),
                 location: Point::from((0, 0)),
@@ -545,7 +599,7 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
     }
 
     {
-        let layer_map = layer_map_for_output(&state.output);
+        let layer_map = layer_map_for_output(output);
         for layer_kind in [Layer::Background, Layer::Bottom] {
             for layer in layer_map.layers_on(layer_kind) {
                 if let Some(geo) = layer_map.layer_geometry(layer) {
@@ -564,12 +618,13 @@ fn collect_software_surfaces(state: &TychoCompositorState) -> Vec<SoftwareSurfac
         let surface = surface.or_else(|| window.x11_surface().and_then(|x| x.wl_surface()));
         if let Some(surface) = surface {
             let geom_loc = window.geometry().loc;
-            push_surface_with_popups(&mut surfaces, &surface, loc - geom_loc, loc);
+            let local_loc = loc - out_origin;
+            push_surface_with_popups(&mut surfaces, &surface, local_loc - geom_loc, local_loc);
         }
     }
 
     {
-        let layer_map = layer_map_for_output(&state.output);
+        let layer_map = layer_map_for_output(output);
         for layer_kind in [Layer::Top, Layer::Overlay] {
             for layer in layer_map.layers_on(layer_kind) {
                 if let Some(geo) = layer_map.layer_geometry(layer) {
@@ -804,16 +859,26 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
         return;
     }
 
-    let surfaces = collect_software_surfaces(state);
     let clear_bgra = if state.is_session_locked() {
         LOCK_BLACKOUT_BGRA
     } else {
         CLEAR_BGRA
     };
-    let scale = state.output.current_scale().fractional_scale();
     let elapsed = state.start_time.elapsed();
 
     for capture in ready {
+        let Some(target_output) = state
+            .active_outputs()
+            .into_iter()
+            .find(|out| out.name() == capture.output_name)
+        else {
+            capture.frame.failed();
+            continue;
+        };
+        let surfaces = collect_software_surfaces(state, &target_output);
+        let scale = target_output.current_scale().fractional_scale();
+        let out_origin = output_logical_origin(state, &target_output);
+
         match capture.target {
             CaptureTarget::Dmabuf { .. } => {
                 capture.frame.failed();
@@ -851,8 +916,8 @@ pub(crate) fn fulfill_pending_screencopies_software_impl(
                                     .unwrap_or_default()
                             });
                         let cursor_loc = Point::from((
-                            (px - f64::from(hotspot.x)).round() as i32,
-                            (py - f64::from(hotspot.y)).round() as i32,
+                            (px - f64::from(out_origin.x) - f64::from(hotspot.x)).round() as i32,
+                            (py - f64::from(out_origin.y) - f64::from(hotspot.y)).round() as i32,
                         ));
                         composite_surface_tree_software(&cursor_surface, cursor_loc, &mut canvas);
                     }
@@ -905,6 +970,8 @@ use cursor_elements::CursorRenderElement;
 #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
 fn build_cursor_elements_glow(
     state: &mut TychoCompositorState,
+    output: &Output,
+    out_origin: Point<i32, Logical>,
     renderer: &mut smithay::backend::renderer::glow::GlowRenderer,
 ) -> Vec<CursorRenderElement<smithay::backend::renderer::glow::GlowRenderer>> {
     use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -916,13 +983,15 @@ fn build_cursor_elements_glow(
 
     let cursor_status = state.refresh_cursor_status();
     let (px, py) = state.input_router.pointer_position();
-    let scale = Scale::from(state.output.current_scale().fractional_scale());
+    let local_px = px - f64::from(out_origin.x);
+    let local_py = py - f64::from(out_origin.y);
+    let scale = Scale::from(output.current_scale().fractional_scale());
 
     match cursor_status {
         CursorImageStatus::Hidden => Vec::new(),
         CursorImageStatus::Named(_) => {
             let phys_pos: Point<i32, Physical> =
-                Point::<f64, Logical>::from((px, py)).to_physical_precise_round(scale);
+                Point::<f64, Logical>::from((local_px, local_py)).to_physical_precise_round(scale);
             MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
                 phys_pos.to_f64(),
@@ -944,8 +1013,10 @@ fn build_cursor_elements_glow(
                     .map(|attrs| attrs.hotspot)
                     .unwrap_or_default()
             });
-            let logical_origin =
-                Point::<f64, Logical>::from((px - f64::from(hotspot.x), py - f64::from(hotspot.y)));
+            let logical_origin = Point::<f64, Logical>::from((
+                local_px - f64::from(hotspot.x),
+                local_py - f64::from(hotspot.y),
+            ));
             let phys_pos: Point<i32, Physical> = logical_origin.to_physical_precise_round(scale);
             render_elements_from_surface_tree(
                 renderer,
@@ -956,6 +1027,89 @@ fn build_cursor_elements_glow(
                 Kind::Cursor,
             )
         }
+    }
+}
+
+/// Renders either the named output's active `ext-session-lock-v1` [`LockSurface`]
+/// over solid black (when the session is locked) or that output's desktop `Space` +
+/// layer-shell scene (when unlocked) into `framebuffer` using [`GlowRenderer`].
+#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+pub fn render_named_output_or_lock_glow(
+    state: &mut TychoCompositorState,
+    output_name: &str,
+    renderer: &mut smithay::backend::renderer::glow::GlowRenderer,
+    framebuffer: &mut <smithay::backend::renderer::glow::GlowRenderer as smithay::backend::renderer::RendererSuper>::Framebuffer<'_>,
+    age: usize,
+    damage_tracker_override: Option<&mut smithay::backend::renderer::damage::OutputDamageTracker>,
+    draw_cursor: bool,
+) -> Result<Option<Vec<Rectangle<i32, Physical>>>, GlowRenderError> {
+    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
+    use smithay::backend::renderer::element::Kind;
+    use smithay::backend::renderer::glow::GlowRenderer;
+    use smithay::desktop::space::render_output;
+    use smithay::utils::Scale;
+
+    let target_output = state
+        .active_outputs()
+        .into_iter()
+        .find(|out| out.name() == output_name)
+        .unwrap_or_else(|| state.output.clone());
+    let resolved_name = target_output.name();
+    let out_origin = output_logical_origin(state, &target_output);
+
+    if state.is_session_locked() {
+        let mut elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
+            build_cursor_elements_glow(state, &target_output, out_origin, renderer)
+        } else {
+            Vec::new()
+        };
+        if let Some(lock_surface) = state.lock_surface_for_output(&resolved_name) {
+            let scale = Scale::from(target_output.current_scale().fractional_scale());
+            let lock_elements: Vec<CursorRenderElement<GlowRenderer>> =
+                render_elements_from_surface_tree(
+                    renderer,
+                    lock_surface.wl_surface(),
+                    (0, 0),
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                );
+            elements.extend(lock_elements);
+        }
+        let (_, default_tracker) = state.space_and_damage_tracker_mut(&resolved_name);
+        let damage_tracker = damage_tracker_override.unwrap_or(default_tracker);
+        let res = damage_tracker.render_output(
+            renderer,
+            framebuffer,
+            age,
+            &elements,
+            LOCK_BLACKOUT_COLOR_F32,
+        )?;
+        Ok(res.damage.cloned())
+    } else {
+        let cursor_elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
+            build_cursor_elements_glow(state, &target_output, out_origin, renderer)
+        } else {
+            Vec::new()
+        };
+        let (space, default_tracker) = state.space_and_damage_tracker_mut(&resolved_name);
+        let damage_tracker = damage_tracker_override.unwrap_or(default_tracker);
+        // `smithay::desktop::space::render_output` (with `wayland_frontend`
+        // enabled) already partitions and renders `layer_map_for_output(&target_output)`
+        // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
+        // and composites `custom_elements` in front of all layers/space elements.
+        let res = render_output::<GlowRenderer, CursorRenderElement<GlowRenderer>, _, _>(
+            &target_output,
+            renderer,
+            framebuffer,
+            1.0,
+            age,
+            [space],
+            &cursor_elements,
+            damage_tracker,
+            CLEAR_COLOR_F32,
+        )?;
+        Ok(res.damage.cloned())
     }
 }
 
@@ -976,64 +1130,16 @@ pub fn render_output_or_lock_glow(
     damage_tracker_override: Option<&mut smithay::backend::renderer::damage::OutputDamageTracker>,
     draw_cursor: bool,
 ) -> Result<Option<Vec<Rectangle<i32, Physical>>>, GlowRenderError> {
-    use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-    use smithay::backend::renderer::element::Kind;
-    use smithay::backend::renderer::glow::GlowRenderer;
-    use smithay::desktop::space::render_output;
-    use smithay::utils::Scale;
-
-    if state.is_session_locked() {
-        let mut elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
-            build_cursor_elements_glow(state, renderer)
-        } else {
-            Vec::new()
-        };
-        if let Some(lock_surface) = state.active_lock_surface() {
-            let scale = Scale::from(state.output.current_scale().fractional_scale());
-            let lock_elements: Vec<CursorRenderElement<GlowRenderer>> =
-                render_elements_from_surface_tree(
-                    renderer,
-                    lock_surface.wl_surface(),
-                    (0, 0),
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                );
-            elements.extend(lock_elements);
-        }
-        let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
-        let res = damage_tracker.render_output(
-            renderer,
-            framebuffer,
-            age,
-            &elements,
-            LOCK_BLACKOUT_COLOR_F32,
-        )?;
-        Ok(res.damage.cloned())
-    } else {
-        let cursor_elements: Vec<CursorRenderElement<GlowRenderer>> = if draw_cursor {
-            build_cursor_elements_glow(state, renderer)
-        } else {
-            Vec::new()
-        };
-        let damage_tracker = damage_tracker_override.unwrap_or(&mut state.damage_tracker);
-        // `smithay::desktop::space::render_output` (with `wayland_frontend`
-        // enabled) already partitions and renders `layer_map_for_output(&state.output)`
-        // (`Overlay`/`Top` in front of `Space`, `Bottom`/`Background` behind `Space`),
-        // and composites `custom_elements` in front of all layers/space elements.
-        let res = render_output::<GlowRenderer, CursorRenderElement<GlowRenderer>, _, _>(
-            &state.output,
-            renderer,
-            framebuffer,
-            1.0,
-            age,
-            [&state.space],
-            &cursor_elements,
-            damage_tracker,
-            CLEAR_COLOR_F32,
-        )?;
-        Ok(res.damage.cloned())
-    }
+    let primary_name = state.output.name();
+    render_named_output_or_lock_glow(
+        state,
+        &primary_name,
+        renderer,
+        framebuffer,
+        age,
+        damage_tracker_override,
+        draw_cursor,
+    )
 }
 
 /// Fulfills queued `zwlr_screencopy_frame_v1` captures using [`GlowRenderer`].
@@ -1055,11 +1161,19 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
         return;
     }
 
-    let (out_phys_w, out_phys_h) = output_physical_dimensions(state);
     let elapsed = state.start_time.elapsed();
 
     for capture in ready {
-        let mut capture_tracker = OutputDamageTracker::from_output(&state.output);
+        let Some(target_output) = state
+            .active_outputs()
+            .into_iter()
+            .find(|out| out.name() == capture.output_name)
+        else {
+            capture.frame.failed();
+            continue;
+        };
+        let (out_phys_w, out_phys_h) = output_physical_dimensions_for(state, &target_output);
+        let mut capture_tracker = OutputDamageTracker::from_output(&target_output);
         let is_full_output = capture.physical_region.loc.x == 0
             && capture.physical_region.loc.y == 0
             && capture.phys_w == out_phys_w
@@ -1071,8 +1185,9 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                     Bind::<Dmabuf>::bind(renderer, &mut dmabuf)
                         .ok()
                         .and_then(|mut fb| {
-                            render_output_or_lock_glow(
+                            render_named_output_or_lock_glow(
                                 state,
+                                &capture.output_name,
                                 renderer,
                                 &mut fb,
                                 0,
@@ -1093,8 +1208,9 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                     .ok()
                     .and_then(|mut offscreen| {
                         let mut offscreen_fb = renderer.bind(&mut offscreen).ok()?;
-                        render_output_or_lock_glow(
+                        render_named_output_or_lock_glow(
                             state,
+                            &capture.output_name,
                             renderer,
                             &mut offscreen_fb,
                             0,
@@ -1141,8 +1257,9 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
                 .ok()
                 .and_then(|mut offscreen| {
                     let mut offscreen_fb = renderer.bind(&mut offscreen).ok()?;
-                    render_output_or_lock_glow(
+                    render_named_output_or_lock_glow(
                         state,
+                        &capture.output_name,
                         renderer,
                         &mut offscreen_fb,
                         0,
@@ -2996,5 +3113,380 @@ mod tests {
         let _ = std::fs::remove_file(layer_path);
         let _ = std::fs::remove_file(win_path);
         let _ = std::fs::remove_file(lock_path);
+    }
+
+    #[test]
+    fn screencopy_captures_secondary_output_region_in_local_coordinates() {
+        use std::collections::HashMap;
+        use std::os::unix::net::UnixStream;
+
+        use wayland_client::EventQueue;
+
+        use crate::output_config::{arrange_outputs, OutputProfileConfig, VrrMode};
+
+        #[derive(Default)]
+        struct SecondaryCaptureClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+            screencopy_manager: Option<client_manager::ZwlrScreencopyManagerV1>,
+            outputs: HashMap<u32, (wl_output::WlOutput, Option<String>)>,
+            layer_configured: Option<(u32, u32)>,
+            frames: Vec<FrameRecord>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for SecondaryCaptureClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "zwlr_layer_shell_v1" => {
+                            state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "zwlr_screencopy_manager_v1" => {
+                            state.screencopy_manager =
+                                Some(registry.bind(name, version.min(3), qh, ()));
+                        }
+                        "wl_output" => {
+                            let out = registry.bind(name, version.min(4), qh, name);
+                            state.outputs.insert(name, (out, None));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_output::WlOutput, u32> for SecondaryCaptureClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_output::WlOutput,
+                event: wl_output::Event,
+                global_name: &u32,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_output::Event::Name { name } = event {
+                    if let Some(entry) = state.outputs.get_mut(global_name) {
+                        entry.1 = Some(name);
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wayland_client::protocol::wl_buffer::WlBuffer, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wayland_client::protocol::wl_buffer::WlBuffer,
+                _: wayland_client::protocol::wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+                _: zwlr_layer_shell_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for SecondaryCaptureClient {
+            fn event(
+                state: &mut Self,
+                proxy: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+                event: zwlr_layer_surface_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let zwlr_layer_surface_v1::Event::Configure {
+                    serial,
+                    width,
+                    height,
+                } = event
+                {
+                    proxy.ack_configure(serial);
+                    state.layer_configured = Some((width, height));
+                }
+            }
+        }
+
+        impl Dispatch<client_manager::ZwlrScreencopyManagerV1, ()> for SecondaryCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &client_manager::ZwlrScreencopyManagerV1,
+                _: client_manager::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<client_frame::ZwlrScreencopyFrameV1, usize> for SecondaryCaptureClient {
+            fn event(
+                state: &mut Self,
+                _: &client_frame::ZwlrScreencopyFrameV1,
+                event: client_frame::Event,
+                idx: &usize,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                let rec = &mut state.frames[*idx];
+                match event {
+                    client_frame::Event::Buffer {
+                        format: wayland_client::WEnum::Value(fmt),
+                        width,
+                        height,
+                        stride,
+                    } => {
+                        rec.buffers.push((fmt, width, height, stride));
+                    }
+                    client_frame::Event::BufferDone => {
+                        rec.buffer_done = true;
+                    }
+                    client_frame::Event::Flags { flags } => {
+                        rec.flags = Some(flags.into());
+                    }
+                    client_frame::Event::Ready { .. } => {
+                        rec.ready = true;
+                    }
+                    client_frame::Event::Failed => {
+                        rec.failed = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        fn pump_secondary(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<SecondaryCaptureClient>,
+            client: &mut SecondaryCaptureClient,
+        ) {
+            for _ in 0..8 {
+                let _ = conn.flush();
+                display.dispatch_clients(state).expect("dispatch server");
+                display.flush_clients().expect("flush server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                queue.dispatch_pending(client).expect("dispatch client");
+            }
+        }
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+        let arranged = arrange_outputs(&[
+            OutputProfileConfig {
+                connector: "DP-1".to_string(),
+                physical_px: (1920, 1080),
+                refresh_mhz: 60_000,
+                scale: 1.0,
+                position: Some((0, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
+            },
+            OutputProfileConfig {
+                connector: "HDMI-A-1".to_string(),
+                physical_px: (64, 48),
+                refresh_mhz: 60_000,
+                scale: 1.0,
+                position: Some((1920, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
+            },
+        ])
+        .expect("arrange_outputs");
+        state.apply_resolved_outputs(&arranged);
+
+        let (server_sock, client_sock) = UnixStream::pair().expect("UnixStream::pair");
+        display
+            .handle()
+            .insert_client(server_sock, Arc::new(ClientState::default()))
+            .expect("insert_client");
+        let conn = Connection::from_socket(client_sock).expect("Connection");
+        let mut queue = conn.new_event_queue::<SecondaryCaptureClient>();
+        let qh = queue.handle();
+        let mut client = SecondaryCaptureClient::default();
+        let _registry = conn.display().get_registry(&qh, ());
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor");
+        let shm = client.shm.clone().expect("wl_shm");
+        let layer_shell = client.layer_shell.clone().expect("zwlr_layer_shell_v1");
+        let screencopy = client
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1");
+        let hdmi_output = client
+            .outputs
+            .values()
+            .find(|(_, name)| name.as_deref() == Some("HDMI-A-1"))
+            .map(|(out, _)| out.clone())
+            .expect("HDMI-A-1 wl_output must exist");
+
+        // Place a solid magenta layer-shell surface covering HDMI-A-1 (64x48).
+        let magenta_bgra: [u8; 4] = [255, 0, 255, 255];
+        let mut src_bytes = Vec::with_capacity(64 * 48 * 4);
+        for _ in 0..(64 * 48) {
+            src_bytes.extend_from_slice(&magenta_bgra);
+        }
+        let (src_path, src_file) = create_shm_file("secondary-layer", &src_bytes);
+        let src_pool = shm.create_pool(src_file.as_fd(), src_bytes.len() as i32, &qh, ());
+        let src_buf = src_pool.create_buffer(0, 64, 48, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
+
+        let layer_wl = compositor.create_surface(&qh, ());
+        let layer = layer_shell.get_layer_surface(
+            &layer_wl,
+            Some(&hdmi_output),
+            zwlr_layer_shell_v1::Layer::Top,
+            "secondary-solid".to_string(),
+            &qh,
+            (),
+        );
+        layer.set_anchor(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Bottom
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        );
+        layer.set_size(64, 48);
+        layer_wl.commit();
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+        assert_eq!(client.layer_configured, Some((64, 48)));
+
+        layer_wl.attach(Some(&src_buf), 0, 0);
+        layer_wl.damage(0, 0, 64, 48);
+        layer_wl.commit();
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        // Capture HDMI-A-1 via zwlr_screencopy_manager_v1.
+        let frame_idx = client.frames.len();
+        client.frames.push(FrameRecord::default());
+        let frame = screencopy.capture_output(0, &hdmi_output, &qh, frame_idx);
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            !client.frames[frame_idx].failed,
+            "secondary output screencopy must not fail"
+        );
+        assert!(
+            client.frames[frame_idx].buffer_done,
+            "secondary output screencopy must emit buffer_done"
+        );
+        assert!(
+            client.frames[frame_idx]
+                .buffers
+                .contains(&(wl_shm::Format::Argb8888, 64, 48, 64 * 4)),
+            "secondary output screencopy must advertise HDMI-A-1 physical dimensions 64x48, got {:?}",
+            client.frames[frame_idx].buffers
+        );
+
+        let dst_bytes = vec![0u8; 64 * 48 * 4];
+        let (dst_path, dst_file) = create_shm_file("secondary-capture", &dst_bytes);
+        let dst_pool = shm.create_pool(dst_file.as_fd(), dst_bytes.len() as i32, &qh, ());
+        let dst_buf = dst_pool.create_buffer(0, 64, 48, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
+        frame.copy(&dst_buf);
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        state.fulfill_pending_screencopies_software(true);
+        pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            client.frames[frame_idx].ready,
+            "secondary output screencopy must emit ready"
+        );
+        assert!(!client.frames[frame_idx].failed);
+
+        let captured = std::fs::read(&dst_path).expect("read captured SHM file");
+        assert_eq!(captured.len(), 64 * 48 * 4);
+        assert!(
+            captured
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| *px == magenta_bgra),
+            "captured HDMI-A-1 pixels must match the magenta surface rendered on HDMI-A-1"
+        );
+
+        let _ = std::fs::remove_file(src_path);
+        let _ = std::fs::remove_file(dst_path);
     }
 }

@@ -99,11 +99,31 @@ impl CompositorHandler for TychoCompositorState {
         ensure_initial_configure(self, surface);
 
         let committed_layer = {
-            let map = layer_map_for_output(&self.output);
-            map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
-                .cloned()
+            let mut found = None;
+            for output in self.active_outputs() {
+                let matched = {
+                    let map = layer_map_for_output(&output);
+                    map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                        .cloned()
+                };
+                if let Some(layer) = matched {
+                    found = Some((output, layer));
+                    break;
+                }
+            }
+            if found.is_none() {
+                let matched = {
+                    let map = layer_map_for_output(&self.output);
+                    map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                        .cloned()
+                };
+                if let Some(layer) = matched {
+                    found = Some((self.output.clone(), layer));
+                }
+            }
+            found
         };
-        if let Some(layer) = committed_layer {
+        if let Some((target_output, layer)) = committed_layer {
             let initial_configure_sent = with_states(surface, |states| {
                 states
                     .data_map
@@ -114,8 +134,7 @@ impl CompositorHandler for TychoCompositorState {
             if !initial_configure_sent {
                 layer.layer_surface().send_configure();
             }
-            let output = self.output.clone();
-            let _ = self.arrange_layers_and_resnap(&output);
+            let _ = self.arrange_layers_and_resnap(&target_output);
         }
 
         self.request_redraw();
@@ -381,20 +400,44 @@ impl WlrLayerShellHandler for TychoCompositorState {
     }
 
     fn layer_destroyed(&mut self, surface: LayerSurface) {
-        let output = self.output.clone();
-        let existing = {
-            let map = layer_map_for_output(&output);
-            let found = map
-                .layers()
-                .find(|layer| layer.layer_surface() == &surface)
-                .cloned();
-            found
-        };
-        if let Some(layer) = existing {
-            let mut map = layer_map_for_output(&output);
-            map.unmap_layer(&layer);
+        let mut target = None;
+        for output in self.active_outputs() {
+            let matched = {
+                let map = layer_map_for_output(&output);
+                let found = map
+                    .layers()
+                    .find(|layer| layer.layer_surface() == &surface)
+                    .cloned();
+                found
+            };
+            if let Some(layer) = matched {
+                target = Some((output, layer));
+                break;
+            }
         }
-        let _ = self.arrange_layers_and_resnap(&output);
+        if target.is_none() {
+            let matched = {
+                let map = layer_map_for_output(&self.output);
+                let found = map
+                    .layers()
+                    .find(|layer| layer.layer_surface() == &surface)
+                    .cloned();
+                found
+            };
+            if let Some(layer) = matched {
+                target = Some((self.output.clone(), layer));
+            }
+        }
+        let target_output = if let Some((output, layer)) = target {
+            {
+                let mut map = layer_map_for_output(&output);
+                map.unmap_layer(&layer);
+            }
+            output
+        } else {
+            self.output.clone()
+        };
+        let _ = self.arrange_layers_and_resnap(&target_output);
         self.request_redraw();
     }
 }

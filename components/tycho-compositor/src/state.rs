@@ -33,7 +33,7 @@ use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Sub
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{
-    ClientData, ClientId, DisconnectReason, InitError, ObjectId,
+    ClientData, ClientId, DisconnectReason, GlobalId, InitError, ObjectId,
 };
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{BindError, Display, DisplayHandle, Resource, Weak};
@@ -65,11 +65,11 @@ use tycho_tiler::{Edge, PixelRect, SnapMode, TileId};
 use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, CompositorInputConfig, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{
-    IpcError, IpcEvent, IpcPayload, IpcResponse, IpcServer, OutputDisplayState, TouchAction,
-    IPC_PROTOCOL_VERSION,
+    IpcError, IpcEvent, IpcPayload, IpcResponse, IpcServer, OutputDisplayState, OutputInfo,
+    TouchAction, IPC_PROTOCOL_VERSION,
 };
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
-use crate::output_config::{VrrMode, VrrSupportState};
+use crate::output_config::{ResolvedOutput, VrrMode, VrrSupportState};
 use crate::session::SessionLockStatus;
 use crate::tearing::{TearingControlManagerState, TearingHint};
 use crate::virtual_input::VirtualInputState;
@@ -115,6 +115,16 @@ pub(crate) struct FloatingDragState {
 struct PendingToplevel {
     surface: ToplevelSurface,
     requested_fullscreen: Option<bool>,
+}
+
+struct ManagedOutput {
+    name: String,
+    output: Output,
+    global: GlobalId,
+    damage_tracker: OutputDamageTracker,
+    logical_rect: PixelRect,
+    usable_area: PixelRect,
+    display: OutputDisplayState,
 }
 
 struct ActiveTouchCancelGrab {
@@ -327,6 +337,7 @@ pub struct TychoCompositorState {
     pub tearing_control_state: TearingControlManagerState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
+    managed_outputs: Vec<ManagedOutput>,
     pub workspaces: WorkspaceSet,
     pub input_router: InputRouter,
     input_config: CompositorInputConfig,
@@ -455,14 +466,31 @@ impl TychoCompositorState {
             Some((0, 0).into()),
         );
         output.set_preferred(mode);
-        output.create_global::<Self>(&display_handle);
+        let global = output.create_global::<Self>(&display_handle);
 
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
 
         let damage_tracker = OutputDamageTracker::from_output(&output);
+        let managed_damage_tracker = OutputDamageTracker::from_output(&output);
         let workspaces =
             WorkspaceSet::new(width, height, OverflowPolicy::NextWorkspace, Vec::new());
+        let initial_logical_rect = PixelRect {
+            x: 0,
+            y: 0,
+            width: width.max(1),
+            height: height.max(1),
+        };
+        let initial_display = OutputDisplayState::default();
+        let managed_outputs = vec![ManagedOutput {
+            name: output.name(),
+            output: output.clone(),
+            global,
+            damage_tracker: managed_damage_tracker,
+            logical_rect: initial_logical_rect,
+            usable_area: workspaces.usable_area(),
+            display: initial_display.clone(),
+        }];
         let keybinds = match crate::input::load_effective_keybinds() {
             Ok(config) => config,
             Err(err) => {
@@ -509,6 +537,7 @@ impl TychoCompositorState {
             tearing_control_state,
             damage_tracker,
             output,
+            managed_outputs,
             workspaces,
             input_router: InputRouter::with_keybinds(keybinds),
             input_config,
@@ -516,7 +545,7 @@ impl TychoCompositorState {
             ipc_server,
             ipc_loop_handle: None,
             ipc_client_tokens: HashMap::new(),
-            output_display: OutputDisplayState::default(),
+            output_display: initial_display,
             wayland_display: None,
             running: true,
             start_time: Instant::now(),
@@ -690,6 +719,315 @@ impl TychoCompositorState {
         ) && self.tile_to_window.contains_key(&tile_id)
     }
 
+    fn build_output_infos(&self) -> Vec<OutputInfo> {
+        self.managed_outputs
+            .iter()
+            .map(|managed| OutputInfo {
+                name: managed.display.name.clone(),
+                width: managed.logical_rect.width,
+                height: managed.logical_rect.height,
+                usable_area: managed.usable_area,
+                vrr_mode: managed.display.vrr_mode,
+                vrr_support: managed.display.vrr_support,
+                vrr_enabled: managed.display.vrr_enabled,
+                allow_tearing: managed.display.allow_tearing,
+                tearing_supported: managed.display.tearing_supported,
+                tearing_active: managed.display.tearing_active,
+            })
+            .collect()
+    }
+
+    fn sync_ipc_outputs_snapshot(&mut self) {
+        let infos = self.build_output_infos();
+        if let Some(ipc) = self.ipc_server.as_mut() {
+            ipc.sync_outputs_snapshot(infos);
+        }
+    }
+
+    /// Returns all currently active managed [`Output`] handles in logical arrangement order.
+    pub fn active_outputs(&self) -> Vec<Output> {
+        self.managed_outputs
+            .iter()
+            .map(|managed| managed.output.clone())
+            .collect()
+    }
+
+    /// Returns the logical [`PixelRect`] of the active output named `name`, if present.
+    pub fn output_logical_rect(&self, name: &str) -> Option<PixelRect> {
+        self.managed_outputs
+            .iter()
+            .find(|managed| managed.name == name || managed.display.name == name)
+            .map(|managed| managed.logical_rect)
+    }
+
+    /// Returns the live VRR/tearing [`OutputDisplayState`] for the named output, if active.
+    pub fn output_display_state_for(&self, name: &str) -> Option<&OutputDisplayState> {
+        self.managed_outputs
+            .iter()
+            .find(|managed| managed.name == name || managed.display.name == name)
+            .map(|managed| &managed.display)
+    }
+
+    /// Updates VRR/tearing policy for a specific active output by connector/output name,
+    /// recalculating `tearing_active`, syncing [`IpcServer`], and broadcasting
+    /// [`IpcEvent::OutputsChanged`] when the observable state changes.
+    pub fn set_named_output_display_policy(
+        &mut self,
+        name: &str,
+        vrr_mode: VrrMode,
+        allow_tearing: bool,
+    ) -> bool {
+        let Some(idx) = self
+            .managed_outputs
+            .iter()
+            .position(|managed| managed.name == name || managed.display.name == name)
+        else {
+            return false;
+        };
+        let tearing_supported = self.managed_outputs[idx].display.tearing_supported;
+        let tearing_active = self.should_tear_next_frame(allow_tearing, tearing_supported);
+        let prev = self.managed_outputs[idx].display.clone();
+        let display = &mut self.managed_outputs[idx].display;
+        display.vrr_mode = vrr_mode;
+        display.allow_tearing = allow_tearing;
+        display.tearing_active = tearing_active;
+        let changed = *display != prev;
+        if idx == 0 {
+            self.output_display = self.managed_outputs[0].display.clone();
+        }
+        self.sync_ipc_outputs_snapshot();
+        if changed {
+            self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+        }
+        true
+    }
+
+    /// Updates hardware VRR/tearing capabilities for a specific active output by name,
+    /// recalculating `tearing_active`, syncing [`IpcServer`], and broadcasting
+    /// [`IpcEvent::OutputsChanged`] when the observable state changes.
+    pub fn update_named_output_hardware_caps(
+        &mut self,
+        name: &str,
+        vrr_support: VrrSupportState,
+        vrr_enabled: bool,
+        tearing_supported: bool,
+    ) {
+        let Some(idx) = self
+            .managed_outputs
+            .iter()
+            .position(|managed| managed.name == name || managed.display.name == name)
+        else {
+            return;
+        };
+        let allow_tearing = self.managed_outputs[idx].display.allow_tearing;
+        let tearing_active = self.should_tear_next_frame(allow_tearing, tearing_supported);
+        let prev = self.managed_outputs[idx].display.clone();
+        let display = &mut self.managed_outputs[idx].display;
+        display.vrr_support = vrr_support;
+        display.vrr_enabled = vrr_enabled;
+        display.tearing_supported = tearing_supported;
+        display.tearing_active = tearing_active;
+        let changed = *display != prev;
+        if idx == 0 {
+            self.output_display = self.managed_outputs[0].display.clone();
+        }
+        self.sync_ipc_outputs_snapshot();
+        if changed {
+            self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+        }
+    }
+
+    /// Returns a mutable reference to the [`OutputDamageTracker`] for the named output.
+    pub fn damage_tracker_for_output_mut(
+        &mut self,
+        name: &str,
+    ) -> Option<&mut OutputDamageTracker> {
+        let idx = self
+            .managed_outputs
+            .iter()
+            .position(|managed| managed.name == name || managed.display.name == name)?;
+        if idx == 0 {
+            Some(&mut self.damage_tracker)
+        } else {
+            Some(&mut self.managed_outputs[idx].damage_tracker)
+        }
+    }
+
+    #[cfg(any(feature = "winit-backend", feature = "drm-kms"))]
+    pub(crate) fn space_and_damage_tracker_mut(
+        &mut self,
+        name: &str,
+    ) -> (&Space<Window>, &mut OutputDamageTracker) {
+        let idx = self
+            .managed_outputs
+            .iter()
+            .position(|managed| managed.name == name || managed.display.name == name);
+        match idx {
+            Some(i) if i > 0 => (&self.space, &mut self.managed_outputs[i].damage_tracker),
+            _ => (&self.space, &mut self.damage_tracker),
+        }
+    }
+
+    /// Reconciles the compositor's active multi-output registry against `resolved`,
+    /// reusing existing `Output` + `wl_output` globals for still-connected connectors,
+    /// creating globals for newly connected outputs, and unmapping/removing globals for
+    /// disconnected outputs.
+    pub fn apply_resolved_outputs(&mut self, resolved: &[ResolvedOutput]) {
+        let prev_infos = self.build_output_infos();
+
+        let mut existing: HashMap<String, ManagedOutput> = self
+            .managed_outputs
+            .drain(..)
+            .map(|managed| (managed.name.clone(), managed))
+            .collect();
+        let mut next_managed = Vec::with_capacity(resolved.len());
+
+        for item in resolved {
+            let phys_w = item.physical_px.0.max(1);
+            let phys_h = item.physical_px.1.max(1);
+            let refresh = i32::try_from(item.refresh_mhz)
+                .unwrap_or(DEFAULT_REFRESH_MHZ)
+                .max(1);
+            let effective_scale = if item.scale.is_finite() && item.scale > 0.0 {
+                item.scale
+            } else {
+                1.0
+            };
+            let mode = OutputMode {
+                size: (phys_w as i32, phys_h as i32).into(),
+                refresh,
+            };
+            let scale = Scale::Fractional(effective_scale);
+            let origin = (item.logical_rect.x, item.logical_rect.y);
+
+            if let Some(mut reused) = existing.remove(&item.connector) {
+                reused.output.change_current_state(
+                    Some(mode),
+                    Some(Transform::Normal),
+                    Some(scale),
+                    Some(origin.into()),
+                );
+                reused.output.set_preferred(mode);
+                self.space.map_output(&reused.output, origin);
+                reused.damage_tracker = OutputDamageTracker::from_output(&reused.output);
+                reused.logical_rect = item.logical_rect;
+                reused.usable_area = item.logical_rect;
+                reused.display.name = item.connector.clone();
+                reused.display.vrr_mode = item.vrr;
+                reused.display.allow_tearing = item.allow_tearing;
+                reused.display.tearing_active = self.should_tear_next_frame(
+                    reused.display.allow_tearing,
+                    reused.display.tearing_supported,
+                );
+                next_managed.push(reused);
+            } else {
+                let output = Output::new(
+                    item.connector.clone(),
+                    PhysicalProperties {
+                        size: (0, 0).into(),
+                        subpixel: Subpixel::Unknown,
+                        make: "Project-Tycho".to_string(),
+                        model: item.connector.clone(),
+                    },
+                );
+                output.change_current_state(
+                    Some(mode),
+                    Some(Transform::Normal),
+                    Some(scale),
+                    Some(origin.into()),
+                );
+                output.set_preferred(mode);
+                let global = output.create_global::<Self>(&self.display_handle);
+                self.space.map_output(&output, origin);
+                let damage_tracker = OutputDamageTracker::from_output(&output);
+                let display = OutputDisplayState {
+                    name: item.connector.clone(),
+                    vrr_mode: item.vrr,
+                    allow_tearing: item.allow_tearing,
+                    ..OutputDisplayState::default()
+                };
+                next_managed.push(ManagedOutput {
+                    name: item.connector.clone(),
+                    output,
+                    global,
+                    damage_tracker,
+                    logical_rect: item.logical_rect,
+                    usable_area: item.logical_rect,
+                    display,
+                });
+            }
+        }
+
+        for (removed_name, removed) in existing {
+            self.space.unmap_output(&removed.output);
+            self.display_handle.remove_global::<Self>(removed.global);
+            self.lock_surfaces.remove(&removed_name);
+            self.lock_surfaces.remove(&removed.output.name());
+        }
+
+        self.managed_outputs = next_managed;
+
+        if !self.managed_outputs.is_empty() {
+            self.output = self.managed_outputs[0].output.clone();
+            self.damage_tracker = OutputDamageTracker::from_output(&self.output);
+            self.output_display = self.managed_outputs[0].display.clone();
+            let primary_rect = self.managed_outputs[0].logical_rect;
+            let dim_commits = self
+                .workspaces
+                .set_output_dimensions(primary_rect.width, primary_rect.height);
+
+            let active_outputs = self.active_outputs();
+            let mut layer_commits = Vec::new();
+            for out in &active_outputs {
+                layer_commits.extend(self.arrange_layers_and_collect_commits(out));
+            }
+            for (tile_id, rect) in deduplicate_commits(dim_commits.into_iter().chain(layer_commits))
+            {
+                self.apply_window_rect_no_z_order(tile_id, rect);
+            }
+            self.reapply_active_workspace_z_order();
+
+            for managed in &self.managed_outputs {
+                if let Some(lock_surface) = self
+                    .lock_surfaces
+                    .get(&managed.name)
+                    .filter(|surface| surface.alive())
+                {
+                    lock_surface.with_pending_state(|state| {
+                        state.size =
+                            Some((managed.logical_rect.width, managed.logical_rect.height).into());
+                    });
+                    lock_surface.send_configure();
+                }
+            }
+
+            self.refresh_keyboard_focus();
+            self.sync_all_fractional_scales();
+            #[cfg(feature = "xwayland")]
+            self.sync_xwayland_scale();
+            let new_infos = self.build_output_infos();
+            if let Some(ipc) = self.ipc_server.as_mut() {
+                ipc.sync_outputs_snapshot(new_infos.clone());
+            }
+            self.request_redraw();
+            if new_infos != prev_infos {
+                self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+            }
+        } else {
+            self.output_display.vrr_support = VrrSupportState::NotSupported;
+            self.output_display.vrr_enabled = false;
+            self.output_display.tearing_supported = false;
+            self.output_display.tearing_active = false;
+            if let Some(ipc) = self.ipc_server.as_mut() {
+                ipc.sync_outputs_snapshot(Vec::new());
+            }
+            self.request_redraw();
+            if !prev_infos.is_empty() {
+                self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
+            }
+        }
+    }
+
     /// Returns the live output VRR/tearing policy and hardware telemetry state.
     pub fn output_display_state(&self) -> &OutputDisplayState {
         &self.output_display
@@ -714,6 +1052,10 @@ impl TychoCompositorState {
             self.output_display.allow_tearing,
             self.output_display.tearing_supported,
         );
+        if let Some(primary) = self.managed_outputs.first_mut() {
+            primary.display = self.output_display.clone();
+        }
+        let infos = self.build_output_infos();
         if let Some(ipc) = self.ipc_server.as_mut() {
             ipc.set_output_display_policy(
                 self.output_display.vrr_mode,
@@ -726,6 +1068,7 @@ impl TychoCompositorState {
                 self.output_display.tearing_supported,
                 self.output_display.tearing_active,
             );
+            ipc.sync_outputs_snapshot(infos);
         }
         if self.output_display != prev {
             self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
@@ -749,6 +1092,10 @@ impl TychoCompositorState {
         self.output_display.tearing_supported = tearing_supported;
         self.output_display.tearing_active =
             self.should_tear_next_frame(self.output_display.allow_tearing, tearing_supported);
+        if let Some(primary) = self.managed_outputs.first_mut() {
+            primary.display = self.output_display.clone();
+        }
+        let infos = self.build_output_infos();
         if let Some(ipc) = self.ipc_server.as_mut() {
             ipc.sync_output_hardware_state(
                 self.output_display.name.clone(),
@@ -757,6 +1104,7 @@ impl TychoCompositorState {
                 self.output_display.tearing_supported,
                 self.output_display.tearing_active,
             );
+            ipc.sync_outputs_snapshot(infos);
         }
         if self.output_display != prev {
             self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
@@ -852,14 +1200,30 @@ impl TychoCompositorState {
         }
     }
 
-    /// Returns the live [`LockSurface`] for the primary output when the session is locked.
-    pub fn active_lock_surface(&self) -> Option<&LockSurface> {
+    /// Returns the live [`LockSurface`] for the named output when the session is locked.
+    pub fn lock_surface_for_output(&self, name: &str) -> Option<&LockSurface> {
         if !self.is_session_locked() {
             return None;
         }
-        self.lock_surfaces
-            .get(&self.output.name())
+        if let Some(surface) = self
+            .lock_surfaces
+            .get(name)
             .filter(|surface| surface.alive())
+        {
+            return Some(surface);
+        }
+        let managed = self
+            .managed_outputs
+            .iter()
+            .find(|managed| managed.name == name || managed.display.name == name)?;
+        self.lock_surfaces
+            .get(&managed.name)
+            .filter(|surface| surface.alive())
+    }
+
+    /// Returns the live [`LockSurface`] for the primary output when the session is locked.
+    pub fn active_lock_surface(&self) -> Option<&LockSurface> {
+        self.lock_surface_for_output(&self.output.name())
     }
 
     /// Evicts disconnected [`LockSurface`] entries while keeping the session locked,
@@ -992,15 +1356,19 @@ impl TychoCompositorState {
     }
 
     fn exclusive_layer_surface(&self) -> Option<WlSurface> {
-        let map = layer_map_for_output(&self.output);
         [Layer::Overlay, Layer::Top].into_iter().find_map(|layer| {
-            map.layers_on(layer)
-                .rev()
-                .find(|surface| {
-                    surface.cached_state().keyboard_interactivity
-                        == KeyboardInteractivity::Exclusive
-                })
-                .map(|surface| surface.wl_surface().clone())
+            self.managed_outputs.iter().find_map(|managed| {
+                let map = layer_map_for_output(&managed.output);
+                let found = map
+                    .layers_on(layer)
+                    .rev()
+                    .find(|surface| {
+                        surface.cached_state().keyboard_interactivity
+                            == KeyboardInteractivity::Exclusive
+                    })
+                    .map(|surface| surface.wl_surface().clone());
+                found
+            })
         })
     }
 
@@ -1261,6 +1629,10 @@ impl TychoCompositorState {
         let commits = self
             .workspaces
             .set_usable_area(usable_x, usable_y, usable_w, usable_h);
+        if let Some(primary) = self.managed_outputs.first_mut() {
+            primary.usable_area = self.workspaces.usable_area();
+        }
+        self.sync_ipc_outputs_snapshot();
         for &(tile_id, _, rect) in &commits {
             self.apply_window_rect_no_z_order(tile_id, rect);
         }
@@ -1279,11 +1651,46 @@ impl TychoCompositorState {
             map.arrange();
             map.non_exclusive_zone()
         };
-        let (fallback_w, fallback_h) = self.workspaces.output_dimensions();
+        let out_name = output.name();
+        let (fallback_w, fallback_h, origin_x, origin_y) = self
+            .managed_outputs
+            .iter()
+            .find(|managed| managed.name == out_name)
+            .map(|managed| {
+                (
+                    managed.logical_rect.width,
+                    managed.logical_rect.height,
+                    managed.logical_rect.x,
+                    managed.logical_rect.y,
+                )
+            })
+            .unwrap_or_else(|| {
+                let (w, h) = self.workspaces.output_dimensions();
+                (w, h, 0, 0)
+            });
         let usable_w = u32::try_from(zone.size.w).unwrap_or(fallback_w).max(1);
         let usable_h = u32::try_from(zone.size.h).unwrap_or(fallback_h).max(1);
-        self.workspaces
-            .set_usable_area(zone.loc.x, zone.loc.y, usable_w, usable_h)
+        let usable_rect = PixelRect {
+            x: origin_x.saturating_add(zone.loc.x),
+            y: origin_y.saturating_add(zone.loc.y),
+            width: usable_w,
+            height: usable_h,
+        };
+        if let Some(managed) = self
+            .managed_outputs
+            .iter_mut()
+            .find(|managed| managed.name == out_name)
+        {
+            managed.usable_area = usable_rect;
+        }
+        let commits = if out_name == self.output.name() {
+            self.workspaces
+                .set_usable_area(usable_rect.x, usable_rect.y, usable_w, usable_h)
+        } else {
+            Vec::new()
+        };
+        self.sync_ipc_outputs_snapshot();
+        commits
     }
 
     /// Arranges `zwlr_layer_shell_v1` surfaces on `output`, reads its
@@ -1339,14 +1746,14 @@ impl TychoCompositorState {
         }
 
         if let Some(surface) = self.on_demand_layer_focus.as_ref() {
-            let still_valid = {
-                let map = layer_map_for_output(&self.output);
+            let still_valid = self.managed_outputs.iter().any(|managed| {
+                let map = layer_map_for_output(&managed.output);
                 map.layer_for_surface(surface, WindowSurfaceType::ALL)
                     .is_some_and(|layer| {
                         layer.cached_state().keyboard_interactivity
                             == KeyboardInteractivity::OnDemand
                     })
-            };
+            });
             if !still_valid {
                 self.on_demand_layer_focus = None;
             }
@@ -1758,16 +2165,25 @@ impl TychoCompositorState {
         pos: Point<f64, Logical>,
         layers: &[Layer],
     ) -> Option<(WlSurface, Point<f64, Logical>, KeyboardInteractivity)> {
-        let map = layer_map_for_output(&self.output);
         for &layer_kind in layers {
-            for layer in map.layers_on(layer_kind).rev() {
-                if let Some(geo) = map.layer_geometry(layer) {
-                    let rel = pos - geo.loc.to_f64();
-                    if let Some((surface, surf_loc)) =
-                        layer.surface_under(rel, WindowSurfaceType::ALL)
-                    {
-                        let interactivity = layer.cached_state().keyboard_interactivity;
-                        return Some((surface, (geo.loc + surf_loc).to_f64(), interactivity));
+            for managed in &self.managed_outputs {
+                let origin =
+                    Point::<i32, Logical>::from((managed.logical_rect.x, managed.logical_rect.y));
+                let map = layer_map_for_output(&managed.output);
+                for layer in map.layers_on(layer_kind).rev() {
+                    if let Some(geo) = map.layer_geometry(layer) {
+                        let global_loc = origin + geo.loc;
+                        let rel = pos - global_loc.to_f64();
+                        if let Some((surface, surf_loc)) =
+                            layer.surface_under(rel, WindowSurfaceType::ALL)
+                        {
+                            let interactivity = layer.cached_state().keyboard_interactivity;
+                            return Some((
+                                surface,
+                                (global_loc + surf_loc).to_f64(),
+                                interactivity,
+                            ));
+                        }
                     }
                 }
             }
@@ -1788,15 +2204,24 @@ impl TychoCompositorState {
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         if self.is_session_locked() {
-            return self.active_lock_surface().and_then(|lock_surface| {
-                under_from_surface_tree(
-                    lock_surface.wl_surface(),
-                    pos,
-                    (0, 0),
-                    WindowSurfaceType::ALL,
-                )
-                .map(|(surface, loc)| (surface, loc.to_f64()))
-            });
+            for managed in &self.managed_outputs {
+                if let Some(lock_surface) = self.lock_surface_for_output(&managed.name) {
+                    let out_origin = Point::<i32, Logical>::from((
+                        managed.logical_rect.x,
+                        managed.logical_rect.y,
+                    ));
+                    let rel = pos - out_origin.to_f64();
+                    if let Some((surface, loc)) = under_from_surface_tree(
+                        lock_surface.wl_surface(),
+                        rel,
+                        (0, 0),
+                        WindowSurfaceType::ALL,
+                    ) {
+                        return Some((surface, (out_origin + loc).to_f64()));
+                    }
+                }
+            }
+            return None;
         }
         if let Some((surface, loc, _)) =
             self.layer_surface_under_in_layers(pos, &[Layer::Overlay, Layer::Top])
@@ -1904,14 +2329,54 @@ impl TychoCompositorState {
         }
     }
 
-    /// Processes relative pointer motion by clamping `pointer_position + delta`
-    /// within the active output bounds and delegating to
+    /// Processes relative pointer motion by allowing movement across all active
+    /// managed output logical rectangles (clamping to the nearest point inside an
+    /// active output when outside all of them, or falling back to
+    /// `0..output_dimensions` when no outputs are active) and delegating to
     /// [`Self::handle_pointer_motion_logical`].
     pub fn handle_pointer_motion_delta(&mut self, delta: (f64, f64), time_msec: u32) {
         let (x, y) = self.input_router.pointer_position();
-        let (output_w, output_h) = self.workspaces.output_dimensions();
-        let next_x = (x + delta.0).clamp(0.0, output_w as f64);
-        let next_y = (y + delta.1).clamp(0.0, output_h as f64);
+        let cand_x = x + delta.0;
+        let cand_y = y + delta.1;
+        let (next_x, next_y) = if self.managed_outputs.is_empty() {
+            let (output_w, output_h) = self.workspaces.output_dimensions();
+            (
+                cand_x.clamp(0.0, output_w as f64),
+                cand_y.clamp(0.0, output_h as f64),
+            )
+        } else {
+            let inside_any = self.managed_outputs.iter().any(|managed| {
+                let r = managed.logical_rect;
+                let min_x = f64::from(r.x);
+                let min_y = f64::from(r.y);
+                let max_x = min_x + f64::from(r.width);
+                let max_y = min_y + f64::from(r.height);
+                cand_x >= min_x && cand_x <= max_x && cand_y >= min_y && cand_y <= max_y
+            });
+            if inside_any {
+                (cand_x, cand_y)
+            } else {
+                let mut best = (cand_x, cand_y);
+                let mut best_dist_sq = f64::INFINITY;
+                for managed in &self.managed_outputs {
+                    let r = managed.logical_rect;
+                    let min_x = f64::from(r.x);
+                    let min_y = f64::from(r.y);
+                    let max_x = min_x + f64::from(r.width);
+                    let max_y = min_y + f64::from(r.height);
+                    let cx = cand_x.clamp(min_x, max_x);
+                    let cy = cand_y.clamp(min_y, max_y);
+                    let dx = cand_x - cx;
+                    let dy = cand_y - cy;
+                    let dist_sq = dx * dx + dy * dy;
+                    if dist_sq < best_dist_sq {
+                        best_dist_sq = dist_sq;
+                        best = (cx, cy);
+                    }
+                }
+                best
+            }
+        };
         self.handle_pointer_motion_logical((next_x, next_y), time_msec);
     }
 
@@ -2296,6 +2761,12 @@ impl TychoCompositorState {
         let logical_w = ((clamped_w as f64) / effective_scale).round().max(1.0) as u32;
         let logical_h = ((clamped_h as f64) / effective_scale).round().max(1.0) as u32;
 
+        if let Some(primary) = self.managed_outputs.first_mut() {
+            primary.logical_rect.width = logical_w;
+            primary.logical_rect.height = logical_h;
+            primary.damage_tracker = OutputDamageTracker::from_output(&self.output);
+        }
+
         let dim_commits = self.workspaces.set_output_dimensions(logical_w, logical_h);
         let output = self.output.clone();
         let layer_commits = self.arrange_layers_and_collect_commits(&output);
@@ -2325,10 +2796,29 @@ impl TychoCompositorState {
             .insert(surface.id(), surface.downgrade());
     }
 
-    /// Propagates the primary output's current fractional scale to `surface` via
+    fn scale_for_surface(&self, surface: &WlSurface) -> f64 {
+        for managed in &self.managed_outputs {
+            if self
+                .lock_surface_for_output(&managed.name)
+                .is_some_and(|lock| lock.wl_surface() == surface)
+            {
+                return managed.output.current_scale().fractional_scale();
+            }
+            let layer_map = layer_map_for_output(&managed.output);
+            if layer_map
+                .layer_for_surface(surface, WindowSurfaceType::ALL)
+                .is_some()
+            {
+                return managed.output.current_scale().fractional_scale();
+            }
+        }
+        self.output.current_scale().fractional_scale()
+    }
+
+    /// Propagates the target output's current fractional scale to `surface` via
     /// `wp_fractional_scale_v1`.
     pub fn sync_surface_fractional_scale(&self, surface: &WlSurface) {
-        let scale = self.output.current_scale().fractional_scale();
+        let scale = self.scale_for_surface(surface);
         with_states(surface, |states| {
             with_fractional_scale(states, |fractional_scale| {
                 fractional_scale.set_preferred_scale(scale);
@@ -2336,10 +2826,10 @@ impl TychoCompositorState {
         });
     }
 
-    /// Propagates the primary output's current fractional scale to all tracked
-    /// `wp_fractional_scale_v1` surfaces, mapped windows, and layer surfaces.
+    /// Propagates each active output's current fractional scale to all tracked
+    /// `wp_fractional_scale_v1` surfaces, mapped windows, layer surfaces, and lock surfaces.
     pub fn sync_all_fractional_scales(&self) {
-        let scale = self.output.current_scale().fractional_scale();
+        let primary_scale = self.output.current_scale().fractional_scale();
         for weak in self.fractional_scale_surfaces.values() {
             if let Ok(surface) = weak.upgrade() {
                 self.sync_surface_fractional_scale(&surface);
@@ -2353,39 +2843,42 @@ impl TychoCompositorState {
                     |_, _, _| TraversalAction::DoChildren(()),
                     |_, states, _| {
                         with_fractional_scale(states, |fractional_scale| {
-                            fractional_scale.set_preferred_scale(scale);
+                            fractional_scale.set_preferred_scale(primary_scale);
                         });
                     },
                     |_, _, _| true,
                 );
             }
         }
-        let layer_map = layer_map_for_output(&self.output);
-        for layer in layer_map.layers() {
-            with_surface_tree_downward(
-                layer.wl_surface(),
-                (),
-                |_, _, _| TraversalAction::DoChildren(()),
-                |_, states, _| {
-                    with_fractional_scale(states, |fractional_scale| {
-                        fractional_scale.set_preferred_scale(scale);
-                    });
-                },
-                |_, _, _| true,
-            );
-        }
-        if let Some(lock_surface) = self.active_lock_surface() {
-            with_surface_tree_downward(
-                lock_surface.wl_surface(),
-                (),
-                |_, _, _| TraversalAction::DoChildren(()),
-                |_, states, _| {
-                    with_fractional_scale(states, |fractional_scale| {
-                        fractional_scale.set_preferred_scale(scale);
-                    });
-                },
-                |_, _, _| true,
-            );
+        for managed in &self.managed_outputs {
+            let scale = managed.output.current_scale().fractional_scale();
+            let layer_map = layer_map_for_output(&managed.output);
+            for layer in layer_map.layers() {
+                with_surface_tree_downward(
+                    layer.wl_surface(),
+                    (),
+                    |_, _, _| TraversalAction::DoChildren(()),
+                    |_, states, _| {
+                        with_fractional_scale(states, |fractional_scale| {
+                            fractional_scale.set_preferred_scale(scale);
+                        });
+                    },
+                    |_, _, _| true,
+                );
+            }
+            if let Some(lock_surface) = self.lock_surface_for_output(&managed.name) {
+                with_surface_tree_downward(
+                    lock_surface.wl_surface(),
+                    (),
+                    |_, _, _| TraversalAction::DoChildren(()),
+                    |_, states, _| {
+                        with_fractional_scale(states, |fractional_scale| {
+                            fractional_scale.set_preferred_scale(scale);
+                        });
+                    },
+                    |_, _, _| true,
+                );
+            }
         }
     }
 
@@ -2541,12 +3034,28 @@ impl TychoCompositorState {
             return;
         };
 
-        let prev_tearing_active = self.output_display.tearing_active;
-        let pre_poll_tearing_active = self.should_tear_next_frame(
-            self.output_display.allow_tearing,
-            self.output_display.tearing_supported,
-        );
-        let tearing_changed_pre_poll = pre_poll_tearing_active != prev_tearing_active;
+        let pre_poll_tearing_states: Vec<bool> = self
+            .managed_outputs
+            .iter()
+            .map(|managed| {
+                self.should_tear_next_frame(
+                    managed.display.allow_tearing,
+                    managed.display.tearing_supported,
+                )
+            })
+            .collect();
+        let tearing_changed_pre_poll = if self.managed_outputs.is_empty() {
+            let pre_poll = self.should_tear_next_frame(
+                self.output_display.allow_tearing,
+                self.output_display.tearing_supported,
+            );
+            pre_poll != self.output_display.tearing_active
+        } else {
+            self.managed_outputs
+                .iter()
+                .zip(pre_poll_tearing_states.iter())
+                .any(|(managed, &next)| managed.display.tearing_active != next)
+        };
         if !ipc.has_pending_activity() && !tearing_changed_pre_poll {
             self.ipc_server = Some(ipc);
             self.sync_ipc_client_sources();
@@ -2569,16 +3078,22 @@ impl TychoCompositorState {
             })
             .collect();
 
-        self.output_display.tearing_active = pre_poll_tearing_active;
+        if self.managed_outputs.is_empty() {
+            self.output_display.tearing_active = self.should_tear_next_frame(
+                self.output_display.allow_tearing,
+                self.output_display.tearing_supported,
+            );
+        } else {
+            for (managed, next_tearing) in
+                self.managed_outputs.iter_mut().zip(pre_poll_tearing_states)
+            {
+                managed.display.tearing_active = next_tearing;
+            }
+            self.output_display = self.managed_outputs[0].display.clone();
+        }
         let mods = self.input_router.modifiers();
         ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked());
-        ipc.sync_output_hardware_state(
-            self.output_display.name.clone(),
-            self.output_display.vrr_support,
-            self.output_display.vrr_enabled,
-            self.output_display.tearing_supported,
-            self.output_display.tearing_active,
-        );
+        ipc.sync_outputs_snapshot(self.build_output_infos());
         let _ = ipc.poll_once_deferred_reload(&mut self.workspaces);
         let input_reloads = ipc.take_pending_input_reloads();
         for (client_id, path) in input_reloads {
@@ -2603,29 +3118,59 @@ impl TychoCompositorState {
         if ipc.exit_requested() {
             self.running = false;
         }
-        let ipc_display = ipc.output_display_state();
-        let display_policy_changed = ipc_display.vrr_mode != self.output_display.vrr_mode
-            || ipc_display.allow_tearing != self.output_display.allow_tearing;
-        if display_policy_changed {
-            self.output_display.vrr_mode = ipc_display.vrr_mode;
-            self.output_display.allow_tearing = ipc_display.allow_tearing;
+        let mut display_policy_changed = false;
+        let policy_updates = ipc.take_pending_output_policy_updates();
+        for (name, vrr_mode, allow_tearing) in policy_updates {
+            if let Some(managed) = self
+                .managed_outputs
+                .iter_mut()
+                .find(|managed| managed.name == name || managed.display.name == name)
+            {
+                if managed.display.vrr_mode != vrr_mode
+                    || managed.display.allow_tearing != allow_tearing
+                {
+                    managed.display.vrr_mode = vrr_mode;
+                    managed.display.allow_tearing = allow_tearing;
+                    display_policy_changed = true;
+                }
+            }
         }
-        let updated_tearing_active = self.should_tear_next_frame(
-            self.output_display.allow_tearing,
-            self.output_display.tearing_supported,
-        );
-        let tearing_changed_post_poll =
-            updated_tearing_active != self.output_display.tearing_active;
-        if tearing_changed_post_poll {
-            self.output_display.tearing_active = updated_tearing_active;
-            ipc.sync_output_hardware_state(
-                self.output_display.name.clone(),
-                self.output_display.vrr_support,
-                self.output_display.vrr_enabled,
+        if !self.managed_outputs.is_empty() {
+            self.output_display = self.managed_outputs[0].display.clone();
+        } else {
+            let ipc_display = ipc.output_display_state();
+            if ipc_display.vrr_mode != self.output_display.vrr_mode
+                || ipc_display.allow_tearing != self.output_display.allow_tearing
+            {
+                self.output_display.vrr_mode = ipc_display.vrr_mode;
+                self.output_display.allow_tearing = ipc_display.allow_tearing;
+                display_policy_changed = true;
+            }
+        }
+
+        let mut tearing_changed_post_poll = false;
+        if self.managed_outputs.is_empty() {
+            let updated_tearing_active = self.should_tear_next_frame(
+                self.output_display.allow_tearing,
                 self.output_display.tearing_supported,
-                self.output_display.tearing_active,
             );
+            if updated_tearing_active != self.output_display.tearing_active {
+                self.output_display.tearing_active = updated_tearing_active;
+                tearing_changed_post_poll = true;
+            }
+        } else {
+            for idx in 0..self.managed_outputs.len() {
+                let allow_tearing = self.managed_outputs[idx].display.allow_tearing;
+                let tearing_supported = self.managed_outputs[idx].display.tearing_supported;
+                let updated = self.should_tear_next_frame(allow_tearing, tearing_supported);
+                if updated != self.managed_outputs[idx].display.tearing_active {
+                    self.managed_outputs[idx].display.tearing_active = updated;
+                    tearing_changed_post_poll = true;
+                }
+            }
+            self.output_display = self.managed_outputs[0].display.clone();
         }
+        ipc.sync_outputs_snapshot(self.build_output_infos());
         let tearing_active_changed = tearing_changed_pre_poll || tearing_changed_post_poll;
         if tearing_active_changed && !display_policy_changed {
             ipc.broadcast_event(&IpcEvent::OutputsChanged);
@@ -10281,6 +10826,394 @@ mod tests {
         drop(popup1);
         drop(buffer);
         drop(pool);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multi_output_registry_ipc_layer_shell_pointer_and_disconnect_clear() {
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use wayland_client::protocol::{
+            wl_callback, wl_compositor, wl_output, wl_registry, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
+        use wayland_protocols_wlr::layer_shell::v1::client::{
+            zwlr_layer_shell_v1, zwlr_layer_surface_v1,
+        };
+
+        use crate::ipc::{
+            send_ipc_request, IpcCommand, IpcPayload, IpcRequest, IpcResponse, IPC_PROTOCOL_VERSION,
+        };
+        use crate::output_config::{arrange_outputs, OutputProfileConfig};
+
+        #[derive(Default)]
+        struct MultiOutputClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+            outputs: HashMap<u32, (wl_output::WlOutput, Option<String>)>,
+            removed_globals: Vec<u32>,
+            layer_configures: Vec<(u32, u32)>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for MultiOutputClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                match event {
+                    wl_registry::Event::Global {
+                        name,
+                        interface,
+                        version,
+                    } => match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "zwlr_layer_shell_v1" => {
+                            state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_output" => {
+                            let out = registry.bind(name, version.min(4), qh, name);
+                            state.outputs.insert(name, (out, None));
+                        }
+                        _ => {}
+                    },
+                    wl_registry::Event::GlobalRemove { name } => {
+                        state.removed_globals.push(name);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        impl Dispatch<wl_output::WlOutput, u32> for MultiOutputClient {
+            fn event(
+                state: &mut Self,
+                _proxy: &wl_output::WlOutput,
+                event: wl_output::Event,
+                global_name: &u32,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let wl_output::Event::Name { name } = event {
+                    if let Some(entry) = state.outputs.get_mut(global_name) {
+                        entry.1 = Some(name);
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for MultiOutputClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for MultiOutputClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for MultiOutputClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for MultiOutputClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+                _event: zwlr_layer_shell_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for MultiOutputClient {
+            fn event(
+                state: &mut Self,
+                layer_surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+                event: zwlr_layer_surface_v1::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let zwlr_layer_surface_v1::Event::Configure {
+                    serial,
+                    width,
+                    height,
+                } = event
+                {
+                    layer_surface.ack_configure(serial);
+                    state.layer_configures.push((width, height));
+                }
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<MultiOutputClient>,
+            client: &mut MultiOutputClient,
+        ) {
+            let qh = queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("flush client");
+                display.dispatch_clients(state).expect("dispatch server");
+                display.flush_clients().expect("flush server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                queue.dispatch_pending(client).expect("dispatch client");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip timed out");
+        }
+
+        fn ipc_call(
+            state: &mut TychoCompositorState,
+            ipc_path: &std::path::Path,
+            command: IpcCommand,
+        ) -> IpcResponse {
+            let path = ipc_path.to_path_buf();
+            let handle = thread::spawn(move || {
+                send_ipc_request(
+                    &path,
+                    &IpcRequest {
+                        version: IPC_PROTOCOL_VERSION,
+                        command,
+                    },
+                )
+                .expect("IPC request failed")
+            });
+            for _ in 0..100 {
+                state.poll_ipc();
+                if handle.is_finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            handle.join().expect("IPC thread panicked")
+        }
+
+        let dir = unique_temp_dir("multi-output-registry");
+        let ipc_path = dir.join("tycho-compositor.sock");
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let ipc_server = IpcServer::bind(&ipc_path).expect("failed to bind IPC server");
+        let mut state = TychoCompositorState::new(
+            display.handle(),
+            DEFAULT_OUTPUT_WIDTH,
+            DEFAULT_OUTPUT_HEIGHT,
+            Some(ipc_server),
+        );
+
+        let arranged = arrange_outputs(&[
+            OutputProfileConfig {
+                connector: "DP-1".to_string(),
+                physical_px: (2560, 1440),
+                refresh_mhz: 120_000,
+                scale: 1.0,
+                position: Some((0, 0)),
+                vrr: VrrMode::FullscreenOnly,
+                allow_tearing: false,
+            },
+            OutputProfileConfig {
+                connector: "HDMI-A-1".to_string(),
+                physical_px: (1920, 1080),
+                refresh_mhz: 60_000,
+                scale: 1.0,
+                position: Some((2560, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
+            },
+        ])
+        .expect("arrange_outputs must succeed");
+        state.apply_resolved_outputs(&arranged);
+
+        // 1. GetOutputs returns both arranged outputs.
+        match ipc_call(&mut state, &ipc_path, IpcCommand::GetOutputs) {
+            IpcResponse::Ok {
+                payload: IpcPayload::Outputs(outputs),
+                ..
+            } => {
+                assert_eq!(outputs.len(), 2);
+                assert_eq!(outputs[0].name, "DP-1");
+                assert_eq!((outputs[0].width, outputs[0].height), (2560, 1440));
+                assert_eq!(outputs[0].vrr_mode, VrrMode::FullscreenOnly);
+                assert!(!outputs[0].allow_tearing);
+                assert_eq!(outputs[1].name, "HDMI-A-1");
+                assert_eq!((outputs[1].width, outputs[1].height), (1920, 1080));
+                assert_eq!(outputs[1].vrr_mode, VrrMode::Off);
+                assert!(!outputs[1].allow_tearing);
+            }
+            other => panic!("unexpected GetOutputs response: {other:?}"),
+        }
+
+        // 2. SetOutputTearing on HDMI-A-1 updates only HDMI-A-1.
+        match ipc_call(
+            &mut state,
+            &ipc_path,
+            IpcCommand::SetOutputTearing {
+                output: Some("HDMI-A-1".to_string()),
+                allow_tearing: true,
+            },
+        ) {
+            IpcResponse::Ok {
+                payload: IpcPayload::Ack,
+                ..
+            } => {}
+            other => panic!("unexpected SetOutputTearing response: {other:?}"),
+        }
+        assert!(
+            !state
+                .output_display_state_for("DP-1")
+                .expect("DP-1 display state")
+                .allow_tearing
+        );
+        assert!(
+            state
+                .output_display_state_for("HDMI-A-1")
+                .expect("HDMI-A-1 display state")
+                .allow_tearing
+        );
+
+        // 3. Pointer motion delta crosses seamlessly onto HDMI-A-1 without clamping at 2560.
+        state.handle_pointer_motion_delta((3000.0, 500.0), 1);
+        assert_eq!(state.input_router.pointer_position(), (3000.0, 500.0));
+
+        // 4. Secondary-output zwlr_layer_shell_v1 bar receives configure without shrinking DP-1.
+        let (server_stream, client_stream) = UnixStream::pair().expect("UnixStream::pair");
+        state.accept_wayland_client(server_stream);
+        let conn = Connection::from_socket(client_stream).expect("client Connection");
+        let mut queue: EventQueue<MultiOutputClient> = conn.new_event_queue();
+        let qh = queue.handle();
+        let mut client = MultiOutputClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let hdmi_global_names: Vec<u32> = client.outputs.keys().copied().collect();
+        assert_eq!(
+            hdmi_global_names.len(),
+            2,
+            "client must see 2 wl_output globals"
+        );
+        let hdmi_output = client
+            .outputs
+            .values()
+            .find(|(_, name)| name.as_deref() == Some("HDMI-A-1"))
+            .map(|(out, _)| out.clone())
+            .expect("HDMI-A-1 wl_output global must be advertised");
+
+        let compositor = client.compositor.clone().expect("wl_compositor");
+        let layer_shell = client.layer_shell.clone().expect("zwlr_layer_shell_v1");
+        let bar_surface = compositor.create_surface(&qh, ());
+        let layer_surface = layer_shell.get_layer_surface(
+            &bar_surface,
+            Some(&hdmi_output),
+            zwlr_layer_shell_v1::Layer::Top,
+            "tycho-secondary-bar".to_string(),
+            &qh,
+            (),
+        );
+        layer_surface.set_anchor(
+            zwlr_layer_surface_v1::Anchor::Top
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        );
+        layer_surface.set_size(0, 40);
+        layer_surface.set_exclusive_zone(40);
+        bar_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            client.layer_configures.contains(&(1920, 40)),
+            "HDMI-A-1 bar must receive configure(1920, 40), got {:?}",
+            client.layer_configures
+        );
+        assert_eq!(
+            state.workspaces.usable_area(),
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            "secondary-output layer bar must not shrink primary DP-1 usable_area"
+        );
+
+        // 5. Disconnect all outputs -> removes wl_output globals, clears hardware telemetry, GetOutputs == [].
+        state.update_named_output_hardware_caps("DP-1", VrrSupportState::Supported, true, true);
+        state.apply_resolved_outputs(&[]);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(state.active_outputs().is_empty());
+        for global_name in hdmi_global_names {
+            assert!(
+                client.removed_globals.contains(&global_name),
+                "wl_output global {global_name} must be removed on disconnect"
+            );
+        }
+        let disp = state.output_display_state();
+        assert_eq!(disp.vrr_support, VrrSupportState::NotSupported);
+        assert!(!disp.vrr_enabled);
+        assert!(!disp.tearing_supported);
+        assert!(!disp.tearing_active);
+
+        match ipc_call(&mut state, &ipc_path, IpcCommand::GetOutputs) {
+            IpcResponse::Ok {
+                payload: IpcPayload::Outputs(outputs),
+                ..
+            } => {
+                assert!(
+                    outputs.is_empty(),
+                    "GetOutputs must return [] when all outputs are disconnected, got {outputs:?}"
+                );
+            }
+            other => panic!("unexpected GetOutputs response after disconnect: {other:?}"),
+        }
+
+        drop(layer_surface);
+        drop(bar_surface);
+        drop(state);
         let _ = fs::remove_dir_all(&dir);
     }
 }

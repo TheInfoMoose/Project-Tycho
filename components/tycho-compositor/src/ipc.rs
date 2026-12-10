@@ -286,6 +286,8 @@ pub struct IpcServer {
     pending_close_windows: Vec<TileId>,
     pending_touch_actions: Vec<TouchAction>,
     pending_input_reloads: Vec<(u64, Option<String>)>,
+    pending_output_policy_updates: Vec<(String, VrrMode, bool)>,
+    outputs_snapshot: Option<Vec<OutputInfo>>,
     output_display: OutputDisplayState,
 }
 
@@ -339,6 +341,8 @@ impl IpcServer {
             pending_close_windows: Vec::new(),
             pending_touch_actions: Vec::new(),
             pending_input_reloads: Vec::new(),
+            pending_output_policy_updates: Vec::new(),
+            outputs_snapshot: None,
             output_display: OutputDisplayState::default(),
         })
     }
@@ -374,6 +378,7 @@ impl IpcServer {
             || !self.pending_close_windows.is_empty()
             || !self.pending_touch_actions.is_empty()
             || !self.pending_input_reloads.is_empty()
+            || !self.pending_output_policy_updates.is_empty()
             || self.focus_window_requested
             || self.exit_requested
     }
@@ -428,6 +433,34 @@ impl IpcServer {
 
     pub(crate) fn take_pending_input_reloads(&mut self) -> Vec<(u64, Option<String>)> {
         std::mem::take(&mut self.pending_input_reloads)
+    }
+
+    /// Synchronizes the multi-output snapshot reported verbatim by [`IpcCommand::GetOutputs`]
+    /// and targeted by [`IpcCommand::SetOutputVrr`] / [`IpcCommand::SetOutputTearing`].
+    pub fn sync_outputs_snapshot(&mut self, outputs: Vec<OutputInfo>) {
+        if let Some(primary) = outputs.first() {
+            self.output_display = OutputDisplayState {
+                name: primary.name.clone(),
+                vrr_mode: primary.vrr_mode,
+                vrr_support: primary.vrr_support,
+                vrr_enabled: primary.vrr_enabled,
+                allow_tearing: primary.allow_tearing,
+                tearing_supported: primary.tearing_supported,
+                tearing_active: primary.tearing_active,
+            };
+        } else {
+            self.output_display.vrr_support = VrrSupportState::NotSupported;
+            self.output_display.vrr_enabled = false;
+            self.output_display.tearing_supported = false;
+            self.output_display.tearing_active = false;
+        }
+        self.outputs_snapshot = Some(outputs);
+    }
+
+    /// Drains any per-output `(name, vrr_mode, allow_tearing)` policy updates accepted via
+    /// [`IpcCommand::SetOutputVrr`] or [`IpcCommand::SetOutputTearing`] during the last poll.
+    pub fn take_pending_output_policy_updates(&mut self) -> Vec<(String, VrrMode, bool)> {
+        std::mem::take(&mut self.pending_output_policy_updates)
     }
 
     pub(crate) fn complete_deferred_response(&mut self, client_id: u64, response: IpcResponse) {
@@ -788,19 +821,23 @@ impl IpcServer {
                 )
             }
             IpcCommand::GetOutputs => {
-                let (width, height) = workspaces.output_dimensions();
-                let outputs = vec![OutputInfo {
-                    name: self.output_display.name.clone(),
-                    width,
-                    height,
-                    usable_area: workspaces.usable_area(),
-                    vrr_mode: self.output_display.vrr_mode,
-                    vrr_support: self.output_display.vrr_support,
-                    vrr_enabled: self.output_display.vrr_enabled,
-                    allow_tearing: self.output_display.allow_tearing,
-                    tearing_supported: self.output_display.tearing_supported,
-                    tearing_active: self.output_display.tearing_active,
-                }];
+                let outputs = if let Some(snapshot) = &self.outputs_snapshot {
+                    snapshot.clone()
+                } else {
+                    let (width, height) = workspaces.output_dimensions();
+                    vec![OutputInfo {
+                        name: self.output_display.name.clone(),
+                        width,
+                        height,
+                        usable_area: workspaces.usable_area(),
+                        vrr_mode: self.output_display.vrr_mode,
+                        vrr_support: self.output_display.vrr_support,
+                        vrr_enabled: self.output_display.vrr_enabled,
+                        allow_tearing: self.output_display.allow_tearing,
+                        tearing_supported: self.output_display.tearing_supported,
+                        tearing_active: self.output_display.tearing_active,
+                    }]
+                };
                 (
                     IpcResponse::Ok {
                         version: IPC_PROTOCOL_VERSION,
@@ -1110,6 +1147,47 @@ impl IpcServer {
                 )
             }
             IpcCommand::SetOutputVrr { output, mode } => {
+                if let Some(snapshot) = self.outputs_snapshot.as_mut() {
+                    let target_idx = match output.as_deref() {
+                        None | Some("primary") => (!snapshot.is_empty()).then_some(0),
+                        Some(wanted) => snapshot.iter().position(|o| o.name == wanted),
+                    };
+                    let Some(idx) = target_idx else {
+                        let label = output.as_deref().unwrap_or("primary");
+                        return (
+                            IpcResponse::Error {
+                                version: IPC_PROTOCOL_VERSION,
+                                code: "output_not_found".to_string(),
+                                message: format!("unknown output `{label}`"),
+                            },
+                            Vec::new(),
+                            false,
+                        );
+                    };
+                    let mut events = Vec::new();
+                    let entry = &mut snapshot[idx];
+                    if entry.vrr_mode != mode {
+                        entry.vrr_mode = mode;
+                        self.pending_output_policy_updates.push((
+                            entry.name.clone(),
+                            entry.vrr_mode,
+                            entry.allow_tearing,
+                        ));
+                        if idx == 0 {
+                            self.output_display.vrr_mode = mode;
+                        }
+                        events.push(IpcEvent::OutputsChanged);
+                    }
+                    return (
+                        IpcResponse::Ok {
+                            version: IPC_PROTOCOL_VERSION,
+                            payload: IpcPayload::Ack,
+                        },
+                        events,
+                        false,
+                    );
+                }
+
                 if let Some(ref wanted) = output {
                     if wanted != &self.output_display.name && wanted != "primary" {
                         return (
@@ -1144,6 +1222,47 @@ impl IpcServer {
                 output,
                 allow_tearing,
             } => {
+                if let Some(snapshot) = self.outputs_snapshot.as_mut() {
+                    let target_idx = match output.as_deref() {
+                        None | Some("primary") => (!snapshot.is_empty()).then_some(0),
+                        Some(wanted) => snapshot.iter().position(|o| o.name == wanted),
+                    };
+                    let Some(idx) = target_idx else {
+                        let label = output.as_deref().unwrap_or("primary");
+                        return (
+                            IpcResponse::Error {
+                                version: IPC_PROTOCOL_VERSION,
+                                code: "output_not_found".to_string(),
+                                message: format!("unknown output `{label}`"),
+                            },
+                            Vec::new(),
+                            false,
+                        );
+                    };
+                    let mut events = Vec::new();
+                    let entry = &mut snapshot[idx];
+                    if entry.allow_tearing != allow_tearing {
+                        entry.allow_tearing = allow_tearing;
+                        self.pending_output_policy_updates.push((
+                            entry.name.clone(),
+                            entry.vrr_mode,
+                            entry.allow_tearing,
+                        ));
+                        if idx == 0 {
+                            self.output_display.allow_tearing = allow_tearing;
+                        }
+                        events.push(IpcEvent::OutputsChanged);
+                    }
+                    return (
+                        IpcResponse::Ok {
+                            version: IPC_PROTOCOL_VERSION,
+                            payload: IpcPayload::Ack,
+                        },
+                        events,
+                        false,
+                    );
+                }
+
                 if let Some(ref wanted) = output {
                     if wanted != &self.output_display.name && wanted != "primary" {
                         return (
