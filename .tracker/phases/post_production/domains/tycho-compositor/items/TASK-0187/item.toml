@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0187"
 type = "task"
 title = "Add multi-output ManagedOutput registry on TychoCompositorState, per-output IpcServer GetOutputs/SetOutputVrr/SetOutputTearing, multi-output layer-shell routing, and per-output zwlr_screencopy_manager_v1 & GlowRenderer compositing (TASK-0166, BUG-0082)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T02:38:41Z"
+updated_at = "2026-12-10T02:59:46Z"
 source_ref = "STEP 5AB"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 9
 iteration_count = 1
+last_timer_session = "TASK-0187@2026-12-10T02:49:49Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "4fb2fa3"
+summary = "STEP 5AB: Add Multi-Output Compositor State, Layer-Shell, IPC & Screencopy Registry (`TASK-0166`, `BUG-0082`) (phased check PASS)"

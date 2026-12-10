@@ -134,7 +134,7 @@ created_at = "2026-12-10T02:38:41Z"
 [[items.tasks]]
 id = "TASK-0187"
 title = "Add multi-output ManagedOutput registry on TychoCompositorState, per-output IpcServer GetOutputs/SetOutputVrr/SetOutputTearing, multi-output layer-shell routing, and per-output zwlr_screencopy_manager_v1 & GlowRenderer compositing (TASK-0166, BUG-0082)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"
 
