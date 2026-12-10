@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use smithay::desktop::layer_map_for_output;
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::input::pointer::CursorImageStatus;
 use tracing::{error, info};
@@ -181,9 +182,17 @@ fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Resu
     );
 
     while bootstrap.state.running {
+        let timeout = if bootstrap.state.has_active_ipc_clients()
+            || bootstrap.state.needs_redraw()
+            || bootstrap.state.has_immediate_screencopy()
+        {
+            Some(Duration::from_millis(16))
+        } else {
+            None
+        };
         bootstrap
             .event_loop
-            .dispatch(Some(Duration::from_millis(16)), &mut bootstrap.state)
+            .dispatch(timeout, &mut bootstrap.state)
             .map_err(|err| format!("event loop dispatch failed: {err}"))?;
         bootstrap.state.poll_ipc();
         bootstrap.state.space.refresh();
@@ -194,20 +203,35 @@ fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Resu
             .state
             .fulfill_pending_screencopies_software(damaged);
         let _ = bootstrap.state.confirm_pending_session_lock();
-        if let Some(lock_surface) = bootstrap.state.active_lock_surface() {
-            let elapsed = bootstrap.state.start_time.elapsed();
-            let output = bootstrap.state.output.clone();
-            send_frames_surface_tree(
-                lock_surface.wl_surface(),
-                &output,
-                elapsed,
-                Some(Duration::ZERO),
-                |_, _| Some(output.clone()),
-            );
+        let elapsed = bootstrap.state.start_time.elapsed();
+        let output = bootstrap.state.output.clone();
+        if bootstrap.state.is_session_locked() {
+            if let Some(lock_surface) = bootstrap.state.active_lock_surface() {
+                send_frames_surface_tree(
+                    lock_surface.wl_surface(),
+                    &output,
+                    elapsed,
+                    Some(Duration::ZERO),
+                    |_, _| Some(output.clone()),
+                );
+            }
+        } else {
+            for window in bootstrap.state.space.elements() {
+                window.send_frame(&output, elapsed, Some(Duration::ZERO), |_, _| {
+                    Some(output.clone())
+                });
+            }
+            {
+                let mut layer_map = layer_map_for_output(&output);
+                for layer in layer_map.layers() {
+                    layer.send_frame(&output, elapsed, Some(Duration::ZERO), |_, _| {
+                        Some(output.clone())
+                    });
+                }
+                layer_map.cleanup();
+            }
         }
         if let CursorImageStatus::Surface(cursor_surface) = bootstrap.state.cursor_status() {
-            let elapsed = bootstrap.state.start_time.elapsed();
-            let output = bootstrap.state.output.clone();
             send_frames_surface_tree(
                 &cursor_surface,
                 &output,
@@ -237,7 +261,6 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
     use smithay::backend::renderer::glow::GlowRenderer;
     use smithay::backend::renderer::ImportDma;
     use smithay::backend::winit::{self, WinitEvent};
-    use smithay::desktop::layer_map_for_output;
     use smithay::reexports::wayland_server::Display;
     use smithay::reexports::winit::dpi::LogicalSize;
     use smithay::reexports::winit::window::Window as WinitWindow;
@@ -278,6 +301,9 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
         );
     }
     state.attach_idle_notifier(event_loop.handle());
+    state
+        .attach_ipc_event_source(event_loop.handle())
+        .map_err(|err| err.to_string())?;
     state.resize_output(initial_w, initial_h, initial_scale);
     let dmabuf_formats = backend
         .borrow_mut()
@@ -286,6 +312,12 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
         .into_iter()
         .collect();
     let _ = state.init_dmabuf_global(dmabuf_formats);
+    let backend_for_dmabuf = Rc::clone(&backend);
+    state.set_dmabuf_validator(move |dmabuf| {
+        backend_for_dmabuf
+            .try_borrow_mut()
+            .is_ok_and(|mut b| b.renderer().import_dmabuf(dmabuf, None).is_ok())
+    });
 
     let listening_socket = ListeningSocketSource::new_auto()
         .map_err(|err| format!("failed to bind Wayland socket: {err}"))?;
@@ -497,8 +529,13 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
     let _ = state.take_needs_redraw();
 
     while state.running {
+        let timeout = if state.has_active_ipc_clients() {
+            Some(Duration::from_millis(16))
+        } else {
+            None
+        };
         event_loop
-            .dispatch(Some(Duration::from_millis(16)), &mut state)
+            .dispatch(timeout, &mut state)
             .map_err(|err| format!("event loop dispatch failed: {err}"))?;
         state.poll_ipc();
         state.space.refresh();

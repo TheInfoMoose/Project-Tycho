@@ -1,8 +1,9 @@
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
-    layer_map_for_output, LayerSurface as DesktopLayerSurface, PopupKind, WindowSurfaceType,
+    find_popup_root_surface, layer_map_for_output, LayerSurface as DesktopLayerSurface,
+    PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, WindowSurfaceType,
 };
-use smithay::input::pointer::CursorImageStatus;
+use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -221,7 +222,44 @@ impl XdgShellHandler for TychoCompositorState {
         self.unmap_toplevel(&surface);
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        if Seat::from_resource(&seat) != Some(self.seat.clone()) {
+            return;
+        }
+        let kind = PopupKind::Xdg(surface);
+        let Ok(root) = find_popup_root_surface(&kind) else {
+            return;
+        };
+        let Ok(mut grab) = self
+            .popups
+            .grab_popup::<Self>(root, kind, &self.seat, serial)
+        else {
+            return;
+        };
+
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            if keyboard.is_grabbed()
+                && !(keyboard.has_grab(serial)
+                    || keyboard.has_grab(grab.previous_serial().unwrap_or(grab.serial())))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            keyboard.set_focus(self, grab.current_grab(), serial);
+            keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        }
+
+        if let Some(pointer) = self.seat.get_pointer() {
+            if pointer.is_grabbed()
+                && !(pointer.has_grab(serial)
+                    || pointer.has_grab(grab.previous_serial().unwrap_or(grab.serial())))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        }
+    }
 
     fn reposition_request(
         &mut self,
@@ -240,9 +278,11 @@ impl XdgShellHandler for TychoCompositorState {
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
         if let Some(tile_id) = self.tile_id_for_surface(&surface) {
             if let Ok(commits) = self.workspaces.set_fullscreen(tile_id, true) {
+                self.clear_stale_floating_drag();
                 for (id, _, rect) in commits {
-                    self.apply_window_rect(id, rect);
+                    self.apply_window_rect_no_z_order(id, rect);
                 }
+                self.reapply_active_workspace_z_order();
             }
         } else {
             self.set_pending_toplevel_fullscreen(&surface, true);
@@ -252,9 +292,11 @@ impl XdgShellHandler for TychoCompositorState {
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
         if let Some(tile_id) = self.tile_id_for_surface(&surface) {
             if let Ok(commits) = self.workspaces.set_fullscreen(tile_id, false) {
+                self.clear_stale_floating_drag();
                 for (id, _, rect) in commits {
-                    self.apply_window_rect(id, rect);
+                    self.apply_window_rect_no_z_order(id, rect);
                 }
+                self.reapply_active_workspace_z_order();
             }
         } else {
             self.set_pending_toplevel_fullscreen(&surface, false);

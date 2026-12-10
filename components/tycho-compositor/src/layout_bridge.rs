@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tycho_tiler::{
     bond_touching, lattice_to_pixels, resize_floating_seam as tiler_resize_floating_seam,
-    resolve_startup, snap, AspectProfile, Direction, Edge, FloatingWindow, GroupId, Layout,
+    resolve_startup, snap, unbond, AspectProfile, Direction, Edge, FloatingWindow, GroupId, Layout,
     LayoutError, Move, PixelRect, Rect, SnapMode, SnapTargets, StartupRule, Tile, TileId,
     ZonePreset,
 };
@@ -13,6 +13,45 @@ use tycho_tiler::{
 pub const DEFAULT_OUTPUT_WIDTH: u32 = 5120;
 /// Default logical output height (`32:9` super-ultrawide primary target).
 pub const DEFAULT_OUTPUT_HEIGHT: u32 = 1440;
+/// Deterministic pixel step used when resizing floating windows via keyboard/IPC.
+pub const FLOATING_RESIZE_STEP_PX: i32 = 64;
+/// Minimum floating window dimensions `(width, height)` enforced during seam resize.
+pub const FLOATING_MIN_SIZE_PX: (u32, u32) = (128, 96);
+
+/// Maps `(edge, direction)` to a signed pixel delta in top-left Y-down coordinates
+/// for keyboard/IPC floating seam resizing.
+pub const fn floating_resize_delta(edge: Edge, direction: Direction) -> Option<i32> {
+    match (edge, direction) {
+        (Edge::Left, Direction::Left) => Some(-FLOATING_RESIZE_STEP_PX),
+        (Edge::Left, Direction::Right) => Some(FLOATING_RESIZE_STEP_PX),
+        (Edge::Right, Direction::Right) => Some(FLOATING_RESIZE_STEP_PX),
+        (Edge::Right, Direction::Left) => Some(-FLOATING_RESIZE_STEP_PX),
+        (Edge::Top, Direction::Up) => Some(-FLOATING_RESIZE_STEP_PX),
+        (Edge::Top, Direction::Down) => Some(FLOATING_RESIZE_STEP_PX),
+        (Edge::Bottom, Direction::Down) => Some(FLOATING_RESIZE_STEP_PX),
+        (Edge::Bottom, Direction::Up) => Some(-FLOATING_RESIZE_STEP_PX),
+        _ => None,
+    }
+}
+
+fn rects_share_collinear_seam(a: PixelRect, b: PixelRect) -> bool {
+    let a_left = i64::from(a.x);
+    let a_right = a_left + i64::from(a.width);
+    let a_top = i64::from(a.y);
+    let a_bottom = a_top + i64::from(a.height);
+
+    let b_left = i64::from(b.x);
+    let b_right = b_left + i64::from(b.width);
+    let b_top = i64::from(b.y);
+    let b_bottom = b_top + i64::from(b.height);
+
+    let vertical_seam =
+        (a_right == b_left || a_left == b_right) && a_top < b_bottom && b_top < a_bottom;
+    let horizontal_seam =
+        (a_bottom == b_top || a_top == b_bottom) && a_left < b_right && b_left < a_right;
+
+    vertical_seam || horizontal_seam
+}
 
 /// Policy applied when `Layout::place` returns [`LayoutError::NoFit`] (`TILER_SPEC.md` §4.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -100,6 +139,7 @@ pub struct WorkspaceSet {
     startup_rules: Vec<StartupRule>,
     nth_window_of_app: HashMap<String, usize>,
     windows: HashMap<TileId, WindowRecord>,
+    next_group_id: u64,
 }
 
 impl Default for WorkspaceSet {
@@ -138,6 +178,7 @@ impl WorkspaceSet {
             startup_rules,
             nth_window_of_app: HashMap::new(),
             windows: HashMap::new(),
+            next_group_id: 1,
         }
     }
 
@@ -322,6 +363,7 @@ impl WorkspaceSet {
             if let Ok(next_layout) = ws.layout.remove(id) {
                 ws.layout = next_layout;
             }
+            let _ = unbond(&mut ws.floating, id);
             ws.floating.retain(|w| w.id != id);
             if ws.focused == Some(id) {
                 ws.focused = ws
@@ -556,6 +598,7 @@ impl WorkspaceSet {
                     .ok_or(BridgeError::InvalidWorkspace(ws_idx))?;
                 let (next_layout, moves) = ws.layout.place(id)?;
                 ws.layout = next_layout;
+                let _ = unbond(&mut ws.floating, id);
                 ws.floating.retain(|w| w.id != id);
                 if let Some(entry) = self.windows.get_mut(&id) {
                     entry.mode = WindowMode::Tiled;
@@ -572,15 +615,22 @@ impl WorkspaceSet {
         self.toggle_floating(id)
     }
 
-    /// Resizes the active tiled window's `edge` in `direction` via Slippery Tiles.
+    /// Resizes the active window's `edge` in `direction` (Slippery Tiles for tiled
+    /// windows; `64 px` Sticky Tiles seam resize for floating windows).
     pub fn resize_active(
         &mut self,
         edge: Edge,
         direction: Direction,
     ) -> Result<Vec<(TileId, u32, PixelRect)>, BridgeError> {
         let id = self.focused_window().ok_or(BridgeError::NoActiveWindow)?;
-        if matches!(self.window_mode(id), Some(WindowMode::Fullscreen { .. })) {
-            return Err(BridgeError::WindowFullscreen(id.0));
+        match self.window_mode(id) {
+            Some(WindowMode::Fullscreen { .. }) => return Err(BridgeError::WindowFullscreen(id.0)),
+            Some(WindowMode::Floating(_)) => {
+                let delta_px = floating_resize_delta(edge, direction)
+                    .ok_or(BridgeError::Layout(LayoutError::Blocked))?;
+                return self.resize_floating_seam(id, edge, delta_px, FLOATING_MIN_SIZE_PX);
+            }
+            _ => {}
         }
         let ws_idx = self.active_workspace;
         let ws = self
@@ -776,6 +826,7 @@ impl WorkspaceSet {
             if let Ok(next_layout) = src_ws.layout.remove(id) {
                 src_ws.layout = next_layout;
             }
+            let _ = unbond(&mut src_ws.floating, id);
             src_ws.floating.retain(|w| w.id != id);
             if src_ws.focused == Some(id) {
                 src_ws.focused = src_ws
@@ -1082,9 +1133,132 @@ impl WorkspaceSet {
         if ws_a != ws_b {
             return false;
         }
-        self.workspaces
+        let bonded = self
+            .workspaces
             .get_mut(&ws_a)
-            .is_some_and(|ws| bond_touching(&mut ws.floating, a, b, group))
+            .is_some_and(|ws| bond_touching(&mut ws.floating, a, b, group));
+        if bonded && self.next_group_id <= group.0 {
+            self.next_group_id = group.0.saturating_add(1);
+        }
+        bonded
+    }
+
+    /// Removes `id` from its coupled floating `EdgeBond` group via `tycho_tiler::unbond`.
+    pub fn unbond_floating(&mut self, id: TileId) -> bool {
+        let Some(ws_idx) = self.window_workspace(id) else {
+            return false;
+        };
+        self.workspaces
+            .get_mut(&ws_idx)
+            .is_some_and(|ws| unbond(&mut ws.floating, id))
+    }
+
+    /// Returns the floating windows currently on the active workspace.
+    pub fn active_floating_windows(&self) -> &[FloatingWindow] {
+        self.workspaces
+            .get(&self.active_workspace)
+            .map(|ws| ws.floating.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Automatically bonds floating window `id` with any touching floating neighbor(s)
+    /// on its workspace using a monotonic [`GroupId`], clearing any stale non-touching
+    /// bond on `id` first.
+    pub fn auto_bond_floating(&mut self, id: TileId) -> bool {
+        let Some(ws_idx) = self.window_workspace(id) else {
+            return false;
+        };
+        if !matches!(self.window_mode(id), Some(WindowMode::Floating(_))) {
+            return false;
+        }
+
+        let (touching_neighbors, max_existing_group, had_stale_group) = {
+            let Some(ws) = self.workspaces.get(&ws_idx) else {
+                return false;
+            };
+            let Some(target) = ws.floating.iter().find(|w| w.id == id) else {
+                return false;
+            };
+            let target_rect = target.rect;
+            let target_group = target.group;
+
+            let still_touching_own_group = target_group.is_some_and(|grp| {
+                ws.floating.iter().any(|other| {
+                    other.id != id
+                        && other.group == Some(grp)
+                        && rects_share_collinear_seam(target_rect, other.rect)
+                })
+            });
+            let had_stale_group = target_group.is_some() && !still_touching_own_group;
+
+            let neighbors: Vec<TileId> = ws
+                .floating
+                .iter()
+                .filter(|other| {
+                    other.id != id && rects_share_collinear_seam(target_rect, other.rect)
+                })
+                .map(|other| other.id)
+                .collect();
+
+            let max_existing = ws
+                .floating
+                .iter()
+                .filter_map(|w| w.group.map(|g| g.0))
+                .max()
+                .unwrap_or(0);
+
+            (neighbors, max_existing, had_stale_group)
+        };
+
+        if had_stale_group {
+            let _ = self.unbond_floating(id);
+        }
+
+        if touching_neighbors.is_empty() {
+            return false;
+        }
+
+        let group_num = self.next_group_id.max(max_existing_group.saturating_add(1));
+        self.next_group_id = group_num.saturating_add(1);
+        let group = GroupId(group_num);
+
+        let mut any_bonded = false;
+        for neighbor in touching_neighbors {
+            if self.bond_floating(id, neighbor, group) {
+                any_bonded = true;
+            }
+        }
+        any_bonded
+    }
+
+    /// Breaks `id`'s floating `EdgeBond` if it no longer shares a collinear seam with
+    /// any other window in its group.
+    pub fn unbond_floating_if_detached(&mut self, id: TileId) -> bool {
+        let Some(ws_idx) = self.window_workspace(id) else {
+            return false;
+        };
+        let should_unbond = {
+            let Some(ws) = self.workspaces.get(&ws_idx) else {
+                return false;
+            };
+            let Some(target) = ws.floating.iter().find(|w| w.id == id) else {
+                return false;
+            };
+            let Some(group) = target.group else {
+                return false;
+            };
+            !ws.floating.iter().any(|other| {
+                other.id != id
+                    && other.group == Some(group)
+                    && rects_share_collinear_seam(target.rect, other.rect)
+            })
+        };
+
+        if should_unbond {
+            self.unbond_floating(id)
+        } else {
+            false
+        }
     }
 
     /// Resizes a floating window's `edge` by `delta_px`, moving any coupled `EdgeBond` neighbors

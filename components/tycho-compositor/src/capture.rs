@@ -171,7 +171,11 @@ impl DmabufHandler for TychoCompositorState {
         notifier: ImportNotifier,
     ) {
         let size = dmabuf.size();
-        if size.w > 0 && size.h > 0 && self.supports_dmabuf_format(dmabuf.format()) {
+        if size.w > 0
+            && size.h > 0
+            && self.supports_dmabuf_format(dmabuf.format())
+            && self.validate_dmabuf_import(&dmabuf)
+        {
             let _ = notifier.successful::<Self>();
         } else {
             notifier.failed();

@@ -709,6 +709,7 @@ impl DrmScanoutTracker {
             && self.pacer.decide_commit() == crate::output_config::CommitDecision::CommitNow
     }
 
+    #[cfg(test)]
     fn next_dispatch_timeout(
         &self,
         needs_redraw: bool,
@@ -718,6 +719,21 @@ impl DrmScanoutTracker {
             std::time::Duration::ZERO
         } else {
             idle_poll
+        }
+    }
+
+    fn next_dispatch_timeout_opt(
+        &self,
+        needs_redraw: bool,
+        has_active_ipc_clients: bool,
+        backoff_poll: std::time::Duration,
+    ) -> Option<std::time::Duration> {
+        if self.can_commit(needs_redraw) && !self.last_render_failed {
+            Some(std::time::Duration::ZERO)
+        } else if self.last_render_failed || has_active_ipc_clients {
+            Some(backoff_poll)
+        } else {
+            None
         }
     }
 
@@ -911,10 +927,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::reexports::rustix::fs::OFlags;
     use smithay::utils::{DeviceFd, Logical, Physical, Rectangle, Size, Transform};
 
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use crate::output_config::arrange_outputs;
     use crate::state::{init_headless_compositor, HeadlessBootstrap};
 
-    const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(16);
+    const BACKOFF_POLL_INTERVAL: Duration = Duration::from_millis(16);
 
     // Validate any configured output profiles up front so invalid scale/connector specs fail fast.
     let _ = arrange_outputs(&config.output_profiles)
@@ -1654,6 +1673,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     bootstrap.state.resize_output(chosen_w, chosen_h, scale);
     let dmabuf_formats = renderer.dmabuf_formats().into_iter().collect();
     let _ = bootstrap.state.init_dmabuf_global(dmabuf_formats);
+    let renderer = Rc::new(RefCell::new(renderer));
+    let renderer_for_dmabuf = Rc::clone(&renderer);
+    bootstrap.state.set_dmabuf_validator(move |dmabuf| {
+        renderer_for_dmabuf
+            .try_borrow_mut()
+            .is_ok_and(|mut r| r.import_dmabuf(dmabuf, None).is_ok())
+    });
     sync_output_refresh(
         &bootstrap.state.output,
         chosen_w,
@@ -1707,7 +1733,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         // `GlowRenderer` -> `EGLDisplay` -> `GbmDevice` -> `DrmDevice`.
         scanout: Option<ActiveScanout>,
         bootstrap: HeadlessBootstrap,
-        renderer: GlowRenderer,
+        renderer: Rc<RefCell<GlowRenderer>>,
         _egl_display: EGLDisplay,
         gbm_device: GbmDevice<DrmDeviceFd>,
         drm: DrmDevice,
@@ -1845,12 +1871,16 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     // Release any existing CRTC surface and flush stale flip events before
                     // allocating the replacement.
                     self.drop_scanout_and_drain_events();
-                    match build_gbm_scanout_surface(
-                        &mut self.drm,
-                        &self.gbm_device,
-                        &self.renderer,
-                        &selected,
-                    ) {
+                    let build_result = {
+                        let renderer = self.renderer.borrow();
+                        build_gbm_scanout_surface(
+                            &mut self.drm,
+                            &self.gbm_device,
+                            &renderer,
+                            &selected,
+                        )
+                    };
+                    match build_result {
                         Ok(new_scanout) => {
                             let (w, h) = selected.candidate.size_px;
                             let refresh_mhz = selected.candidate.refresh_mhz;
@@ -1904,7 +1934,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             let render_age = scanout.buffer_state.on_next_buffer_acquired(age);
 
             let render_damage = {
-                let mut framebuffer = match self.renderer.bind(&mut dmabuf) {
+                let mut renderer = self.renderer.borrow_mut();
+                let mut framebuffer = match renderer.bind(&mut dmabuf) {
                     Ok(fb) => fb,
                     Err(err) => {
                         tracing::error!(error = %err, "failed to bind GBM dmabuf on GlowRenderer");
@@ -1916,7 +1947,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
                 match crate::capture::render_output_or_lock_glow(
                     &mut self.bootstrap.state,
-                    &mut self.renderer,
+                    &mut renderer,
                     &mut framebuffer,
                     render_age,
                     None,
@@ -2253,11 +2284,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     runtime.sync_vrr_and_tearing();
 
     while runtime.bootstrap.state.running {
-        let drm_timeout = runtime
-            .tracker
-            .next_dispatch_timeout(runtime.bootstrap.state.needs_redraw(), IDLE_POLL_INTERVAL);
+        let drm_timeout = runtime.tracker.next_dispatch_timeout_opt(
+            runtime.bootstrap.state.needs_redraw(),
+            runtime.bootstrap.state.has_active_ipc_clients(),
+            BACKOFF_POLL_INTERVAL,
+        );
         drm_loop
-            .dispatch(Some(drm_timeout), &mut runtime)
+            .dispatch(drm_timeout, &mut runtime)
             .map_err(|err| DrmBackendError::EventLoop(err.to_string()))?;
         runtime
             .bootstrap
@@ -2290,7 +2323,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             runtime
                 .bootstrap
                 .state
-                .fulfill_pending_screencopies_glow(&mut runtime.renderer, sc_damaged);
+                .fulfill_pending_screencopies_glow(&mut runtime.renderer.borrow_mut(), sc_damaged);
         }
 
         runtime.bootstrap.state.space.refresh();
@@ -3117,5 +3150,37 @@ mod tests {
         drop(lifecycle);
         assert_eq!(live_count.get(), 0);
         assert_eq!(*dropped_ids.borrow(), vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn drm_scanout_tracker_sleeps_indefinitely_when_idle() {
+        let mut tracker = DrmScanoutTracker::new(120_000, true);
+        let backoff = Duration::from_millis(16);
+
+        assert_eq!(
+            tracker.next_dispatch_timeout_opt(false, false, backoff),
+            None
+        );
+        assert_eq!(
+            tracker.next_dispatch_timeout_opt(false, true, backoff),
+            Some(backoff)
+        );
+        assert_eq!(
+            tracker.next_dispatch_timeout_opt(true, false, backoff),
+            Some(Duration::ZERO)
+        );
+
+        let _ = tracker.on_flip_queued();
+        assert_eq!(
+            tracker.next_dispatch_timeout_opt(true, false, backoff),
+            None
+        );
+
+        tracker.on_vblank();
+        tracker.on_flip_failed();
+        assert_eq!(
+            tracker.next_dispatch_timeout_opt(true, false, backoff),
+            Some(backoff)
+        );
     }
 }

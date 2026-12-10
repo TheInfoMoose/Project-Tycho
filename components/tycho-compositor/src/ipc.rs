@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -345,6 +346,43 @@ impl IpcServer {
     /// Returns the filesystem path of the bound Unix domain socket.
     pub fn socket_path(&self) -> &Path {
         &self.socket_path
+    }
+
+    /// Returns a borrowed file descriptor for the listening Unix domain socket
+    /// suitable for registration with `calloop`.
+    pub fn listener_fd(&self) -> BorrowedFd<'_> {
+        self.listener.as_fd()
+    }
+
+    /// Returns `true` only while at least one connected non-subscriber client
+    /// stream is mid-request (has buffered partial input) or has pending
+    /// outbound response bytes.
+    pub fn has_active_clients(&self) -> bool {
+        self.clients
+            .iter()
+            .any(|client| !client.buf.is_empty() || !client.write_buf.is_empty())
+            || self.subscribers.iter().any(|sub| !sub.write_buf.is_empty())
+    }
+
+    /// Accepts any pending listener connections and returns `true` if there are
+    /// connected clients, pending outbound subscriber frames, or queued
+    /// deferred IPC work to process.
+    pub fn has_pending_activity(&mut self) -> bool {
+        let _ = self.accept_pending();
+        !self.clients.is_empty()
+            || self.subscribers.iter().any(|sub| !sub.write_buf.is_empty())
+            || !self.pending_close_windows.is_empty()
+            || !self.pending_touch_actions.is_empty()
+            || !self.pending_input_reloads.is_empty()
+            || self.focus_window_requested
+            || self.exit_requested
+    }
+
+    pub(crate) fn client_fds(&self) -> Vec<(u64, BorrowedFd<'_>)> {
+        self.clients
+            .iter()
+            .map(|client| (client.id, client.stream.as_fd()))
+            .collect()
     }
 
     /// Returns `true` if a client has issued [`IpcCommand::ExitSession`].
@@ -1142,6 +1180,12 @@ impl IpcServer {
             }
             IpcCommand::ReloadInputConfig { .. } => unreachable!("handled in handle_line"),
         }
+    }
+}
+
+impl AsFd for IpcServer {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.listener.as_fd()
     }
 }
 

@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use calloop::generic::Generic;
-use calloop::{EventLoop, Interest, LoopHandle, Mode as CalloopMode, PostAction};
+use calloop::{
+    EventLoop, Interest, LoopHandle, Mode as CalloopMode, PostAction, RegistrationToken,
+};
+use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::{Format as DrmFormat, Fourcc};
 use smithay::backend::input::{
     Axis, AxisSource, ButtonState, Event as InputEventTrait, InputBackend, KeyState,
@@ -57,7 +60,7 @@ use smithay::wayland::viewporter::ViewporterState;
 #[cfg(feature = "xwayland")]
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use thiserror::Error;
-use tycho_tiler::{Edge, PixelRect, TileId};
+use tycho_tiler::{Edge, PixelRect, SnapMode, TileId};
 
 use crate::capture::ScreencopyManagerState;
 use crate::input::{CompositorAction, CompositorInputConfig, InputRouter, ModifierState, BTN_LEFT};
@@ -283,6 +286,8 @@ pub(crate) fn deduplicate_commits(
         .collect()
 }
 
+type DmabufValidator = Box<dyn FnMut(&Dmabuf) -> bool>;
+
 /// Core `smithay` Wayland compositor state for Project-Tycho.
 ///
 /// Owns protocol globals, damage tracking, seat/input state, `tycho-tiler`
@@ -317,6 +322,7 @@ pub struct TychoCompositorState {
     pub dmabuf_state: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
     dmabuf_formats: HashSet<DrmFormat>,
+    dmabuf_validator: Option<DmabufValidator>,
     pub screencopy_state: ScreencopyManagerState,
     pub tearing_control_state: TearingControlManagerState,
     pub damage_tracker: OutputDamageTracker,
@@ -326,6 +332,8 @@ pub struct TychoCompositorState {
     input_config: CompositorInputConfig,
     pending_libinput_reapply: bool,
     pub ipc_server: Option<IpcServer>,
+    ipc_loop_handle: Option<LoopHandle<'static, Self>>,
+    ipc_client_tokens: HashMap<u64, RegistrationToken>,
     output_display: OutputDisplayState,
     wayland_display: Option<String>,
     pub running: bool,
@@ -496,6 +504,7 @@ impl TychoCompositorState {
             dmabuf_state,
             dmabuf_global: None,
             dmabuf_formats: HashSet::new(),
+            dmabuf_validator: None,
             screencopy_state,
             tearing_control_state,
             damage_tracker,
@@ -505,6 +514,8 @@ impl TychoCompositorState {
             input_config,
             pending_libinput_reapply: true,
             ipc_server,
+            ipc_loop_handle: None,
+            ipc_client_tokens: HashMap::new(),
             output_display: OutputDisplayState::default(),
             wayland_display: None,
             running: true,
@@ -1033,7 +1044,7 @@ impl TychoCompositorState {
         // Apply any secondary tile moves emitted by `WorkspaceSet::map_window` immediately.
         for (moved_id, rect) in deduped_commits {
             if moved_id != tile_id {
-                self.apply_window_rect(moved_id, rect);
+                self.apply_window_rect_no_z_order(moved_id, rect);
             }
         }
 
@@ -1105,9 +1116,21 @@ impl TychoCompositorState {
         }
     }
 
-    /// Applies an instant-snap [`PixelRect`] to a tracked window in [`Space`] and
-    /// sends its updated `xdg_toplevel` configure without animation timers.
-    pub fn apply_window_rect(&mut self, tile_id: TileId, rect: PixelRect) {
+    pub(crate) fn clear_stale_floating_drag(&mut self) {
+        if let Some(drag) = self.floating_drag {
+            let still_active_floating = self.workspaces.window_workspace(drag.tile_id)
+                == Some(self.workspaces.active_workspace())
+                && matches!(
+                    self.workspaces.window_mode(drag.tile_id),
+                    Some(WindowMode::Floating(_))
+                );
+            if !still_active_floating {
+                self.floating_drag = None;
+            }
+        }
+    }
+
+    pub(crate) fn apply_window_rect_no_z_order(&mut self, tile_id: TileId, rect: PixelRect) {
         if let Some(window) = self.tile_to_window.get(&tile_id).cloned() {
             let is_fullscreen = matches!(
                 self.workspaces.window_mode(tile_id),
@@ -1143,11 +1166,19 @@ impl TychoCompositorState {
                     Point::<i32, Logical>::from((rect.x, rect.y)),
                     false,
                 );
-                self.reapply_active_workspace_z_order();
             } else {
                 self.space.unmap_elem(&window);
             }
             self.request_redraw();
+        }
+    }
+
+    /// Applies an instant-snap [`PixelRect`] to a tracked window in [`Space`] and
+    /// sends its updated `xdg_toplevel` configure without animation timers.
+    pub fn apply_window_rect(&mut self, tile_id: TileId, rect: PixelRect) {
+        self.apply_window_rect_no_z_order(tile_id, rect);
+        if self.workspaces.window_workspace(tile_id) == Some(self.workspaces.active_workspace()) {
+            self.reapply_active_workspace_z_order();
         }
     }
 
@@ -1191,7 +1222,10 @@ impl TychoCompositorState {
             .workspaces
             .set_usable_area(usable_x, usable_y, usable_w, usable_h);
         for &(tile_id, _, rect) in &commits {
-            self.apply_window_rect(tile_id, rect);
+            self.apply_window_rect_no_z_order(tile_id, rect);
+        }
+        if !commits.is_empty() {
+            self.reapply_active_workspace_z_order();
         }
         commits
     }
@@ -1219,7 +1253,10 @@ impl TychoCompositorState {
     pub fn arrange_layers_and_resnap(&mut self, output: &Output) -> Vec<(TileId, u32, PixelRect)> {
         let commits = self.arrange_layers_and_collect_commits(output);
         for &(tile_id, _, rect) in &commits {
-            self.apply_window_rect(tile_id, rect);
+            self.apply_window_rect_no_z_order(tile_id, rect);
+        }
+        if !commits.is_empty() {
+            self.reapply_active_workspace_z_order();
         }
         self.refresh_keyboard_focus();
         commits
@@ -1447,9 +1484,7 @@ impl TychoCompositorState {
 
         let active_workspace = self.workspaces.active_workspace();
         let focus_changed = self.workspaces.focused_window() != prev_focused;
-        if active_workspace != prev_workspace {
-            self.floating_drag = None;
-        }
+        self.clear_stale_floating_drag();
         if active_workspace != prev_workspace || focus_changed || !commits.is_empty() {
             self.on_demand_layer_focus = None;
         }
@@ -1466,7 +1501,7 @@ impl TychoCompositorState {
         }
 
         for &(tile_id, _, rect) in &commits {
-            self.apply_window_rect(tile_id, rect);
+            self.apply_window_rect_no_z_order(tile_id, rect);
         }
 
         self.sync_active_workspace_space();
@@ -1921,10 +1956,19 @@ impl TychoCompositorState {
         let mut suppress_client_button = false;
 
         if pressed {
+            self.clear_stale_floating_drag();
+            let popup_grabbed = self
+                .seat
+                .get_pointer()
+                .is_some_and(|pointer| pointer.is_grabbed())
+                && self
+                    .seat
+                    .get_keyboard()
+                    .is_some_and(|keyboard| keyboard.is_grabbed());
             if self.floating_drag.is_some() {
                 suppress_client_button = true;
                 self.suppressed_pointer_buttons.insert(button_code);
-            } else {
+            } else if !popup_grabbed {
                 let pos_tuple = self.input_router.pointer_position();
                 let pos = Point::<f64, Logical>::from(pos_tuple);
                 if let Some((layer_surface, _, interactivity)) =
@@ -1978,10 +2022,15 @@ impl TychoCompositorState {
                 }
             }
         } else {
-            if self.floating_drag.is_some()
-                && (button_code == BTN_LEFT || !self.input_router.is_pointer_dragging())
-            {
-                self.floating_drag = None;
+            if let Some(drag) = self.floating_drag {
+                if button_code == BTN_LEFT || !self.input_router.is_pointer_dragging() {
+                    self.floating_drag = None;
+                    if self.input_router.snap_mode() == SnapMode::MagneticAll {
+                        let _ = self.workspaces.auto_bond_floating(drag.tile_id);
+                    } else {
+                        let _ = self.workspaces.unbond_floating_if_detached(drag.tile_id);
+                    }
+                }
             }
             suppress_client_button = self.suppressed_pointer_buttons.remove(&button_code);
         }
@@ -2132,6 +2181,11 @@ impl TychoCompositorState {
         let snapped = self
             .workspaces
             .snap_floating_drag(tile_id, proposed, threshold_px, mode)?;
+        if mode == SnapMode::MagneticAll {
+            let _ = self.workspaces.auto_bond_floating(tile_id);
+        } else {
+            let _ = self.workspaces.unbond_floating_if_detached(tile_id);
+        }
         self.apply_window_rect(tile_id, snapped);
         self.request_redraw();
         Ok(snapped)
@@ -2150,7 +2204,10 @@ impl TychoCompositorState {
             .workspaces
             .resize_floating_seam(tile_id, edge, delta_px, min_size)?;
         for &(id, _, rect) in &commits {
-            self.apply_window_rect(id, rect);
+            self.apply_window_rect_no_z_order(id, rect);
+        }
+        if !commits.is_empty() {
+            self.reapply_active_workspace_z_order();
         }
         self.request_redraw();
         Ok(commits)
@@ -2204,8 +2261,9 @@ impl TychoCompositorState {
         let layer_commits = self.arrange_layers_and_collect_commits(&output);
 
         for (tile_id, rect) in deduplicate_commits(dim_commits.into_iter().chain(layer_commits)) {
-            self.apply_window_rect(tile_id, rect);
+            self.apply_window_rect_no_z_order(tile_id, rect);
         }
+        self.reapply_active_workspace_z_order();
         if let Some(lock_surface) = self.active_lock_surface() {
             lock_surface.with_pending_state(|state| {
                 state.size = Some((logical_w, logical_h).into());
@@ -2316,6 +2374,101 @@ impl TychoCompositorState {
         self.dmabuf_global.is_some() && self.dmabuf_formats.iter().any(|format| format.code == code)
     }
 
+    /// Installs an optional GPU renderer DMA-BUF import validator invoked by
+    /// `DmabufHandler::dmabuf_imported` before acknowledging client buffers.
+    pub fn set_dmabuf_validator(&mut self, validator: impl FnMut(&Dmabuf) -> bool + 'static) {
+        self.dmabuf_validator = Some(Box::new(validator));
+    }
+
+    pub(crate) fn validate_dmabuf_import(&mut self, dmabuf: &Dmabuf) -> bool {
+        if let Some(validator) = self.dmabuf_validator.as_mut() {
+            validator(dmabuf)
+        } else {
+            true
+        }
+    }
+
+    /// Returns `true` while any IPC client has buffered partial input or pending
+    /// outbound bytes requiring non-blocking flushing.
+    pub fn has_active_ipc_clients(&self) -> bool {
+        self.ipc_server
+            .as_ref()
+            .is_some_and(IpcServer::has_active_clients)
+    }
+
+    /// Registers the [`IpcServer`] listening socket FD (and dynamically tracks
+    /// accepted client FDs) with `loop_handle` so idle event loops sleep
+    /// without periodic IPC polling.
+    pub fn attach_ipc_event_source(
+        &mut self,
+        loop_handle: LoopHandle<'static, Self>,
+    ) -> Result<(), CompositorInitError> {
+        let Some(ipc) = self.ipc_server.as_ref() else {
+            return Ok(());
+        };
+        let listener_fd = ipc
+            .listener_fd()
+            .try_clone_to_owned()
+            .map_err(|err| CompositorInitError::EventSource(err.to_string()))?;
+        loop_handle
+            .insert_source(
+                Generic::new(listener_fd, Interest::READ, CalloopMode::Level),
+                |_, _, state| {
+                    state.poll_ipc();
+                    Ok(PostAction::Continue)
+                },
+            )
+            .map_err(|err| CompositorInitError::EventSource(err.to_string()))?;
+        self.ipc_loop_handle = Some(loop_handle);
+        self.sync_ipc_client_sources();
+        Ok(())
+    }
+
+    fn sync_ipc_client_sources(&mut self) {
+        let Some(loop_handle) = self.ipc_loop_handle.clone() else {
+            return;
+        };
+        let active_fds: Vec<(u64, Result<std::os::fd::OwnedFd, std::io::Error>)> =
+            match self.ipc_server.as_ref() {
+                Some(ipc) => ipc
+                    .client_fds()
+                    .into_iter()
+                    .map(|(id, fd)| (id, fd.try_clone_to_owned()))
+                    .collect(),
+                None => Vec::new(),
+            };
+
+        let active_ids: HashSet<u64> = active_fds.iter().map(|(id, _)| *id).collect();
+        let stale_ids: Vec<u64> = self
+            .ipc_client_tokens
+            .keys()
+            .copied()
+            .filter(|id| !active_ids.contains(id))
+            .collect();
+        for stale_id in stale_ids {
+            if let Some(token) = self.ipc_client_tokens.remove(&stale_id) {
+                loop_handle.remove(token);
+            }
+        }
+
+        for (client_id, owned_fd_res) in active_fds {
+            if self.ipc_client_tokens.contains_key(&client_id) {
+                continue;
+            }
+            if let Ok(owned_fd) = owned_fd_res {
+                if let Ok(token) = loop_handle.insert_source(
+                    Generic::new(owned_fd, Interest::READ, CalloopMode::Level),
+                    |_, _, state| {
+                        state.poll_ipc();
+                        Ok(PostAction::Continue)
+                    },
+                ) {
+                    self.ipc_client_tokens.insert(client_id, token);
+                }
+            }
+        }
+    }
+
     /// Returns `true` when at least one immediate (non-damage-gated)
     /// `zwlr_screencopy_frame_v1` capture is queued.
     pub fn has_immediate_screencopy(&self) -> bool {
@@ -2348,6 +2501,18 @@ impl TychoCompositorState {
             return;
         };
 
+        let prev_tearing_active = self.output_display.tearing_active;
+        let pre_poll_tearing_active = self.should_tear_next_frame(
+            self.output_display.allow_tearing,
+            self.output_display.tearing_supported,
+        );
+        let tearing_changed_pre_poll = pre_poll_tearing_active != prev_tearing_active;
+        if !ipc.has_pending_activity() && !tearing_changed_pre_poll {
+            self.ipc_server = Some(ipc);
+            self.sync_ipc_client_sources();
+            return;
+        }
+
         let prev_workspace = self.workspaces.active_workspace();
         let prev_focused = self.workspaces.focused_window();
         let before_windows: Vec<_> = self
@@ -2364,13 +2529,7 @@ impl TychoCompositorState {
             })
             .collect();
 
-        let prev_tearing_active = self.output_display.tearing_active;
-        let pre_poll_tearing_active = self.should_tear_next_frame(
-            self.output_display.allow_tearing,
-            self.output_display.tearing_supported,
-        );
         self.output_display.tearing_active = pre_poll_tearing_active;
-        let tearing_changed_pre_poll = pre_poll_tearing_active != prev_tearing_active;
         let mods = self.input_router.modifiers();
         ipc.sync_runtime_flags(mods.caps_lock, mods.num_lock, self.is_session_locked());
         ipc.sync_output_hardware_state(
@@ -2435,6 +2594,7 @@ impl TychoCompositorState {
         let close_windows = ipc.take_pending_close_windows();
         let touch_actions = ipc.take_pending_touch_actions();
         self.ipc_server = Some(ipc);
+        self.sync_ipc_client_sources();
         if display_policy_changed || tearing_active_changed {
             self.request_redraw();
         }
@@ -2446,7 +2606,7 @@ impl TychoCompositorState {
             let current_mode = self.workspaces.window_mode(tile_id);
             if current_ws != prev_ws || current_rect != prev_rect || current_mode != prev_mode {
                 if let Some(rect) = current_rect {
-                    self.apply_window_rect(tile_id, rect);
+                    self.apply_window_rect_no_z_order(tile_id, rect);
                     geometry_changed = true;
                 }
             }
@@ -2455,9 +2615,7 @@ impl TychoCompositorState {
         let workspace_changed = self.workspaces.active_workspace() != prev_workspace;
         let focus_changed = self.workspaces.focused_window() != prev_focused;
 
-        if workspace_changed {
-            self.floating_drag = None;
-        }
+        self.clear_stale_floating_drag();
         if workspace_changed || focus_changed || focus_requested || geometry_changed {
             self.on_demand_layer_focus = None;
         }
@@ -2543,6 +2701,7 @@ pub fn init_headless_compositor(
     let ipc_server = IpcServer::bind(&ipc_socket_path)?;
     let mut state = TychoCompositorState::new(display_handle, width, height, Some(ipc_server));
     state.attach_idle_notifier(event_loop.handle());
+    state.attach_ipc_event_source(event_loop.handle())?;
 
     let listening_socket = ListeningSocketSource::new_auto()?;
     let wayland_socket_name = listening_socket
@@ -8444,6 +8603,890 @@ mod tests {
         assert!(
             client.repeat_infos.is_empty(),
             "failed ReloadInputConfig must not emit bogus RepeatInfo events"
+        );
+
+        drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toggle_floating_clears_stale_floating_drag_and_wasd_resizes_bonded_floating_seam() {
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use smithay::backend::input::ButtonState;
+        use tycho_tiler::Direction;
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
+            wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        #[derive(Default)]
+        struct DragTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            button_events: Vec<(u32, wl_pointer::ButtonState)>,
+            sync_done: Arc<AtomicBool>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for DragTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(7), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for DragTestClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for DragTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Button {
+                    button,
+                    state: WEnum::Value(btn_state),
+                    ..
+                } = event
+                {
+                    state.button_events.push((button, btn_state));
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, ()> for DragTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    state.sync_done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_surface::WlSurface, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm::WlShm, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_buffer::WlBuffer, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_surface::XdgSurface, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for DragTestClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                _: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<DragTestClient>,
+            client: &mut DragTestClient,
+        ) {
+            client.sync_done.store(false, Ordering::Release);
+            let _cb = conn.display().sync(&queue.handle(), ());
+            for _ in 0..200 {
+                let _ = conn.flush();
+                let _ = display.dispatch_clients(state);
+                let _ = display.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = queue.dispatch_pending(client);
+                if client.sync_done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("stale-drag-and-bonded-resize");
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert client");
+
+        let conn = Connection::from_socket(client_stream).expect("Connection::from_socket");
+        let mut queue: EventQueue<DragTestClient> = conn.new_event_queue();
+        let qh = queue.handle();
+        let mut client = DragTestClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let compositor = client.compositor.as_ref().expect("wl_compositor");
+        let shm = client.shm.as_ref().expect("wl_shm");
+        let wm_base = client.wm_base.as_ref().expect("xdg_wm_base");
+
+        // Create SHM buffer (400x300) so the window has a real hit-testable bbox.
+        let shm_path = dir.join("buf.shm");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("open shm file");
+        let buf_w = 400i32;
+        let buf_h = 300i32;
+        let stride = buf_w * 4;
+        let size = (stride * buf_h) as u64;
+        shm_file.set_len(size).expect("set shm len");
+        let pool = shm.create_pool(shm_file.as_fd(), size as i32, &qh, ());
+        let buffer = pool.create_buffer(0, buf_w, buf_h, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        let surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
+        let _toplevel = xdg_surface.get_toplevel(&qh, ());
+        surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let tile1 = state
+            .workspaces
+            .focused_window()
+            .expect("mapped window should be focused");
+
+        // Float the window and position it at (100, 100, 400, 300).
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        let rect1 = PixelRect {
+            x: 100,
+            y: 100,
+            width: 400,
+            height: 300,
+        };
+        let _ = state.workspaces.set_floating_rect(tile1, rect1);
+        state.apply_window_rect(tile1, rect1);
+
+        // Move pointer inside the floating window and start Meta + BTN_LEFT drag.
+        state.handle_pointer_motion_logical((200.0, 200.0), 1);
+        let _ = state.input_router.update_modifiers(ModifierState {
+            logo: true,
+            ..ModifierState::default()
+        });
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 2);
+        assert!(
+            state.floating_drag.is_some(),
+            "Meta + BTN_LEFT on floating window must start floating_drag"
+        );
+
+        // Toggle to tiled before button release -> stale floating_drag must clear!
+        let _ = state.apply_action(CompositorAction::ToggleFloating);
+        assert!(
+            state.floating_drag.is_none(),
+            "ToggleFloating must clear stale floating_drag"
+        );
+
+        // Release Meta and BTN_LEFT, then send a normal click inside the tiled window.
+        let _ = state
+            .input_router
+            .update_modifiers(ModifierState::default());
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 3);
+        client.button_events.clear();
+
+        state.handle_pointer_motion_logical((150.0, 150.0), 4);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 5);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 6);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            client
+                .button_events
+                .contains(&(BTN_LEFT, wl_pointer::ButtonState::Pressed)),
+            "subsequent click after stale drag cleanup must reach client; got {:?}",
+            client.button_events
+        );
+
+        // Part 2: Float two side-by-side windows, snap/bond in MagneticAll, and resize via ResizeEdge.
+        let left_id = state.allocate_tile_id();
+        let right_id = state.allocate_tile_id();
+        let _ = state.workspaces.map_window(left_id, "app.left", None);
+        let _ = state.workspaces.map_window(right_id, "app.right", None);
+        let _ = state.workspaces.toggle_floating(left_id);
+        let _ = state.workspaces.toggle_floating(right_id);
+
+        let left_init = PixelRect {
+            x: 100,
+            y: 100,
+            width: 400,
+            height: 300,
+        };
+        let right_init = PixelRect {
+            x: 600,
+            y: 100,
+            width: 400,
+            height: 300,
+        };
+        let _ = state.workspaces.set_floating_rect(left_id, left_init);
+        let _ = state.workspaces.set_floating_rect(right_id, right_init);
+
+        // Hold Sticky modifier (`Meta + Shift`) to enter `SnapMode::MagneticAll`.
+        let _ = state.input_router.update_modifiers(ModifierState {
+            logo: true,
+            shift: true,
+            ..ModifierState::default()
+        });
+        assert_eq!(
+            state.input_router.snap_mode(),
+            SnapMode::MagneticAll,
+            "holding sticky modifier must select SnapMode::MagneticAll"
+        );
+
+        // Drag right window within 16px threshold of left window's right edge (x = 500) -> snaps to x=500 and auto-bonds!
+        let snapped_right = state
+            .drag_floating_window(
+                right_id,
+                PixelRect {
+                    x: 508,
+                    y: 100,
+                    width: 400,
+                    height: 300,
+                },
+                16,
+            )
+            .expect("drag_floating_window should succeed");
+        assert_eq!(
+            snapped_right.x, 500,
+            "right window should snap flush to left window right edge (x=500)"
+        );
+
+        // Focus left window and dispatch Meta+WASD+Arrow equivalent: ResizeEdge(Edge::Right, Direction::Right).
+        assert!(state.workspaces.focus_window(left_id));
+        let commits =
+            state.apply_action(CompositorAction::ResizeEdge(Edge::Right, Direction::Right));
+        assert_eq!(
+            commits.len(),
+            2,
+            "bonded floating seam resize must commit both windows atomically; got {commits:?}"
+        );
+
+        let left_after = state
+            .workspaces
+            .window_rect(left_id)
+            .expect("left window rect");
+        let right_after = state
+            .workspaces
+            .window_rect(right_id)
+            .expect("right window rect");
+
+        assert_eq!(left_after.width, left_init.width + 64);
+        assert_eq!(right_after.x, 500 + 64);
+        assert_eq!(right_after.width, right_init.width - 64);
+        assert_eq!(
+            left_after.x + left_after.width as i32,
+            right_after.x,
+            "bonded floating seam must maintain zero gap and zero overlap"
+        );
+
+        // Drag right window away in SnapMode::Free -> breaks stale bond.
+        let _ = state
+            .input_router
+            .update_modifiers(ModifierState::default());
+        assert_eq!(state.input_router.snap_mode(), SnapMode::Free);
+        let _ = state
+            .drag_floating_window(
+                right_id,
+                PixelRect {
+                    x: 800,
+                    y: 100,
+                    width: right_after.width,
+                    height: right_after.height,
+                },
+                16,
+            )
+            .expect("free drag should succeed");
+        let _ = state.apply_action(CompositorAction::ResizeEdge(Edge::Right, Direction::Right));
+        let right_after_unbonded = state
+            .workspaces
+            .window_rect(right_id)
+            .expect("right window rect after unbond");
+        assert_eq!(
+            right_after_unbonded.x, 800,
+            "detached floating window must no longer move when former neighbor resizes"
+        );
+
+        drop(buffer);
+        drop(pool);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xdg_popup_grab_and_event_driven_ipc_wakeup_without_polling() {
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use smithay::backend::input::ButtonState;
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
+            wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+        use wayland_protocols::xdg::shell::client::{
+            xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+        };
+
+        use crate::ipc::{send_ipc_request, IpcCommand, IpcRequest};
+
+        #[derive(Default)]
+        struct PopupTestClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            last_button_serial: Option<u32>,
+            popup_done_received: bool,
+            sync_done: Arc<AtomicBool>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for PopupTestClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(7), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_seat::WlSeat, ()> for PopupTestClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_pointer::WlPointer, ()> for PopupTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Button {
+                    serial,
+                    state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                    ..
+                } = event
+                {
+                    state.last_button_serial = Some(serial);
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, ()> for PopupTestClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    state.sync_done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_surface::WlSurface, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm::WlShm, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_buffer::WlBuffer, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_positioner::XdgPositioner, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_positioner::XdgPositioner,
+                _: xdg_positioner::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_surface::XdgSurface, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for PopupTestClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                _: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_popup::XdgPopup, ()> for PopupTestClient {
+            fn event(
+                state: &mut Self,
+                _: &xdg_popup::XdgPopup,
+                event: xdg_popup::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, xdg_popup::Event::PopupDone) {
+                    state.popup_done_received = true;
+                }
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<PopupTestClient>,
+            client: &mut PopupTestClient,
+        ) {
+            client.sync_done.store(false, Ordering::Release);
+            let _cb = conn.display().sync(&queue.handle(), ());
+            for _ in 0..200 {
+                let _ = conn.flush();
+                let _ = display.dispatch_clients(state);
+                let _ = display.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = queue.dispatch_pending(client);
+                if client.sync_done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip did not complete");
+        }
+
+        // Part A: xdg_popup.grab succeeds without protocol error and dismisses on outside click.
+        let dir = unique_temp_dir("popup-grab-and-ipc-wakeup");
+        let (server_stream, client_stream) =
+            UnixStream::pair().expect("failed to create UnixStream pair");
+        client_stream
+            .set_nonblocking(true)
+            .expect("failed to set nonblocking");
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+        display
+            .handle()
+            .insert_client(server_stream, Arc::new(ClientState::default()))
+            .expect("failed to insert client");
+
+        let conn = Connection::from_socket(client_stream).expect("Connection::from_socket");
+        let mut queue: EventQueue<PopupTestClient> = conn.new_event_queue();
+        let qh = queue.handle();
+        let mut client = PopupTestClient::default();
+
+        let _registry = conn.display().get_registry(&qh, ());
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor");
+        let shm = client.shm.clone().expect("wl_shm");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base");
+        let seat = client.seat.clone().expect("wl_seat");
+
+        let shm_path = dir.join("popup-buf.shm");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("open shm file");
+        let stride = 400 * 4;
+        let size = (stride * 300) as u64;
+        shm_file.set_len(size).expect("set shm len");
+        let pool = shm.create_pool(shm_file.as_fd(), size as i32, &qh, ());
+        let buffer = pool.create_buffer(0, 400, 300, stride, wl_shm::Format::Argb8888, &qh, ());
+
+        let parent_surface = compositor.create_surface(&qh, ());
+        let parent_xdg = wm_base.get_xdg_surface(&parent_surface, &qh, ());
+        let _parent_toplevel = parent_xdg.get_toplevel(&qh, ());
+        parent_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        parent_surface.attach(Some(&buffer), 0, 0);
+        parent_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        // Click inside the parent toplevel to acquire a valid pointer button serial.
+        state.handle_pointer_motion_logical((100.0, 100.0), 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 12);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let serial = client
+            .last_button_serial
+            .expect("client should receive button serial");
+
+        // Create and grab an xdg_popup positioned at (20, 20, 120, 80) relative to parent.
+        let positioner = wm_base.create_positioner(&qh, ());
+        positioner.set_size(120, 80);
+        positioner.set_anchor_rect(20, 20, 1, 1);
+        let popup_surface = compositor.create_surface(&qh, ());
+        let popup_xdg = wm_base.get_xdg_surface(&popup_surface, &qh, ());
+        let popup = popup_xdg.get_popup(Some(&parent_xdg), &positioner, &qh, ());
+        popup.grab(&seat, serial);
+        popup_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            conn.protocol_error().is_none(),
+            "xdg_popup.grab must not raise a protocol error: {:?}",
+            conn.protocol_error()
+        );
+        assert!(
+            state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "xdg_popup.grab must install a pointer grab on the seat"
+        );
+
+        // Click outside the popup (at 1800, 900) -> popup must dismiss cleanly via popup_done.
+        state.handle_pointer_motion_logical((1800.0, 900.0), 20);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 21);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 22);
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(
+            client.popup_done_received,
+            "outside click must dismiss grabbed xdg_popup via popup_done"
+        );
+        assert!(
+            !state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "pointer grab must be released after popup dismissal"
+        );
+
+        drop(popup);
+        drop(buffer);
+        drop(pool);
+
+        // Part B: HeadlessBootstrap event loop wakes immediately (< 250 ms) on IPC Ping
+        // via the registered calloop IPC FD source without any external poll_ipc() timer loop.
+        let _env_guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
+        let ipc_path = dir.join("event-driven-ipc.sock");
+        let bootstrap_res = init_headless_compositor(1920, 1080, ipc_path.clone());
+
+        match prev_runtime_dir {
+            Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+
+        let mut bootstrap = bootstrap_res.expect("init_headless_compositor should succeed");
+
+        let client_ipc_path = ipc_path.clone();
+        let client_handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            send_ipc_request(
+                &client_ipc_path,
+                &IpcRequest {
+                    version: IPC_PROTOCOL_VERSION,
+                    command: IpcCommand::Ping,
+                },
+            )
+        });
+
+        let started = Instant::now();
+        while !client_handle.is_finished() && started.elapsed() < Duration::from_secs(2) {
+            bootstrap
+                .event_loop
+                .dispatch(Some(Duration::from_secs(2)), &mut bootstrap.state)
+                .expect("event_loop.dispatch should succeed");
+        }
+        let elapsed = started.elapsed();
+
+        let response = client_handle
+            .join()
+            .expect("IPC client thread must not panic")
+            .expect("IPC Ping request must succeed");
+        assert_eq!(
+            response,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Pong,
+            },
+            "event-driven calloop IPC FD source must fulfill IpcCommand::Ping with Pong"
+        );
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "event-driven IPC wakeup must complete in < 250 ms (took {elapsed:?})"
         );
 
         drop(bootstrap);
