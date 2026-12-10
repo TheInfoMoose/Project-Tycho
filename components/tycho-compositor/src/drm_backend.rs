@@ -7,7 +7,7 @@ use crate::output_config::{
     arrange_outputs, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode,
     VrrSupportState,
 };
-#[cfg(feature = "drm-kms")]
+#[cfg(any(feature = "drm-kms", test))]
 use crate::output_power::OutputPowerMode;
 use crate::state::CompositorInitError;
 #[cfg(feature = "drm-kms")]
@@ -840,6 +840,34 @@ impl DrmScanoutTracker {
         }
     }
 
+    const fn has_pending_vblank(&self) -> bool {
+        self.pacer.pending_vblank()
+    }
+
+    fn next_dispatch_timeout_for_power(
+        &self,
+        applied_power_mode: OutputPowerMode,
+        target_power_mode: OutputPowerMode,
+        dirty_or_redraw: bool,
+        dpms_off_retry_pending: bool,
+        has_active_ipc_clients: bool,
+        backoff_poll: std::time::Duration,
+    ) -> Option<std::time::Duration> {
+        let dpms_retry = self.session_active
+            && !self.has_pending_vblank()
+            && (dpms_off_retry_pending
+                || (target_power_mode == OutputPowerMode::Off
+                    && applied_power_mode == OutputPowerMode::On));
+        let scanout_needs_redraw = applied_power_mode == OutputPowerMode::On
+            && target_power_mode == OutputPowerMode::On
+            && dirty_or_redraw;
+        self.next_dispatch_timeout_opt(
+            scanout_needs_redraw,
+            has_active_ipc_clients || dpms_retry,
+            backoff_poll,
+        )
+    }
+
     fn on_flip_queued(&mut self) -> u64 {
         self.last_render_failed = false;
         self.pacer.mark_commit_scheduled()
@@ -923,6 +951,93 @@ impl DrmScanoutTracker {
             None
         }
     }
+}
+
+/// Outcome of attempting to transition an active DRM scanout from `OutputPowerMode::On`
+/// to `OutputPowerMode::Off` via `DrmSurface::clear()`.
+#[cfg(any(feature = "drm-kms", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DpmsOffOutcome<E> {
+    /// A page-flip is still in flight; defer `DrmSurface::clear()` until VBlank settles.
+    DeferredPendingVBlank,
+    /// `DrmSurface::clear()` succeeded and the scanout is now DPMS-Off.
+    Applied,
+    /// `DrmSurface::clear()` failed; keep `applied_power_mode = OutputPowerMode::On`
+    /// and schedule a backoff retry.
+    RetryPending(E),
+}
+
+/// Mutable scanout power/lock fields updated by DPMS-Off transitions and VT-switch resets.
+#[cfg(any(feature = "drm-kms", test))]
+struct DpmsOffState<'a> {
+    applied_power_mode: &'a mut OutputPowerMode,
+    needs_dpms_restore_commit: &'a mut bool,
+    dirty: &'a mut bool,
+    locked_frame_queued: &'a mut bool,
+    dpms_off_retry_pending: &'a mut bool,
+}
+
+/// Applies an `OutputPowerMode::On -> OutputPowerMode::Off` transition via `clear_surface`:
+/// - Defers without calling `clear_surface` while a page-flip VBlank is in flight.
+/// - On `Ok(())`, marks the scanout DPMS-Off and clears any pending retry flag without
+///   fabricating VBlank completion.
+/// - On `Err(err)`, keeps `applied_power_mode = OutputPowerMode::On` and marks a DPMS-Off
+///   retry pending so subsequent wakeups retry `clear_surface`.
+#[cfg(any(feature = "drm-kms", test))]
+fn try_apply_dpms_off_clear<E>(
+    state: DpmsOffState<'_>,
+    tracker: &DrmScanoutTracker,
+    clear_surface: impl FnOnce() -> Result<(), E>,
+) -> DpmsOffOutcome<E> {
+    if tracker.has_pending_vblank() {
+        return DpmsOffOutcome::DeferredPendingVBlank;
+    }
+    match clear_surface() {
+        Ok(()) => {
+            *state.applied_power_mode = OutputPowerMode::Off;
+            *state.needs_dpms_restore_commit = true;
+            *state.dirty = false;
+            *state.locked_frame_queued = false;
+            *state.dpms_off_retry_pending = false;
+            DpmsOffOutcome::Applied
+        }
+        Err(err) => {
+            *state.applied_power_mode = OutputPowerMode::On;
+            *state.dpms_off_retry_pending = true;
+            DpmsOffOutcome::RetryPending(err)
+        }
+    }
+}
+
+/// Resets per-scanout DPMS and session-lock tracking after VT-switch activation so the
+/// subsequent `sync_output_power()` pass re-applies `DrmSurface::clear()` for any panel
+/// whose target power mode remains `OutputPowerMode::Off`.
+#[cfg(any(feature = "drm-kms", test))]
+fn reset_dpms_state_after_vt_switch(state: DpmsOffState<'_>) {
+    *state.applied_power_mode = OutputPowerMode::On;
+    *state.needs_dpms_restore_commit = true;
+    *state.dirty = true;
+    *state.locked_frame_queued = false;
+    *state.dpms_off_retry_pending = false;
+}
+
+/// Returns `true` when the DRM backend may confirm a pending `ext_session_lock_v1.locked`
+/// event: the session must be active, and every active scanout must either be DPMS-Off or
+/// have already queued a locked blackout/lock-surface frame (vacuously `true` when zero
+/// outputs are connected).
+#[cfg(any(feature = "drm-kms", test))]
+fn drm_can_confirm_session_lock(
+    session_active: bool,
+    scanout_states: &[(OutputPowerMode, bool)],
+) -> bool {
+    if !session_active {
+        return false;
+    }
+    scanout_states
+        .iter()
+        .all(|&(applied_power_mode, locked_frame_queued)| {
+            applied_power_mode == OutputPowerMode::Off || locked_frame_queued
+        })
 }
 
 /// Selects a compatible CRTC for a connector, preferring its current CRTC when uncontested,
@@ -1794,6 +1909,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         last_attempted_vrr: Option<bool>,
         applied_power_mode: OutputPowerMode,
         needs_dpms_restore_commit: bool,
+        locked_frame_queued: bool,
+        dpms_off_retry_pending: bool,
     }
 
     impl VtSwitchSurfaceReset for ActiveScanout {
@@ -1876,6 +1993,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             last_attempted_vrr: None,
             applied_power_mode: OutputPowerMode::On,
             needs_dpms_restore_commit: false,
+            locked_frame_queued: false,
+            dpms_off_retry_pending: false,
         })
     }
 
@@ -1998,9 +2117,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 let mut slot = Some(scanout);
                 if try_reset_scanout_after_vt_switch(&mut slot) {
                     if let Some(mut active) = slot {
-                        active.dirty = true;
-                        active.applied_power_mode = OutputPowerMode::On;
-                        active.needs_dpms_restore_commit = true;
+                        reset_dpms_state_after_vt_switch(DpmsOffState {
+                            applied_power_mode: &mut active.applied_power_mode,
+                            needs_dpms_restore_commit: &mut active.needs_dpms_restore_commit,
+                            dirty: &mut active.dirty,
+                            locked_frame_queued: &mut active.locked_frame_queued,
+                            dpms_off_retry_pending: &mut active.dpms_off_retry_pending,
+                        });
                         kept_scanouts.push(active);
                     }
                 } else {
@@ -2051,10 +2174,16 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
             let mut timeout: Option<Duration> = None;
             for scanout in &self.scanouts {
-                let scanout_needs_redraw = scanout.applied_power_mode == OutputPowerMode::On
-                    && (scanout.dirty || needs_redraw);
-                match scanout.tracker.next_dispatch_timeout_opt(
-                    scanout_needs_redraw,
+                let target_power = self
+                    .bootstrap
+                    .state
+                    .output_power_mode(&scanout.connector_name)
+                    .unwrap_or(OutputPowerMode::On);
+                match scanout.tracker.next_dispatch_timeout_for_power(
+                    scanout.applied_power_mode,
+                    target_power,
+                    scanout.dirty || needs_redraw,
+                    scanout.dpms_off_retry_pending,
                     has_ipc,
                     backoff_poll,
                 ) {
@@ -2079,31 +2208,37 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     .unwrap_or(OutputPowerMode::On);
                 match (scanout.applied_power_mode, target_mode) {
                     (OutputPowerMode::On, OutputPowerMode::Off) => {
-                        match scanout.gbm_surface.surface().clear() {
-                            Ok(()) => {
-                                scanout.applied_power_mode = OutputPowerMode::Off;
-                                scanout.needs_dpms_restore_commit = true;
-                                scanout.dirty = false;
-                                let _ = scanout.gbm_surface.frame_submitted();
-                                scanout.tracker.on_vblank();
-                            }
-                            Err(DrmError::DeviceInactive) => {
+                        let outcome = try_apply_dpms_off_clear(
+                            DpmsOffState {
+                                applied_power_mode: &mut scanout.applied_power_mode,
+                                needs_dpms_restore_commit: &mut scanout.needs_dpms_restore_commit,
+                                dirty: &mut scanout.dirty,
+                                locked_frame_queued: &mut scanout.locked_frame_queued,
+                                dpms_off_retry_pending: &mut scanout.dpms_off_retry_pending,
+                            },
+                            &scanout.tracker,
+                            || scanout.gbm_surface.surface().clear(),
+                        );
+                        match outcome {
+                            DpmsOffOutcome::DeferredPendingVBlank => {
                                 tracing::debug!(
                                     connector = %scanout.connector_name,
-                                    "deferring DPMS clear while DRM device is inactive"
+                                    "deferring DPMS clear until in-flight page-flip VBlank settles"
                                 );
                             }
-                            Err(err) => {
+                            DpmsOffOutcome::Applied => {}
+                            DpmsOffOutcome::RetryPending(DrmError::DeviceInactive) => {
+                                tracing::debug!(
+                                    connector = %scanout.connector_name,
+                                    "deferring DPMS clear while DRM device is inactive; will retry"
+                                );
+                            }
+                            DpmsOffOutcome::RetryPending(err) => {
                                 tracing::warn!(
                                     connector = %scanout.connector_name,
                                     error = %err,
-                                    "failed to clear DRM surface for DPMS off; suppressing scanout flips"
+                                    "failed to clear DRM surface for DPMS off; keeping power mode On and scheduling retry"
                                 );
-                                scanout.applied_power_mode = OutputPowerMode::Off;
-                                scanout.needs_dpms_restore_commit = true;
-                                scanout.dirty = false;
-                                let _ = scanout.gbm_surface.frame_submitted();
-                                scanout.tracker.on_vblank();
                             }
                         }
                     }
@@ -2111,10 +2246,15 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         scanout.applied_power_mode = OutputPowerMode::On;
                         scanout.needs_dpms_restore_commit = true;
                         scanout.dirty = true;
+                        scanout.locked_frame_queued = false;
+                        scanout.dpms_off_retry_pending = false;
                         scanout.gbm_surface.reset_async_rejection();
                         any_restored = true;
                     }
-                    _ => {}
+                    (OutputPowerMode::On, OutputPowerMode::On) => {
+                        scanout.dpms_off_retry_pending = false;
+                    }
+                    (OutputPowerMode::Off, OutputPowerMode::Off) => {}
                 }
             }
             if any_restored {
@@ -2298,7 +2438,15 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                     reset_active.tracker.on_scanout_reconfigured(Some(
                                         selected.resolved.refresh_mhz,
                                     ));
-                                    reset_active.dirty = true;
+                                    reset_dpms_state_after_vt_switch(DpmsOffState {
+                                        applied_power_mode: &mut reset_active.applied_power_mode,
+                                        needs_dpms_restore_commit: &mut reset_active
+                                            .needs_dpms_restore_commit,
+                                        dirty: &mut reset_active.dirty,
+                                        locked_frame_queued: &mut reset_active.locked_frame_queued,
+                                        dpms_off_retry_pending: &mut reset_active
+                                            .dpms_off_retry_pending,
+                                    });
                                     reset_active
                                 })
                             } else {
@@ -2386,6 +2534,12 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
         fn render_and_queue_flips(&mut self) -> bool {
             self.propagate_redraw_dirty();
+
+            if !self.bootstrap.state.is_session_locked() {
+                for scanout in &mut self.scanouts {
+                    scanout.locked_frame_queued = false;
+                }
+            }
 
             let mut any_flip_damaged = false;
             let mut need_reconfigure = false;
@@ -2515,7 +2669,9 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                             );
                         }
                         let _ = self.scanouts[idx].tracker.on_flip_queued();
-                        let _ = self.bootstrap.state.confirm_pending_session_lock();
+                        if self.bootstrap.state.is_session_locked() {
+                            self.scanouts[idx].locked_frame_queued = true;
+                        }
 
                         let elapsed = self.bootstrap.state.start_time.elapsed();
                         let used_async_flip = outcome.mode_used == FlipMode::Async;
@@ -2619,6 +2775,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
             if need_reconfigure {
                 self.reconfigure_scanout(ReconfigureReason::FailedCommitRecovery);
+            }
+
+            if self.bootstrap.state.is_session_locked() {
+                let scanout_states: Vec<(OutputPowerMode, bool)> = self
+                    .scanouts
+                    .iter()
+                    .map(|scanout| (scanout.applied_power_mode, scanout.locked_frame_queued))
+                    .collect();
+                if drm_can_confirm_session_lock(self.session_active, &scanout_states) {
+                    let _ = self.bootstrap.state.confirm_pending_session_lock();
+                }
             }
 
             any_flip_damaged
@@ -3962,5 +4129,203 @@ mod tests {
         let empty = plan_drm_outputs_for_connectors(&[], &profiles)
             .expect("empty connected list must return empty Vec");
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn drm_dpms_off_defers_while_flip_pending_retries_after_clear_error_and_reapplies_on_vt_reset()
+    {
+        let backoff = Duration::from_millis(16);
+        let mut tracker = DrmScanoutTracker::new(120_000, true);
+        let mut applied_power_mode = OutputPowerMode::On;
+        let mut needs_dpms_restore_commit = false;
+        let mut dirty = true;
+        let mut locked_frame_queued = true;
+        let mut dpms_off_retry_pending = false;
+
+        // (a) In-flight page-flip (`pending_vblank == true`): defer `clear()` without calling it
+        // and retain `OutputPowerMode::On` while waiting on kernel VBlank (no busy-spin).
+        let _ = tracker.on_flip_queued();
+        assert!(tracker.has_pending_vblank());
+        let mut clear_calls = 0usize;
+        let deferred = try_apply_dpms_off_clear(
+            DpmsOffState {
+                applied_power_mode: &mut applied_power_mode,
+                needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+                dirty: &mut dirty,
+                locked_frame_queued: &mut locked_frame_queued,
+                dpms_off_retry_pending: &mut dpms_off_retry_pending,
+            },
+            &tracker,
+            || -> Result<(), &'static str> {
+                clear_calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(deferred, DpmsOffOutcome::DeferredPendingVBlank);
+        assert_eq!(clear_calls, 0);
+        assert_eq!(applied_power_mode, OutputPowerMode::On);
+        assert!(!needs_dpms_restore_commit);
+        assert!(!dpms_off_retry_pending);
+        assert!(tracker.has_pending_vblank());
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                applied_power_mode,
+                OutputPowerMode::Off,
+                dirty,
+                dpms_off_retry_pending,
+                false,
+                backoff,
+            ),
+            None
+        );
+
+        // (b) VBlank settles (`pending_vblank == false`), `clear()` returns `Err`:
+        // retain `OutputPowerMode::On`, request `Some(backoff)` retry wakeup (not `None` or
+        // `Duration::ZERO`), and do not fabricate VBlank completion.
+        tracker.on_vblank();
+        assert!(!tracker.has_pending_vblank());
+        let err_outcome = try_apply_dpms_off_clear(
+            DpmsOffState {
+                applied_power_mode: &mut applied_power_mode,
+                needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+                dirty: &mut dirty,
+                locked_frame_queued: &mut locked_frame_queued,
+                dpms_off_retry_pending: &mut dpms_off_retry_pending,
+            },
+            &tracker,
+            || -> Result<(), &'static str> {
+                clear_calls += 1;
+                Err("DeviceInactive")
+            },
+        );
+        assert_eq!(err_outcome, DpmsOffOutcome::RetryPending("DeviceInactive"));
+        assert_eq!(clear_calls, 1);
+        assert_eq!(applied_power_mode, OutputPowerMode::On);
+        assert!(!needs_dpms_restore_commit);
+        assert!(dpms_off_retry_pending);
+        assert!(!tracker.has_pending_vblank());
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                applied_power_mode,
+                OutputPowerMode::Off,
+                dirty,
+                dpms_off_retry_pending,
+                false,
+                backoff,
+            ),
+            Some(backoff)
+        );
+
+        // (c) Subsequent retry with `clear()` returning `Ok(())`: transitions to
+        // `OutputPowerMode::Off`, sets `needs_dpms_restore_commit = true`, clears `dirty`,
+        // `locked_frame_queued`, and retry flag, and returns to idle `None` timeout.
+        let ok_outcome = try_apply_dpms_off_clear(
+            DpmsOffState {
+                applied_power_mode: &mut applied_power_mode,
+                needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+                dirty: &mut dirty,
+                locked_frame_queued: &mut locked_frame_queued,
+                dpms_off_retry_pending: &mut dpms_off_retry_pending,
+            },
+            &tracker,
+            || -> Result<(), &'static str> {
+                clear_calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(ok_outcome, DpmsOffOutcome::Applied);
+        assert_eq!(clear_calls, 2);
+        assert_eq!(applied_power_mode, OutputPowerMode::Off);
+        assert!(needs_dpms_restore_commit);
+        assert!(!dirty);
+        assert!(!locked_frame_queued);
+        assert!(!dpms_off_retry_pending);
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                applied_power_mode,
+                OutputPowerMode::Off,
+                dirty,
+                dpms_off_retry_pending,
+                false,
+                backoff,
+            ),
+            None
+        );
+
+        // (d) VT-switch reset restores `applied_power_mode = OutputPowerMode::On` so a panel
+        // whose target power mode remains `OutputPowerMode::Off` triggers a fresh `clear()`.
+        reset_dpms_state_after_vt_switch(DpmsOffState {
+            applied_power_mode: &mut applied_power_mode,
+            needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+            dirty: &mut dirty,
+            locked_frame_queued: &mut locked_frame_queued,
+            dpms_off_retry_pending: &mut dpms_off_retry_pending,
+        });
+        assert_eq!(applied_power_mode, OutputPowerMode::On);
+        assert!(needs_dpms_restore_commit);
+        assert!(dirty);
+        assert!(!locked_frame_queued);
+        assert!(!dpms_off_retry_pending);
+
+        let reapply_outcome = try_apply_dpms_off_clear(
+            DpmsOffState {
+                applied_power_mode: &mut applied_power_mode,
+                needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+                dirty: &mut dirty,
+                locked_frame_queued: &mut locked_frame_queued,
+                dpms_off_retry_pending: &mut dpms_off_retry_pending,
+            },
+            &tracker,
+            || -> Result<(), &'static str> {
+                clear_calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(reapply_outcome, DpmsOffOutcome::Applied);
+        assert_eq!(clear_calls, 3);
+        assert_eq!(applied_power_mode, OutputPowerMode::Off);
+        assert!(needs_dpms_restore_commit);
+        assert!(!dirty);
+    }
+
+    #[test]
+    fn drm_session_lock_confirmation_handles_zero_outputs_all_dpms_off_and_multi_output() {
+        // 0 connected outputs: active session confirms immediately; inactive session waits.
+        assert!(drm_can_confirm_session_lock(true, &[]));
+        assert!(!drm_can_confirm_session_lock(false, &[]));
+
+        // All outputs DPMS-Off: active session confirms without waiting for a scanout flip.
+        assert!(drm_can_confirm_session_lock(
+            true,
+            &[(OutputPowerMode::Off, false), (OutputPowerMode::Off, false)],
+        ));
+        assert!(!drm_can_confirm_session_lock(
+            false,
+            &[(OutputPowerMode::Off, false)],
+        ));
+
+        // Mixed DPMS-On + DPMS-Off: must wait until the DPMS-On output queues a locked frame.
+        assert!(!drm_can_confirm_session_lock(
+            true,
+            &[(OutputPowerMode::On, false), (OutputPowerMode::Off, false)],
+        ));
+        assert!(drm_can_confirm_session_lock(
+            true,
+            &[(OutputPowerMode::On, true), (OutputPowerMode::Off, false)],
+        ));
+
+        // Multi-output all DPMS-On: must wait until every DPMS-On output queues a locked frame.
+        assert!(!drm_can_confirm_session_lock(
+            true,
+            &[(OutputPowerMode::On, true), (OutputPowerMode::On, false)],
+        ));
+        assert!(drm_can_confirm_session_lock(
+            true,
+            &[(OutputPowerMode::On, true), (OutputPowerMode::On, true)],
+        ));
+        assert!(!drm_can_confirm_session_lock(
+            false,
+            &[(OutputPowerMode::On, true), (OutputPowerMode::On, true)],
+        ));
     }
 }
