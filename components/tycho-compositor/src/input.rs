@@ -931,26 +931,29 @@ impl InputRouter {
             if let Some(edge_key) = keysym_to_edge_mod(raw)
                 .or_else(|| raw_keysym.and_then(|rk| keysym_to_edge_mod(rk.raw())))
             {
-                let consumed = if pressed {
+                if pressed {
                     if self.modifiers.logo && !self.modifiers.ctrl && !self.modifiers.alt {
                         self.held_edges.retain(|&existing| existing != edge_key);
                         self.held_edges.push(edge_key);
                         self.consumed_edge_keys.insert(edge_key);
-                        true
-                    } else {
-                        false
+                        return InputOutcome {
+                            action: None,
+                            ipc_event,
+                            consumed: true,
+                        };
                     }
                 } else {
                     let prev_len = self.held_edges.len();
                     self.held_edges.retain(|&existing| existing != edge_key);
                     let was_consumed = self.consumed_edge_keys.remove(&edge_key);
-                    was_consumed || self.held_edges.len() < prev_len
-                };
-                return InputOutcome {
-                    action: None,
-                    ipc_event,
-                    consumed,
-                };
+                    if was_consumed || self.held_edges.len() < prev_len {
+                        return InputOutcome {
+                            action: None,
+                            ipc_event,
+                            consumed: true,
+                        };
+                    }
+                }
             }
         }
 
@@ -1693,5 +1696,57 @@ TYCHO_IME_ENABLE="1"
         assert!(matches!(missing, InputConfigError::Io { .. }));
 
         let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn non_meta_wasd_keybinds_fire_when_wasd_resize_chords_enabled() {
+        let table = load_keybinds_from_str(
+            r#"
+[bindings]
+"Ctrl+W" = "close_focused"
+"Alt+D" = "toggle_floating"
+"#,
+        )
+        .expect("valid TOML overlay");
+        assert!(table.wasd_resize_chords);
+
+        let mut router = InputRouter::with_keybinds(table);
+
+        let ctrl_w = router.handle_key(
+            Keysym::new(keysyms::KEY_w),
+            true,
+            ModifierState {
+                ctrl: true,
+                ..ModifierState::default()
+            },
+        );
+        assert_eq!(ctrl_w.action, Some(CompositorAction::CloseFocused));
+        assert!(ctrl_w.consumed);
+
+        let alt_d = router.handle_key(
+            Keysym::new(keysyms::KEY_d),
+            true,
+            ModifierState {
+                alt: true,
+                ..ModifierState::default()
+            },
+        );
+        assert_eq!(alt_d.action, Some(CompositorAction::ToggleFloating));
+        assert!(alt_d.consumed);
+
+        let meta_only = ModifierState {
+            logo: true,
+            ..ModifierState::default()
+        };
+        let meta_w = router.handle_key(Keysym::new(keysyms::KEY_w), true, meta_only);
+        assert_eq!(meta_w.action, None);
+        assert!(meta_w.consumed);
+
+        let resize = router.handle_key(Keysym::new(keysyms::KEY_Right), true, meta_only);
+        assert_eq!(
+            resize.action,
+            Some(CompositorAction::ResizeEdge(Edge::Top, Direction::Right))
+        );
+        assert!(resize.consumed);
     }
 }

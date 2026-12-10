@@ -543,6 +543,17 @@ struct AsyncFlipBufferLifecycle<B> {
 }
 
 #[cfg(any(feature = "drm-kms", test))]
+fn io_error_is_device_inactive(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(err.raw_os_error(), Some(1) | Some(13))
+}
+
+#[cfg(any(feature = "drm-kms", test))]
+fn io_error_is_async_transient_busy(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(16)
+}
+
+#[cfg(any(feature = "drm-kms", test))]
 trait FlipSubmitter<B> {
     type Error;
 
@@ -550,6 +561,9 @@ trait FlipSubmitter<B> {
     fn submit_async(&mut self, buffer: &B) -> Result<(), Self::Error>;
     fn submit_sync(&mut self, buffer: &B) -> Result<(), Self::Error>;
     fn is_device_inactive(&self, err: &Self::Error) -> bool;
+    fn is_async_transient_busy(&self, _err: &Self::Error) -> bool {
+        false
+    }
     fn on_async_rejected(&mut self, err: &Self::Error);
 }
 
@@ -624,15 +638,18 @@ impl<B> AsyncFlipBufferLifecycle<B> {
                         self.next_fb = Some(slot);
                         return Err(FlipSubmitError::DeviceInactive);
                     }
-                    submitter.on_async_rejected(&async_err);
-                    self.async_flip_rejected_for_config = true;
+                    let transient_busy = submitter.is_async_transient_busy(&async_err);
+                    if !transient_busy {
+                        submitter.on_async_rejected(&async_err);
+                        self.async_flip_rejected_for_config = true;
+                    }
                     match submitter.submit_sync(&slot) {
                         Ok(()) => {
                             submitter.on_submitted(&slot);
                             self.pending_fb = Some(slot);
                             Ok(FlipSubmissionOutcome {
                                 mode_used: FlipMode::Sync,
-                                fell_back_to_sync: true,
+                                fell_back_to_sync: !transient_busy,
                             })
                         }
                         Err(sync_err) => {
@@ -1271,7 +1288,18 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         }
 
         fn is_device_inactive(&self, err: &Self::Error) -> bool {
-            matches!(err, SubmitIoOrDrmError::SyncDrm(DrmError::DeviceInactive))
+            match err {
+                SubmitIoOrDrmError::SyncDrm(DrmError::DeviceInactive) => true,
+                SubmitIoOrDrmError::AsyncIo(io_err) => io_error_is_device_inactive(io_err),
+                SubmitIoOrDrmError::SyncDrm(_) => false,
+            }
+        }
+
+        fn is_async_transient_busy(&self, err: &Self::Error) -> bool {
+            match err {
+                SubmitIoOrDrmError::AsyncIo(io_err) => io_error_is_async_transient_busy(io_err),
+                SubmitIoOrDrmError::SyncDrm(_) => false,
+            }
         }
 
         fn on_async_rejected(&mut self, err: &Self::Error) {
@@ -3182,5 +3210,102 @@ mod tests {
             tracker.next_dispatch_timeout_opt(true, false, backoff),
             Some(backoff)
         );
+    }
+
+    #[test]
+    fn async_flip_transient_ebusy_and_eacces_do_not_latch_tearing_off() {
+        struct IoSubmitter {
+            next_async_os_err: Option<i32>,
+            rejected_count: usize,
+            async_attempts: Vec<u32>,
+            sync_attempts: Vec<u32>,
+        }
+
+        impl FlipSubmitter<u32> for IoSubmitter {
+            type Error = std::io::Error;
+
+            fn on_submitted(&mut self, _buffer: &u32) {}
+
+            fn submit_async(&mut self, buffer: &u32) -> Result<(), Self::Error> {
+                self.async_attempts.push(*buffer);
+                if let Some(code) = self.next_async_os_err.take() {
+                    Err(std::io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            }
+
+            fn submit_sync(&mut self, buffer: &u32) -> Result<(), Self::Error> {
+                self.sync_attempts.push(*buffer);
+                Ok(())
+            }
+
+            fn is_device_inactive(&self, err: &Self::Error) -> bool {
+                io_error_is_device_inactive(err)
+            }
+
+            fn is_async_transient_busy(&self, err: &Self::Error) -> bool {
+                io_error_is_async_transient_busy(err)
+            }
+
+            fn on_async_rejected(&mut self, _err: &Self::Error) {
+                self.rejected_count += 1;
+            }
+        }
+
+        let mut lifecycle = AsyncFlipBufferLifecycle::new(0_u32, true);
+        let mut submitter = IoSubmitter {
+            next_async_os_err: Some(16), // EBUSY
+            rejected_count: 0,
+            async_attempts: Vec::new(),
+            sync_attempts: Vec::new(),
+        };
+
+        // 1. Transient EBUSY retries sync for that frame without latching async rejection.
+        let _ = lifecycle.ensure_next_buffer(|| Ok::<_, ()>(1_u32));
+        let ebusy_outcome = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("EBUSY async flip must fall back to sync for this frame");
+        assert_eq!(ebusy_outcome.mode_used, FlipMode::Sync);
+        assert!(!ebusy_outcome.fell_back_to_sync);
+        assert_eq!(submitter.rejected_count, 0);
+        assert!(!lifecycle.async_flip_rejected());
+        assert!(lifecycle.effective_tearing_supported());
+        assert!(lifecycle.on_vblank());
+
+        // Next frame still succeeds with FlipMode::Async.
+        let _ = lifecycle.ensure_next_buffer(|| Ok::<_, ()>(2_u32));
+        let async_outcome = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("subsequent frame after EBUSY must use Async");
+        assert_eq!(async_outcome.mode_used, FlipMode::Async);
+        assert!(!async_outcome.fell_back_to_sync);
+        assert!(lifecycle.on_vblank());
+
+        // 2. EACCES (13) returns DeviceInactive, preserves next_fb, and leaves tearing enabled.
+        let _ = lifecycle.ensure_next_buffer(|| Ok::<_, ()>(3_u32));
+        submitter.next_async_os_err = Some(13); // EACCES
+        let eacces_res = lifecycle.submit_next_buffer(true, false, &mut submitter);
+        assert!(matches!(eacces_res, Err(FlipSubmitError::DeviceInactive)));
+        assert_eq!(submitter.rejected_count, 0);
+        assert!(!lifecycle.async_flip_rejected());
+        assert!(lifecycle.effective_tearing_supported());
+
+        // Preserved next_fb (3) is reused without acquiring a new slot.
+        let cached = lifecycle
+            .ensure_next_buffer(|| Ok::<_, ()>(99_u32))
+            .expect("cached next_fb must be preserved");
+        assert_eq!(*cached, 3_u32);
+
+        // 3. EINVAL (22) latches async_flip_rejected_for_config == true and fell_back_to_sync == true.
+        submitter.next_async_os_err = Some(22); // EINVAL
+        let einval_outcome = lifecycle
+            .submit_next_buffer(true, false, &mut submitter)
+            .expect("EINVAL async flip must fall back to sync and latch");
+        assert_eq!(einval_outcome.mode_used, FlipMode::Sync);
+        assert!(einval_outcome.fell_back_to_sync);
+        assert_eq!(submitter.rejected_count, 1);
+        assert!(lifecycle.async_flip_rejected());
+        assert!(!lifecycle.effective_tearing_supported());
     }
 }

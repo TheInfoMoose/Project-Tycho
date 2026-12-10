@@ -770,6 +770,46 @@ impl TychoCompositorState {
         self.intercepted_keycodes.clear();
         self.input_router.clear_chords();
 
+        let mut popup_roots: Vec<WlSurface> = self
+            .tile_to_window
+            .values()
+            .filter_map(|window| window.toplevel().map(|tl| tl.wl_surface().clone()))
+            .collect();
+        {
+            let map = layer_map_for_output(&self.output);
+            for layer in map.layers() {
+                let surface = layer.wl_surface().clone();
+                if !popup_roots.contains(&surface) {
+                    popup_roots.push(surface);
+                }
+            }
+        }
+        for output in self.space.outputs() {
+            if output == &self.output {
+                continue;
+            }
+            let map = layer_map_for_output(output);
+            for layer in map.layers() {
+                let surface = layer.wl_surface().clone();
+                if !popup_roots.contains(&surface) {
+                    popup_roots.push(surface);
+                }
+            }
+        }
+        for root in &popup_roots {
+            let popups: Vec<_> = PopupManager::popups_for_surface(root)
+                .map(|(popup, _)| popup)
+                .collect();
+            for popup in popups {
+                let _ = PopupManager::dismiss_popup(root, &popup);
+            }
+        }
+        self.popups.cleanup();
+
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.unset_grab(self);
+        }
+
         if let Some(pointer) = self.seat.get_pointer() {
             let unset_serial = SERIAL_COUNTER.next_serial();
             pointer.unset_grab(self, unset_serial, 0);
@@ -9490,6 +9530,757 @@ mod tests {
         );
 
         drop(bootstrap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn xdg_popup_grab_rejected_while_locked_and_existing_popup_grab_cleared_on_lock() {
+        use std::os::fd::AsFd;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::thread;
+
+        use smithay::backend::input::{ButtonState, KeyState};
+        use wayland_client::protocol::{
+            wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
+            wl_seat, wl_shm, wl_shm_pool, wl_surface,
+        };
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+        use wayland_protocols::ext::session_lock::v1::client::{
+            ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
+        };
+        use wayland_protocols::xdg::shell::client::{
+            xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+        };
+
+        #[derive(Default)]
+        struct BgClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            seat: Option<wl_seat::WlSeat>,
+            pointer: Option<wl_pointer::WlPointer>,
+            keyboard: Option<wl_keyboard::WlKeyboard>,
+            last_button_serial: Option<u32>,
+            popup_done_count: usize,
+            keys_received: Vec<u32>,
+            sync_done: Arc<AtomicBool>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(7), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        impl Dispatch<wl_seat::WlSeat, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                        state.pointer = Some(seat.get_pointer(qh, ()));
+                    }
+                    if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                        state.keyboard = Some(seat.get_keyboard(qh, ()));
+                    }
+                }
+            }
+        }
+        impl Dispatch<wl_pointer::WlPointer, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_pointer::WlPointer,
+                event: wl_pointer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_pointer::Event::Button {
+                    serial,
+                    state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                    ..
+                } = event
+                {
+                    state.last_button_serial = Some(serial);
+                }
+            }
+        }
+        impl Dispatch<wl_keyboard::WlKeyboard, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_keyboard::WlKeyboard,
+                event: wl_keyboard::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_keyboard::Event::Key {
+                    key,
+                    state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                    ..
+                } = event
+                {
+                    state.keys_received.push(key);
+                }
+            }
+        }
+        impl Dispatch<wl_callback::WlCallback, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    state.sync_done.store(true, Ordering::Release);
+                }
+            }
+        }
+        impl Dispatch<wl_compositor::WlCompositor, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_surface::WlSurface, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm::WlShm, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_buffer::WlBuffer, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_positioner::XdgPositioner, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_positioner::XdgPositioner,
+                _: xdg_positioner::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_surface::XdgSurface, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for BgClient {
+            fn event(
+                _: &mut Self,
+                _: &xdg_toplevel::XdgToplevel,
+                _: xdg_toplevel::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<xdg_popup::XdgPopup, ()> for BgClient {
+            fn event(
+                state: &mut Self,
+                _: &xdg_popup::XdgPopup,
+                event: xdg_popup::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, xdg_popup::Event::PopupDone) {
+                    state.popup_done_count += 1;
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct LockClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            output: Option<wl_output::WlOutput>,
+            lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+            seat: Option<wl_seat::WlSeat>,
+            keyboard: Option<wl_keyboard::WlKeyboard>,
+            keys_received: Vec<u32>,
+            sync_done: Arc<AtomicBool>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for LockClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "wl_output" => {
+                            state.output = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "ext_session_lock_manager_v1" => {
+                            state.lock_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "wl_seat" => {
+                            state.seat = Some(registry.bind(name, version.min(7), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        impl Dispatch<wl_seat::WlSeat, ()> for LockClient {
+            fn event(
+                state: &mut Self,
+                seat: &wl_seat::WlSeat,
+                event: wl_seat::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_seat::Event::Capabilities {
+                    capabilities: WEnum::Value(caps),
+                } = event
+                {
+                    if caps.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                        state.keyboard = Some(seat.get_keyboard(qh, ()));
+                    }
+                }
+            }
+        }
+        impl Dispatch<wl_keyboard::WlKeyboard, ()> for LockClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_keyboard::WlKeyboard,
+                event: wl_keyboard::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_keyboard::Event::Key {
+                    key,
+                    state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                    ..
+                } = event
+                {
+                    state.keys_received.push(key);
+                }
+            }
+        }
+        impl Dispatch<wl_callback::WlCallback, ()> for LockClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    state.sync_done.store(true, Ordering::Release);
+                }
+            }
+        }
+        impl Dispatch<wl_compositor::WlCompositor, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_surface::WlSurface, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<wl_output::WlOutput, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_output::WlOutput,
+                _: wl_output::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                _: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+                _: ext_session_lock_manager_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                _: &ext_session_lock_v1::ExtSessionLockV1,
+                _: ext_session_lock_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for LockClient {
+            fn event(
+                _: &mut Self,
+                lock_surface: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+                event: ext_session_lock_surface_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let ext_session_lock_surface_v1::Event::Configure { serial, .. } = event {
+                    lock_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        fn roundtrip_bg(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<BgClient>,
+            client: &mut BgClient,
+        ) {
+            client.sync_done.store(false, Ordering::Release);
+            let _cb = conn.display().sync(&queue.handle(), ());
+            for _ in 0..200 {
+                let _ = conn.flush();
+                let _ = display.dispatch_clients(state);
+                let _ = display.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = queue.dispatch_pending(client);
+                if client.sync_done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("BgClient Wayland roundtrip did not complete");
+        }
+
+        fn roundtrip_lock(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<LockClient>,
+            client: &mut LockClient,
+        ) {
+            client.sync_done.store(false, Ordering::Release);
+            let _cb = conn.display().sync(&queue.handle(), ());
+            for _ in 0..200 {
+                let _ = conn.flush();
+                let _ = display.dispatch_clients(state);
+                let _ = display.flush_clients();
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                let _ = queue.dispatch_pending(client);
+                if client.sync_done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("LockClient Wayland roundtrip did not complete");
+        }
+
+        let dir = unique_temp_dir("popup-grab-session-lock");
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+
+        let (bg_server, bg_client_stream) = UnixStream::pair().expect("UnixStream::pair bg");
+        bg_client_stream
+            .set_nonblocking(true)
+            .expect("bg set_nonblocking");
+        display
+            .handle()
+            .insert_client(bg_server, Arc::new(ClientState::default()))
+            .expect("insert bg client");
+
+        let (lock_server, lock_client_stream) = UnixStream::pair().expect("UnixStream::pair lock");
+        lock_client_stream
+            .set_nonblocking(true)
+            .expect("lock set_nonblocking");
+        display
+            .handle()
+            .insert_client(lock_server, Arc::new(ClientState::default()))
+            .expect("insert lock client");
+
+        let bg_conn = Connection::from_socket(bg_client_stream).expect("bg Connection");
+        let mut bg_queue: EventQueue<BgClient> = bg_conn.new_event_queue();
+        let bg_qh = bg_queue.handle();
+        let mut bg_client = BgClient::default();
+        let _bg_reg = bg_conn.display().get_registry(&bg_qh, ());
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        let lock_conn = Connection::from_socket(lock_client_stream).expect("lock Connection");
+        let mut lock_queue: EventQueue<LockClient> = lock_conn.new_event_queue();
+        let lock_qh = lock_queue.handle();
+        let mut lock_client = LockClient::default();
+        let _lock_reg = lock_conn.display().get_registry(&lock_qh, ());
+        roundtrip_lock(
+            &mut display,
+            &mut state,
+            &lock_conn,
+            &mut lock_queue,
+            &mut lock_client,
+        );
+        roundtrip_lock(
+            &mut display,
+            &mut state,
+            &lock_conn,
+            &mut lock_queue,
+            &mut lock_client,
+        );
+
+        let bg_comp = bg_client.compositor.clone().expect("bg wl_compositor");
+        let bg_shm = bg_client.shm.clone().expect("bg wl_shm");
+        let bg_wm = bg_client.wm_base.clone().expect("bg xdg_wm_base");
+        let bg_seat = bg_client.seat.clone().expect("bg wl_seat");
+
+        let shm_path = dir.join("popup-lock-buf.shm");
+        let shm_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&shm_path)
+            .expect("open shm file");
+        let stride = 400 * 4;
+        let size = (stride * 300) as u64;
+        shm_file.set_len(size).expect("set shm len");
+        let pool = bg_shm.create_pool(shm_file.as_fd(), size as i32, &bg_qh, ());
+        let buffer = pool.create_buffer(0, 400, 300, stride, wl_shm::Format::Argb8888, &bg_qh, ());
+
+        let parent_surface = bg_comp.create_surface(&bg_qh, ());
+        let parent_xdg = bg_wm.get_xdg_surface(&parent_surface, &bg_qh, ());
+        let _parent_toplevel = parent_xdg.get_toplevel(&bg_qh, ());
+        parent_surface.commit();
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        parent_surface.attach(Some(&buffer), 0, 0);
+        parent_surface.commit();
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        state.handle_pointer_motion_logical((100.0, 100.0), 10);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Pressed, 11);
+        state.handle_pointer_button(BTN_LEFT, ButtonState::Released, 12);
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        let serial = bg_client
+            .last_button_serial
+            .expect("bg client must receive button serial");
+
+        let positioner1 = bg_wm.create_positioner(&bg_qh, ());
+        positioner1.set_size(120, 80);
+        positioner1.set_anchor_rect(20, 20, 1, 1);
+        let popup1_surface = bg_comp.create_surface(&bg_qh, ());
+        let popup1_xdg = bg_wm.get_xdg_surface(&popup1_surface, &bg_qh, ());
+        let popup1 = popup1_xdg.get_popup(Some(&parent_xdg), &positioner1, &bg_qh, ());
+        popup1.grab(&bg_seat, serial);
+        popup1_surface.commit();
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        assert!(
+            state
+                .seat
+                .get_keyboard()
+                .expect("seat keyboard")
+                .is_grabbed(),
+            "unlocked xdg_popup.grab must install a keyboard grab"
+        );
+        assert!(
+            state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "unlocked xdg_popup.grab must install a pointer grab"
+        );
+
+        // Lock the session with a LockSurface.
+        let lock_manager = lock_client
+            .lock_manager
+            .clone()
+            .expect("ext_session_lock_manager_v1");
+        let lock_comp = lock_client.compositor.clone().expect("lock wl_compositor");
+        let lock_output = lock_client.output.clone().expect("lock wl_output");
+        let session_lock = lock_manager.lock(&lock_qh, ());
+        let lock_wl_surface = lock_comp.create_surface(&lock_qh, ());
+        let _lock_surface =
+            session_lock.get_lock_surface(&lock_wl_surface, &lock_output, &lock_qh, ());
+        roundtrip_lock(
+            &mut display,
+            &mut state,
+            &lock_conn,
+            &mut lock_queue,
+            &mut lock_client,
+        );
+        lock_wl_surface.commit();
+        roundtrip_lock(
+            &mut display,
+            &mut state,
+            &lock_conn,
+            &mut lock_queue,
+            &mut lock_client,
+        );
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        assert!(
+            bg_client.popup_done_count >= 1,
+            "active popup must receive popup_done when session locks"
+        );
+        let keyboard = state.seat.get_keyboard().expect("seat keyboard");
+        assert!(
+            !keyboard.is_grabbed(),
+            "keyboard grab must be unset when session locks"
+        );
+        assert!(
+            !state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "pointer grab must be unset when session locks"
+        );
+        let expected_lock_surface = state
+            .active_lock_surface()
+            .expect("active lock surface must exist")
+            .wl_surface()
+            .clone();
+        assert_eq!(
+            keyboard.current_focus(),
+            Some(expected_lock_surface.clone()),
+            "LockSurface must receive keyboard focus after clearing popup grab"
+        );
+
+        // While locked, background client creates a new xdg_popup and requests grab.
+        let positioner2 = bg_wm.create_positioner(&bg_qh, ());
+        positioner2.set_size(120, 80);
+        positioner2.set_anchor_rect(25, 25, 1, 1);
+        let popup2_surface = bg_comp.create_surface(&bg_qh, ());
+        let popup2_xdg = bg_wm.get_xdg_surface(&popup2_surface, &bg_qh, ());
+        let popup2 = popup2_xdg.get_popup(Some(&parent_xdg), &positioner2, &bg_qh, ());
+        popup2.grab(&bg_seat, serial);
+        popup2_surface.commit();
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        let keyboard = state.seat.get_keyboard().expect("seat keyboard");
+        assert!(
+            !keyboard.is_grabbed(),
+            "xdg_popup.grab while locked must be ignored (no keyboard grab)"
+        );
+        assert!(
+            !state.seat.get_pointer().expect("seat pointer").is_grabbed(),
+            "xdg_popup.grab while locked must be ignored (no pointer grab)"
+        );
+        assert_eq!(
+            keyboard.current_focus(),
+            Some(expected_lock_surface),
+            "LockSurface must retain keyboard focus when background client attempts xdg_popup.grab"
+        );
+
+        // Verify key events still route to LockSurface and not to background client.
+        bg_client.keys_received.clear();
+        lock_client.keys_received.clear();
+        let _ = state.process_seat_key_input(Keycode::new(30 + 8), KeyState::Pressed, 30);
+        let _ = state.process_seat_key_input(Keycode::new(30 + 8), KeyState::Released, 31);
+        roundtrip_lock(
+            &mut display,
+            &mut state,
+            &lock_conn,
+            &mut lock_queue,
+            &mut lock_client,
+        );
+        roundtrip_bg(
+            &mut display,
+            &mut state,
+            &bg_conn,
+            &mut bg_queue,
+            &mut bg_client,
+        );
+
+        assert_eq!(
+            lock_client.keys_received,
+            vec![30],
+            "LockSurface must continue receiving keyboard events"
+        );
+        assert!(
+            bg_client.keys_received.is_empty(),
+            "background client must not receive keyboard events while locked"
+        );
+
+        drop(popup2);
+        drop(popup1);
+        drop(buffer);
+        drop(pool);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -223,6 +223,9 @@ impl XdgShellHandler for TychoCompositorState {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        if self.is_session_locked() {
+            return;
+        }
         if Seat::from_resource(&seat) != Some(self.seat.clone()) {
             return;
         }
@@ -237,26 +240,33 @@ impl XdgShellHandler for TychoCompositorState {
             return;
         };
 
-        if let Some(keyboard) = self.seat.get_keyboard() {
+        let prev_serial = grab.previous_serial().unwrap_or(grab.serial());
+        let keyboard = self.seat.get_keyboard();
+        let pointer = self.seat.get_pointer();
+
+        if let Some(ref keyboard) = keyboard {
             if keyboard.is_grabbed()
-                && !(keyboard.has_grab(serial)
-                    || keyboard.has_grab(grab.previous_serial().unwrap_or(grab.serial())))
+                && !(keyboard.has_grab(serial) || keyboard.has_grab(prev_serial))
             {
                 grab.ungrab(PopupUngrabStrategy::All);
                 return;
             }
+        }
+
+        if let Some(ref pointer) = pointer {
+            if pointer.is_grabbed() && !(pointer.has_grab(serial) || pointer.has_grab(prev_serial))
+            {
+                grab.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+        }
+
+        if let Some(keyboard) = keyboard {
             keyboard.set_focus(self, grab.current_grab(), serial);
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
         }
 
-        if let Some(pointer) = self.seat.get_pointer() {
-            if pointer.is_grabbed()
-                && !(pointer.has_grab(serial)
-                    || pointer.has_grab(grab.previous_serial().unwrap_or(grab.serial())))
-            {
-                grab.ungrab(PopupUngrabStrategy::All);
-                return;
-            }
+        if let Some(pointer) = pointer {
             pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
         }
     }

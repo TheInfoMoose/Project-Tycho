@@ -505,6 +505,62 @@ impl IpcServer {
             let mut chunk = [0u8; 4096];
 
             loop {
+                while let Some(nl_pos) = client.buf.iter().position(|&b| b == b'\n') {
+                    let mut line: Vec<u8> = client.buf.drain(..=nl_pos).collect();
+                    // Strip trailing '\n' and optional '\r'.
+                    if line.last() == Some(&b'\n') {
+                        line.pop();
+                    }
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+
+                    if line.len() > MAX_IPC_LINE_BYTES {
+                        let resp = frame_too_large_response();
+                        let _ = enqueue_json_line(&mut client.stream, &mut client.write_buf, &resp);
+                        keep = false;
+                        break;
+                    }
+
+                    match self.handle_line(&line, workspaces, defer_input_reload) {
+                        LineOutcome::Respond {
+                            response,
+                            events: mut cmd_events,
+                            subscribed,
+                        } => {
+                            events.append(&mut cmd_events);
+                            if !enqueue_json_line(
+                                &mut client.stream,
+                                &mut client.write_buf,
+                                &response,
+                            ) {
+                                keep = false;
+                                break;
+                            }
+                            if subscribed {
+                                promote_subscriber = true;
+                                break;
+                            }
+                        }
+                        LineOutcome::DeferInputReload { path } => {
+                            self.pending_input_reloads.push((client.id, path));
+                            deferred_reload = true;
+                            break;
+                        }
+                    }
+                }
+
+                if !keep || promote_subscriber || deferred_reload {
+                    break;
+                }
+
+                if client.buf.len() > MAX_IPC_LINE_BYTES + 2 {
+                    let resp = frame_too_large_response();
+                    let _ = enqueue_json_line(&mut client.stream, &mut client.write_buf, &resp);
+                    keep = false;
+                    break;
+                }
+
                 match client.stream.read(&mut chunk) {
                     Ok(0) => {
                         keep = false;
@@ -512,66 +568,6 @@ impl IpcServer {
                     }
                     Ok(n) => {
                         client.buf.extend_from_slice(&chunk[..n]);
-                        while let Some(nl_pos) = client.buf.iter().position(|&b| b == b'\n') {
-                            let mut line: Vec<u8> = client.buf.drain(..=nl_pos).collect();
-                            // Strip trailing '\n' and optional '\r'.
-                            if line.last() == Some(&b'\n') {
-                                line.pop();
-                            }
-                            if line.last() == Some(&b'\r') {
-                                line.pop();
-                            }
-
-                            if line.len() > MAX_IPC_LINE_BYTES {
-                                let resp = frame_too_large_response();
-                                let _ = enqueue_json_line(
-                                    &mut client.stream,
-                                    &mut client.write_buf,
-                                    &resp,
-                                );
-                                keep = false;
-                                break;
-                            }
-
-                            match self.handle_line(&line, workspaces, defer_input_reload) {
-                                LineOutcome::Respond {
-                                    response,
-                                    events: mut cmd_events,
-                                    subscribed,
-                                } => {
-                                    events.append(&mut cmd_events);
-                                    if !enqueue_json_line(
-                                        &mut client.stream,
-                                        &mut client.write_buf,
-                                        &response,
-                                    ) {
-                                        keep = false;
-                                        break;
-                                    }
-                                    if subscribed {
-                                        promote_subscriber = true;
-                                        break;
-                                    }
-                                }
-                                LineOutcome::DeferInputReload { path } => {
-                                    self.pending_input_reloads.push((client.id, path));
-                                    deferred_reload = true;
-                                    break;
-                                }
-                            }
-                        }
-
-                        if !keep || promote_subscriber || deferred_reload {
-                            break;
-                        }
-
-                        if client.buf.len() > MAX_IPC_LINE_BYTES + 2 {
-                            let resp = frame_too_large_response();
-                            let _ =
-                                enqueue_json_line(&mut client.stream, &mut client.write_buf, &resp);
-                            keep = false;
-                            break;
-                        }
                     }
                     Err(err) if err.kind() == ErrorKind::WouldBlock => break,
                     Err(err) if err.kind() == ErrorKind::Interrupted => continue,
@@ -2170,6 +2166,82 @@ mod tests {
         assert!(!legacy_output.allow_tearing);
         assert!(!legacy_output.tearing_supported);
         assert!(!legacy_output.tearing_active);
+
+        drop(server);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pipelined_command_after_deferred_reload_drains_on_would_block() {
+        let dir = unique_temp_dir("ipc-pipelined-deferred-reload");
+        let sock_path = dir.join("compositor.sock");
+        let mut server = IpcServer::bind(&sock_path).expect("bind IpcServer");
+        let mut workspaces = WorkspaceSet::new(
+            1920,
+            1080,
+            crate::layout_bridge::OverflowPolicy::NextWorkspace,
+            Vec::new(),
+        );
+
+        let mut client = UnixStream::connect(&sock_path).expect("connect client");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set read timeout");
+
+        let pipelined = "{\"version\":1,\"command\":{\"ReloadInputConfig\":{\"path\":null}}}\n{\"version\":1,\"command\":\"Ping\"}\n";
+        client
+            .write_all(pipelined.as_bytes())
+            .expect("write pipelined commands");
+        client.flush().expect("flush client");
+
+        let _ = server
+            .poll_once_deferred_reload(&mut workspaces)
+            .expect("first poll should defer ReloadInputConfig");
+        let pending = server.take_pending_input_reloads();
+        assert_eq!(pending.len(), 1, "expected exactly one deferred reload");
+        let (client_id, path) = &pending[0];
+        assert_eq!(*path, None);
+
+        server.complete_deferred_response(
+            *client_id,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            },
+        );
+
+        // Second poll with zero additional client writes must drain buffered Ping on WouldBlock.
+        let _ = server
+            .poll_once_deferred_reload(&mut workspaces)
+            .expect("second poll should drain buffered Ping");
+
+        let mut reader = BufReader::new(client);
+        let mut line1 = String::new();
+        reader.read_line(&mut line1).expect("read Ack response");
+        let resp1: IpcResponse = serde_json::from_str(&line1).expect("parse Ack response");
+        assert_eq!(
+            resp1,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Ack,
+            }
+        );
+
+        let mut line2 = String::new();
+        reader.read_line(&mut line2).expect("read Pong response");
+        let resp2: IpcResponse = serde_json::from_str(&line2).expect("parse Pong response");
+        assert_eq!(
+            resp2,
+            IpcResponse::Ok {
+                version: IPC_PROTOCOL_VERSION,
+                payload: IpcPayload::Pong,
+            }
+        );
+
+        assert!(
+            !server.has_active_clients(),
+            "client.buf and write_buf must be empty after draining pipelined command"
+        );
 
         drop(server);
         let _ = fs::remove_dir_all(&dir);
