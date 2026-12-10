@@ -1,6 +1,11 @@
 pub mod sni;
 pub mod ui;
 
+pub use sni::{
+    context_menu_sni_item, secondary_activate_sni_item, select_best_icon_pixmap,
+    spawn_sni_watcher_with_notify, SniIconPixmap,
+};
+
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -974,6 +979,7 @@ mod tests {
             id: "tray-1".to_owned(),
             title: "Example".to_owned(),
             icon_name: "emblem-default".to_owned(),
+            icon_pixmap: None,
             status: sni::SniStatus::Active,
         }];
 
@@ -1041,6 +1047,7 @@ mod tests {
                 id: "tray".to_owned(),
                 title: "Tray".to_owned(),
                 icon_name: "icon".to_owned(),
+                icon_pixmap: None,
                 status: sni::SniStatus::Active,
             }],
             compositor_connected: true,

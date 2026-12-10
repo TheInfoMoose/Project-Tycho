@@ -5,8 +5,9 @@ use std::thread::{self, JoinHandle};
 use serde::{Deserialize, Serialize};
 use zbus::blocking::fdo::DBusProxy as BlockingDBusProxy;
 use zbus::fdo;
-use zbus::message::Header;
+use zbus::message::{Header, Type as MessageType};
 use zbus::object_server::SignalEmitter;
+use zbus::MatchRule;
 
 use crate::BarError;
 
@@ -21,6 +22,97 @@ const WATCHER_OBJECT_PATH: &str = "/StatusNotifierWatcher";
 
 /// Well-known D-Bus interface for `StatusNotifierItem` objects.
 const SNI_ITEM_INTERFACE: &str = "org.kde.StatusNotifierItem";
+
+/// Maximum permitted width or height (in pixels) for an SNI `IconPixmap` entry.
+const MAX_SNI_PIXMAP_DIM: i32 = 256;
+
+/// Target logical icon size (in pixels) when selecting an SNI `IconPixmap`.
+const DEFAULT_SNI_ICON_PX: i32 = 16;
+
+/// Signal names on `org.kde.StatusNotifierItem` that trigger live metadata refresh.
+const SNI_REFRESH_SIGNALS: &[&str] = &[
+    "NewIcon",
+    "NewStatus",
+    "NewTitle",
+    "NewAttentionIcon",
+    "NewOverlayIcon",
+];
+
+/// Decoded RGBA8888 icon pixmap selected from an SNI `IconPixmap` property.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SniIconPixmap {
+    pub width: i32,
+    pub height: i32,
+    pub rgba: Vec<u8>,
+}
+
+/// Selects the best valid SNI `IconPixmap` candidate for `target_px` and converts ARGB32 to RGBA8888.
+///
+/// Candidates with non-positive dimensions, dimensions `> 256`, or mismatched byte buffers are
+/// rejected. Among valid candidates, chooses the smallest with `max(width, height) >= target_px`,
+/// or the largest available if all valid candidates are smaller than `target_px`.
+#[must_use]
+pub fn select_best_icon_pixmap(
+    candidates: &[(i32, i32, Vec<u8>)],
+    target_px: i32,
+) -> Option<SniIconPixmap> {
+    type PixmapCandidate<'a> = (i32, usize, &'a (i32, i32, Vec<u8>));
+    let mut best_ge: Option<PixmapCandidate<'_>> = None;
+    let mut best_lt: Option<PixmapCandidate<'_>> = None;
+
+    for candidate in candidates {
+        let (width, height, bytes) = candidate;
+        if *width <= 0
+            || *height <= 0
+            || *width > MAX_SNI_PIXMAP_DIM
+            || *height > MAX_SNI_PIXMAP_DIM
+        {
+            continue;
+        }
+        let Some(area) = (*width as usize).checked_mul(*height as usize) else {
+            continue;
+        };
+        let Some(expected_len) = area.checked_mul(4) else {
+            continue;
+        };
+        if bytes.len() != expected_len {
+            continue;
+        }
+
+        let dim = (*width).max(*height);
+        if dim >= target_px {
+            let replace = match best_ge {
+                None => true,
+                Some((best_dim, best_area, _)) => (dim, area) < (best_dim, best_area),
+            };
+            if replace {
+                best_ge = Some((dim, area, candidate));
+            }
+        } else {
+            let replace = match best_lt {
+                None => true,
+                Some((best_dim, best_area, _)) => (dim, area) > (best_dim, best_area),
+            };
+            if replace {
+                best_lt = Some((dim, area, candidate));
+            }
+        }
+    }
+
+    let (_, _, (width, height, argb)) = best_ge.or(best_lt)?;
+    let mut rgba = Vec::with_capacity(argb.len());
+    for pixel in argb.as_chunks::<4>().0 {
+        rgba.push(pixel[1]);
+        rgba.push(pixel[2]);
+        rgba.push(pixel[3]);
+        rgba.push(pixel[0]);
+    }
+    Some(SniIconPixmap {
+        width: *width,
+        height: *height,
+        rgba,
+    })
+}
 
 /// Builds the canonical `StatusNotifierHost` well-known D-Bus service name for `pid`.
 #[must_use]
@@ -38,8 +130,13 @@ pub fn parse_sni_status(raw: &str) -> SniStatus {
     }
 }
 
-/// Invokes `org.kde.StatusNotifierItem.Activate(x, y)` on the session D-Bus.
-pub fn activate_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Result<(), BarError> {
+fn call_sni_item_action(
+    method: &str,
+    service: &str,
+    object_path: &str,
+    x: i32,
+    y: i32,
+) -> Result<(), BarError> {
     validate_dbus_token("service", service)?;
     validate_dbus_token("object path", object_path)?;
     if !object_path.starts_with('/') {
@@ -53,9 +150,34 @@ pub fn activate_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Re
     let proxy = zbus::blocking::Proxy::new(&connection, service, object_path, SNI_ITEM_INTERFACE)
         .map_err(|err| BarError::Dbus(err.to_string()))?;
     proxy
-        .call_method("Activate", &(x, y))
+        .call_method(method, &(x, y))
         .map_err(|err| BarError::Dbus(err.to_string()))?;
     Ok(())
+}
+
+/// Invokes `org.kde.StatusNotifierItem.Activate(x, y)` on the session D-Bus.
+pub fn activate_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Result<(), BarError> {
+    call_sni_item_action("Activate", service, object_path, x, y)
+}
+
+/// Invokes `org.kde.StatusNotifierItem.SecondaryActivate(x, y)` on the session D-Bus.
+pub fn secondary_activate_sni_item(
+    service: &str,
+    object_path: &str,
+    x: i32,
+    y: i32,
+) -> Result<(), BarError> {
+    call_sni_item_action("SecondaryActivate", service, object_path, x, y)
+}
+
+/// Invokes `org.kde.StatusNotifierItem.ContextMenu(x, y)` on the session D-Bus.
+pub fn context_menu_sni_item(
+    service: &str,
+    object_path: &str,
+    x: i32,
+    y: i32,
+) -> Result<(), BarError> {
+    call_sni_item_action("ContextMenu", service, object_path, x, y)
 }
 
 /// Status reported by a `StatusNotifierItem` (SNI) tray entry.
@@ -76,6 +198,8 @@ pub struct SniItemSummary {
     pub id: String,
     pub title: String,
     pub icon_name: String,
+    #[serde(default, skip_serializing)]
+    pub icon_pixmap: Option<SniIconPixmap>,
     pub status: SniStatus,
 }
 
@@ -83,6 +207,7 @@ pub struct SniItemSummary {
 #[derive(Debug, Default, Clone)]
 pub struct SniState {
     items: BTreeMap<(String, String), SniItemSummary>,
+    owners: BTreeMap<(String, String), String>,
     hosts: BTreeSet<String>,
 }
 
@@ -137,6 +262,9 @@ impl SniState {
         };
 
         let key = (service.clone(), object_path.clone());
+        if !sender.is_empty() {
+            self.owners.insert(key.clone(), sender.to_owned());
+        }
         if let Some(existing) = self.items.get(&key) {
             return Ok(existing.clone());
         }
@@ -147,6 +275,7 @@ impl SniState {
             id: service.clone(),
             title: service,
             icon_name: String::new(),
+            icon_pixmap: None,
             status: SniStatus::Active,
         };
         self.items.insert(key, summary.clone());
@@ -158,17 +287,18 @@ impl SniState {
         if let Some(slash_idx) = key.find('/') {
             let service = &key[..slash_idx];
             let object_path = &key[slash_idx..];
-            if self
-                .items
-                .remove(&(service.to_owned(), object_path.to_owned()))
-                .is_some()
-            {
+            let map_key = (service.to_owned(), object_path.to_owned());
+            if self.items.remove(&map_key).is_some() {
+                self.owners.remove(&map_key);
                 return true;
             }
         }
-        self.items
-            .remove(&(key.to_owned(), DEFAULT_SNI_OBJECT_PATH.to_owned()))
-            .is_some()
+        let default_key = (key.to_owned(), DEFAULT_SNI_OBJECT_PATH.to_owned());
+        let removed = self.items.remove(&default_key).is_some();
+        if removed {
+            self.owners.remove(&default_key);
+        }
+        removed
     }
 
     /// Removes all items (and any host entry) owned by `bus_name`, returning removed `"<service><object_path>"` keys in sorted order.
@@ -177,11 +307,14 @@ impl SniState {
         let matching_keys: Vec<(String, String)> = self
             .items
             .keys()
-            .filter(|(service, _)| service == bus_name)
+            .filter(|key| {
+                key.0 == bus_name || self.owners.get(*key).is_some_and(|owner| owner == bus_name)
+            })
             .cloned()
             .collect();
         let mut removed = Vec::with_capacity(matching_keys.len());
         for key in matching_keys {
+            self.owners.remove(&key);
             if self.items.remove(&key).is_some() {
                 removed.push(format!("{}{}", key.0, key.1));
             }
@@ -289,6 +422,40 @@ impl SniState {
         true
     }
 
+    /// Stores or clears the decoded [`SniIconPixmap`] for an existing registered item.
+    pub fn set_icon_pixmap(
+        &mut self,
+        service: &str,
+        object_path: &str,
+        icon_pixmap: Option<SniIconPixmap>,
+    ) -> bool {
+        let key = (service.to_owned(), object_path.to_owned());
+        if let Some(entry) = self.items.get_mut(&key) {
+            entry.icon_pixmap = icon_pixmap;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns registered `(service, object_path)` entries matching a D-Bus signal `sender` and `object_path`.
+    #[must_use]
+    pub fn matching_items_for_signal(
+        &self,
+        sender: &str,
+        object_path: &str,
+    ) -> Vec<(String, String)> {
+        self.items
+            .keys()
+            .filter(|key| {
+                key.1 == object_path
+                    && (key.0 == sender
+                        || self.owners.get(*key).is_some_and(|owner| owner == sender))
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Returns a deterministic snapshot of all registered SNI items.
     #[must_use]
     pub fn snapshot_items(&self) -> Vec<SniItemSummary> {
@@ -299,13 +466,23 @@ impl SniState {
 /// D-Bus `org.kde.StatusNotifierWatcher` interface backed by shared [`SniState`].
 pub struct StatusNotifierWatcherDbus {
     state: Arc<Mutex<SniState>>,
+    on_change: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl StatusNotifierWatcherDbus {
     /// Creates a new D-Bus watcher interface wrapping `state`.
     #[must_use]
     pub fn new(state: Arc<Mutex<SniState>>) -> Self {
-        Self { state }
+        Self::with_notify(state, Arc::new(|| {}))
+    }
+
+    /// Creates a new D-Bus watcher interface wrapping `state` with an `on_change` callback.
+    #[must_use]
+    pub fn with_notify(
+        state: Arc<Mutex<SniState>>,
+        on_change: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self { state, on_change }
     }
 }
 
@@ -314,6 +491,7 @@ fn spawn_sni_metadata_fetch(
     state: Arc<Mutex<SniState>>,
     service: String,
     object_path: String,
+    on_change: Arc<dyn Fn() + Send + Sync>,
 ) {
     if let Err(err) = thread::Builder::new()
         .name("tycho-bar-sni-fetch".to_owned())
@@ -331,6 +509,11 @@ fn spawn_sni_metadata_fetch(
             let title: Option<String> = proxy.get_property("Title").ok();
             let icon_name: Option<String> = proxy.get_property("IconName").ok();
             let status: Option<String> = proxy.get_property("Status").ok();
+            let icon_pixmap_raw: Option<Vec<(i32, i32, Vec<u8>)>> =
+                proxy.get_property("IconPixmap").ok();
+            let icon_pixmap = icon_pixmap_raw
+                .as_deref()
+                .and_then(|candidates| select_best_icon_pixmap(candidates, DEFAULT_SNI_ICON_PX));
             if let Ok(mut guard) = state.lock() {
                 let _ = guard.apply_fetched_metadata(
                     &service,
@@ -340,7 +523,11 @@ fn spawn_sni_metadata_fetch(
                     icon_name.as_deref(),
                     status.as_deref(),
                 );
+                if icon_pixmap_raw.is_some() {
+                    let _ = guard.set_icon_pixmap(&service, &object_path, icon_pixmap);
+                }
             }
+            on_change();
         })
     {
         eprintln!("warning: failed to spawn SNI metadata fetch thread: {err}");
@@ -375,6 +562,7 @@ impl StatusNotifierWatcherDbus {
             Arc::clone(&self.state),
             item.service,
             item.object_path,
+            Arc::clone(&self.on_change),
         );
         Ok(())
     }
@@ -444,6 +632,15 @@ impl StatusNotifierWatcherDbus {
 /// Connects to the session bus before returning so environments without an active D-Bus
 /// session fail cleanly with [`BarError::Dbus`].
 pub fn spawn_sni_watcher(state: Arc<Mutex<SniState>>) -> Result<JoinHandle<()>, BarError> {
+    spawn_sni_watcher_with_notify(state, Arc::new(|| {}))
+}
+
+/// Starts the `org.kde.StatusNotifierWatcher` D-Bus service on a background thread and invokes
+/// `on_change` whenever SNI item metadata, pixmaps, registrations, or owner removals change.
+pub fn spawn_sni_watcher_with_notify(
+    state: Arc<Mutex<SniState>>,
+    on_change: Arc<dyn Fn() + Send + Sync>,
+) -> Result<JoinHandle<()>, BarError> {
     let local_host = {
         let mut guard = state
             .lock()
@@ -451,7 +648,8 @@ pub fn spawn_sni_watcher(state: Arc<Mutex<SniState>>) -> Result<JoinHandle<()>, 
         guard.register_local_host(std::process::id())
     };
 
-    let watcher = StatusNotifierWatcherDbus::new(Arc::clone(&state));
+    let watcher =
+        StatusNotifierWatcherDbus::with_notify(Arc::clone(&state), Arc::clone(&on_change));
     let connection = zbus::blocking::connection::Builder::session()
         .map_err(|err| BarError::Dbus(err.to_string()))?
         .name(WATCHER_BUS_NAME)
@@ -470,13 +668,11 @@ pub fn spawn_sni_watcher(state: Arc<Mutex<SniState>>) -> Result<JoinHandle<()>, 
     let handle = thread::Builder::new()
         .name("tycho-bar-sni-watcher".to_owned())
         .spawn(move || {
-            let signals = match BlockingDBusProxy::new(&connection)
-                .and_then(|dbus_proxy| dbus_proxy.receive_name_owner_changed())
-            {
-                Ok(signals) => signals,
+            let dbus_proxy = match BlockingDBusProxy::new(&connection) {
+                Ok(proxy) => proxy,
                 Err(err) => {
                     eprintln!(
-                        "warning: SNI NameOwnerChanged watch unavailable (keeping watcher alive): {err}"
+                        "warning: SNI D-Bus signal watch unavailable (keeping watcher alive): {err}"
                     );
                     loop {
                         thread::park();
@@ -484,30 +680,102 @@ pub fn spawn_sni_watcher(state: Arc<Mutex<SniState>>) -> Result<JoinHandle<()>, 
                 }
             };
 
-            for signal in signals {
-                let Ok(args) = signal.args() else {
+            if let Ok(rule) = MatchRule::builder()
+                .msg_type(MessageType::Signal)
+                .interface("org.freedesktop.DBus")
+                .and_then(|b| b.member("NameOwnerChanged"))
+                .map(|b| b.build())
+            {
+                if let Err(err) = dbus_proxy.add_match_rule(rule) {
+                    eprintln!("warning: failed to register SNI NameOwnerChanged match rule: {err}");
+                }
+            }
+
+            for member in SNI_REFRESH_SIGNALS {
+                if let Ok(rule) = MatchRule::builder()
+                    .msg_type(MessageType::Signal)
+                    .interface(SNI_ITEM_INTERFACE)
+                    .and_then(|b| b.member(*member))
+                    .map(|b| b.build())
+                {
+                    if let Err(err) = dbus_proxy.add_match_rule(rule) {
+                        eprintln!(
+                            "warning: failed to register SNI {member} signal match rule: {err}"
+                        );
+                    }
+                }
+            }
+
+            let messages = zbus::blocking::MessageIterator::from(&connection);
+            for msg_result in messages {
+                let Ok(msg) = msg_result else {
                     continue;
                 };
-                if args.new_owner().is_none() {
-                    let vanished = args.name().as_str();
-                    let removed_keys = if let Ok(mut guard) = state.lock() {
-                        guard.remove_by_owner_keys(vanished)
-                    } else {
-                        Vec::new()
-                    };
-                    for key in removed_keys {
-                        if let Err(err) = connection.emit_signal(
-                            None::<&str>,
-                            WATCHER_OBJECT_PATH,
-                            WATCHER_BUS_NAME,
-                            "StatusNotifierItemUnregistered",
-                            &(key.as_str(),),
-                        ) {
-                            eprintln!(
-                                "warning: failed to emit StatusNotifierItemUnregistered for `{key}`: {err}"
+                if msg.message_type() != MessageType::Signal {
+                    continue;
+                }
+                let header = msg.header();
+                let iface = header.interface().map(|name| name.as_str());
+                let member = header.member().map(|name| name.as_str());
+
+                match (iface, member) {
+                    (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) => {
+                        let Ok((name, _old_owner, new_owner)): zbus::Result<(
+                            String,
+                            String,
+                            String,
+                        )> = msg.body().deserialize() else {
+                            continue;
+                        };
+                        if new_owner.is_empty() {
+                            let removed_keys = if let Ok(mut guard) = state.lock() {
+                                guard.remove_by_owner_keys(&name)
+                            } else {
+                                Vec::new()
+                            };
+                            if !removed_keys.is_empty() {
+                                for key in removed_keys {
+                                    if let Err(err) = connection.emit_signal(
+                                        None::<&str>,
+                                        WATCHER_OBJECT_PATH,
+                                        WATCHER_BUS_NAME,
+                                        "StatusNotifierItemUnregistered",
+                                        &(key.as_str(),),
+                                    ) {
+                                        eprintln!(
+                                            "warning: failed to emit StatusNotifierItemUnregistered for `{key}`: {err}"
+                                        );
+                                    }
+                                }
+                                on_change();
+                            }
+                        }
+                    }
+                    (Some(SNI_ITEM_INTERFACE), Some(sig))
+                        if SNI_REFRESH_SIGNALS.contains(&sig) =>
+                    {
+                        let Some(sender) = header.sender().map(|s| s.as_str()) else {
+                            continue;
+                        };
+                        let Some(object_path) = header.path().map(|p| p.as_str()) else {
+                            continue;
+                        };
+                        let matches = if let Ok(guard) = state.lock() {
+                            guard.matching_items_for_signal(sender, object_path)
+                        } else {
+                            Vec::new()
+                        };
+                        for (service, path) in matches {
+                            spawn_sni_metadata_fetch(
+                                connection.inner().clone(),
+                                Arc::clone(&state),
+                                service,
+                                path,
+                                Arc::clone(&on_change),
                             );
                         }
                     }
+                    _ => {}
                 }
             }
             // Keep the owned D-Bus connection alive if the signal stream terminates.
@@ -734,5 +1002,87 @@ mod tests {
             activate_sni_item("org.example.App", "", 0, 0),
             Err(BarError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn sni_pixmap_argb32_conversion_selection_and_validation() {
+        let make_argb = |w: i32, h: i32, argb_px: [u8; 4]| -> (i32, i32, Vec<u8>) {
+            let mut buf = Vec::with_capacity((w as usize) * (h as usize) * 4);
+            for _ in 0..((w as usize) * (h as usize)) {
+                buf.extend_from_slice(&argb_px);
+            }
+            (w, h, buf)
+        };
+
+        // Selects 16x16 over 32x32 and 8x8 for target_px = 16, and converts [A,R,G,B] -> [R,G,B,A].
+        let candidates = vec![
+            make_argb(8, 8, [0x10, 0x20, 0x30, 0x40]),
+            make_argb(32, 32, [0xAA, 0xBB, 0xCC, 0xDD]),
+            make_argb(16, 16, [0xFF, 0x11, 0x22, 0x33]),
+        ];
+        let picked = select_best_icon_pixmap(&candidates, 16).expect("should select 16x16");
+        assert_eq!(picked.width, 16);
+        assert_eq!(picked.height, 16);
+        assert_eq!(picked.rgba.len(), 16 * 16 * 4);
+        assert_eq!(&picked.rgba[0..4], &[0x11, 0x22, 0x33, 0xFF]);
+
+        // Falls back to largest < 16 when no candidate has max(w, h) >= 16.
+        let small_only = vec![
+            make_argb(4, 4, [0x80, 0x01, 0x02, 0x03]),
+            make_argb(12, 12, [0x90, 0x04, 0x05, 0x06]),
+            make_argb(8, 8, [0xA0, 0x07, 0x08, 0x09]),
+        ];
+        let fallback = select_best_icon_pixmap(&small_only, 16).expect("should fall back to 12x12");
+        assert_eq!(fallback.width, 12);
+        assert_eq!(fallback.height, 12);
+        assert_eq!(&fallback.rgba[0..4], &[0x04, 0x05, 0x06, 0x90]);
+
+        // Rejects zero, negative, oversized (> 256), and length-mismatched buffers.
+        let invalid = vec![
+            (0, 16, vec![]),
+            (16, 0, vec![]),
+            (-16, 16, vec![0; 16 * 16 * 4]),
+            (16, -4, vec![0; 16 * 4 * 4]),
+            (257, 16, vec![0; 257 * 16 * 4]),
+            (16, 257, vec![0; 16 * 257 * 4]),
+            (16, 16, vec![0; 16 * 16 * 4 - 1]),
+            (16, 16, vec![0; 16 * 16 * 4 + 4]),
+        ];
+        assert!(select_best_icon_pixmap(&invalid, 16).is_none());
+        assert!(select_best_icon_pixmap(&[], 16).is_none());
+
+        // Boundary 256x256 is accepted.
+        let max_valid = vec![(256, 1, [0xEE, 0x12, 0x34, 0x56].repeat(256))];
+        let max_picked = select_best_icon_pixmap(&max_valid, 16).expect("256x1 should be valid");
+        assert_eq!(max_picked.width, 256);
+        assert_eq!(max_picked.height, 1);
+        assert_eq!(&max_picked.rgba[0..4], &[0x12, 0x34, 0x56, 0xEE]);
+    }
+
+    #[test]
+    fn sni_secondary_activate_and_context_menu_reject_invalid_tokens() {
+        for (service, path) in [
+            ("", "/StatusNotifierItem"),
+            ("bad service", "/StatusNotifierItem"),
+            ("org.example.App\n", "/StatusNotifierItem"),
+            ("org.example.App", "StatusNotifierItem"),
+            ("org.example.App", ""),
+            ("org.example.App", "/Status Notifier"),
+        ] {
+            assert!(
+                matches!(
+                    secondary_activate_sni_item(service, path, 0, 0),
+                    Err(BarError::Validation(_))
+                ),
+                "secondary_activate_sni_item should reject ({service:?}, {path:?})"
+            );
+            assert!(
+                matches!(
+                    context_menu_sni_item(service, path, 0, 0),
+                    Err(BarError::Validation(_))
+                ),
+                "context_menu_sni_item should reject ({service:?}, {path:?})"
+            );
+        }
     }
 }

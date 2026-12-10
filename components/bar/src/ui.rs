@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use crate::sni::{SniItemSummary, SniStatus};
 use crate::{format_bar_summary, BarConfig, BarError, BarPosition, BarSnapshot, MIN_BAR_WIDTH_PX};
 
 /// Wayland layer-shell namespace for the `tycho-bar` panel surface.
@@ -104,6 +105,16 @@ window,
     color: #ff9db8;
 }
 "#;
+
+/// Returns all SNI tray items that should be visible in the bar (excluding `Passive` items)
+/// while preserving their original slice order.
+#[must_use]
+pub fn visible_tray_items(items: &[SniItemSummary]) -> Vec<&SniItemSummary> {
+    items
+        .iter()
+        .filter(|item| item.status != SniStatus::Passive)
+        .collect()
+}
 
 /// Computes the canonical edge name and layer-shell anchor summary for `position`.
 #[must_use]
@@ -221,12 +232,16 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
     use serde::Deserialize;
 
-    use crate::sni::{spawn_sni_watcher, SniState, SniStatus};
+    use crate::sni::{spawn_sni_watcher_with_notify, SniState};
     use crate::{
         collect_bar_snapshot, format_bluetooth_label, format_clock_safe, truncate_label,
-        BarBackend, QuickAction, SystemBarBackend, IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV,
-        MAX_IPC_LINE_BYTES,
+        BarBackend, QuickAction, SystemBarBackend, WorkspaceItem, BAR_CONTRACT_VERSION,
+        IPC_PROTOCOL_VERSION, IPC_SOCKET_ENV, MAX_IPC_LINE_BYTES,
     };
+
+    thread_local! {
+        static FAST_REFRESH_CB: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+    }
 
     #[derive(Debug, Deserialize)]
     enum WireIpcEvent {
@@ -251,6 +266,25 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         audio_mute_btn: gtk4::Button,
         power_btn: gtk4::Button,
     }
+
+    #[derive(Clone)]
+    struct MonitorBarEntry {
+        monitor: Option<gdk::Monitor>,
+        window: gtk4::Window,
+        widgets: BarWidgets,
+        closing: Rc<Cell<bool>>,
+    }
+
+    struct FastRefreshData {
+        workspaces: Vec<WorkspaceItem>,
+        active_workspace: u32,
+        focused_app_id: Option<String>,
+        compositor_connected: bool,
+        tray_items: Vec<SniItemSummary>,
+        clock_text: String,
+    }
+
+    type RefreshCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
     fn spawn_worker<T, F, C>(work: F, on_done: C)
     where
@@ -384,273 +418,426 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         }
     }
 
-    config.validate()?;
-
-    gtk4::init().map_err(|err| BarError::Io(io::Error::other(err.to_string())))?;
-
-    if let Some(settings) = gtk4::Settings::default() {
-        settings.set_gtk_enable_animations(false);
+    struct MonitorWindowContext {
+        backend: Arc<SystemBarBackend>,
+        audio_in_flight: Rc<Cell<bool>>,
+        power_in_flight: Rc<Cell<bool>>,
+        full_refresh_slot: RefreshCallback,
+        stop_events: Arc<AtomicBool>,
+        main_loop: glib::MainLoop,
     }
 
-    let provider = gtk4::CssProvider::new();
-    provider.load_from_data(BAR_CSS);
-    if let Some(display) = gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
+    fn build_bar_window_for_monitor(
+        config: &BarConfig,
+        monitor: Option<&gdk::Monitor>,
+        ctx: &MonitorWindowContext,
+    ) -> MonitorBarEntry {
+        let window = gtk4::Window::builder()
+            .title("Tycho Bar")
+            .decorated(false)
+            .resizable(false)
+            .height_request(config.height_px)
+            .build();
 
-    let window = gtk4::Window::builder()
-        .title("Tycho Bar")
-        .decorated(false)
-        .resizable(false)
-        .height_request(config.height_px)
-        .build();
+        window.init_layer_shell();
+        window.set_layer(Layer::Top);
+        window.set_namespace(Some(BAR_NAMESPACE));
+        if let Some(mon) = monitor {
+            window.set_monitor(Some(mon));
+        }
+        window.set_anchor(Edge::Left, true);
+        window.set_anchor(Edge::Right, true);
+        window.set_anchor(Edge::Top, config.position == BarPosition::Top);
+        window.set_anchor(Edge::Bottom, config.position == BarPosition::Bottom);
+        window.auto_exclusive_zone_enable();
+        window.set_keyboard_mode(KeyboardMode::None);
 
-    window.init_layer_shell();
-    window.set_layer(Layer::Top);
-    window.set_namespace(Some(BAR_NAMESPACE));
-    window.set_anchor(Edge::Left, true);
-    window.set_anchor(Edge::Right, true);
-    window.set_anchor(Edge::Top, config.position == BarPosition::Top);
-    window.set_anchor(Edge::Bottom, config.position == BarPosition::Bottom);
-    window.auto_exclusive_zone_enable();
-    window.set_keyboard_mode(KeyboardMode::None);
+        let root = gtk4::CenterBox::new();
+        root.add_css_class("tycho-bar-root");
+        root.set_height_request(config.height_px);
 
-    let root = gtk4::CenterBox::new();
-    root.add_css_class("tycho-bar-root");
-    root.set_height_request(config.height_px);
+        // Start region: Apps launcher, dynamic workspace pills, focused window/app label.
+        let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        left_box.add_css_class("bar-left");
 
-    // Start region: Apps launcher, dynamic workspace pills, focused window/app label.
-    let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-    left_box.add_css_class("bar-left");
+        let launcher_btn = gtk4::Button::with_label("Apps");
+        launcher_btn.set_has_frame(false);
+        launcher_btn.add_css_class("bar-btn");
+        launcher_btn.set_tooltip_text(Some("Open Application Launcher"));
+        left_box.append(&launcher_btn);
 
-    let launcher_btn = gtk4::Button::with_label("Apps");
-    launcher_btn.set_has_frame(false);
-    launcher_btn.add_css_class("bar-btn");
-    launcher_btn.set_tooltip_text(Some("Open Application Launcher"));
-    left_box.append(&launcher_btn);
+        let workspaces_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        workspaces_box.add_css_class("bar-workspaces");
+        left_box.append(&workspaces_box);
 
-    let workspaces_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    workspaces_box.add_css_class("bar-workspaces");
-    left_box.append(&workspaces_box);
+        let max_title_chars_i32 = i32::try_from(config.max_title_chars).unwrap_or(48);
+        let focused_label = gtk4::Label::new(None);
+        focused_label.add_css_class("bar-focused-title");
+        focused_label.set_xalign(0.0);
+        focused_label.set_ellipsize(pango::EllipsizeMode::End);
+        focused_label.set_max_width_chars(max_title_chars_i32);
+        left_box.append(&focused_label);
 
-    let max_title_chars_i32 = i32::try_from(config.max_title_chars).unwrap_or(48);
-    let focused_label = gtk4::Label::new(None);
-    focused_label.add_css_class("bar-focused-title");
-    focused_label.set_xalign(0.0);
-    focused_label.set_ellipsize(pango::EllipsizeMode::End);
-    focused_label.set_max_width_chars(max_title_chars_i32);
-    left_box.append(&focused_label);
+        // Center region: live local clock.
+        let initial_clock = format_clock_safe(&config.clock_format);
+        let clock_label = gtk4::Label::new(Some(&initial_clock));
+        clock_label.add_css_class("bar-clock");
 
-    // Center region: live local clock.
-    let initial_clock = format_clock_safe(&config.clock_format);
-    let clock_label = gtk4::Label::new(Some(&initial_clock));
-    clock_label.add_css_class("bar-clock");
+        // End region: SNI tray + quick-access controls.
+        let right_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        right_box.add_css_class("bar-right");
 
-    // End region: SNI tray + quick-access controls.
-    let right_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    right_box.add_css_class("bar-right");
+        let tray_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        tray_box.add_css_class("bar-tray");
+        if config.show_sni_tray {
+            right_box.append(&tray_box);
+        }
 
-    let tray_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    tray_box.add_css_class("bar-tray");
-    if config.show_sni_tray {
-        right_box.append(&tray_box);
-    }
+        let network_btn = gtk4::Button::with_label("Net: --");
+        network_btn.set_has_frame(false);
+        network_btn.add_css_class("bar-btn");
+        network_btn.set_tooltip_text(Some("Open Network Settings (tycho-control)"));
+        right_box.append(&network_btn);
 
-    let network_btn = gtk4::Button::with_label("Net: --");
-    network_btn.set_has_frame(false);
-    network_btn.add_css_class("bar-btn");
-    network_btn.set_tooltip_text(Some("Open Network Settings (tycho-control)"));
-    right_box.append(&network_btn);
+        let bluetooth_btn = gtk4::Button::with_label("BT");
+        bluetooth_btn.set_has_frame(false);
+        bluetooth_btn.add_css_class("bar-btn");
+        bluetooth_btn.set_tooltip_text(Some("Open Bluetooth TUI (bluetui)"));
+        right_box.append(&bluetooth_btn);
 
-    let bluetooth_btn = gtk4::Button::with_label("BT");
-    bluetooth_btn.set_has_frame(false);
-    bluetooth_btn.add_css_class("bar-btn");
-    bluetooth_btn.set_tooltip_text(Some("Open Bluetooth TUI (bluetui)"));
-    right_box.append(&bluetooth_btn);
+        let audio_mute_btn = gtk4::Button::with_label("Vol: --");
+        audio_mute_btn.set_has_frame(false);
+        audio_mute_btn.add_css_class("bar-btn");
+        audio_mute_btn.set_tooltip_text(Some("Toggle Audio Mute"));
+        right_box.append(&audio_mute_btn);
 
-    let audio_mute_btn = gtk4::Button::with_label("Vol: --");
-    audio_mute_btn.set_has_frame(false);
-    audio_mute_btn.add_css_class("bar-btn");
-    audio_mute_btn.set_tooltip_text(Some("Toggle Audio Mute"));
-    right_box.append(&audio_mute_btn);
+        let mixer_btn = gtk4::Button::with_label("Mixer");
+        mixer_btn.set_has_frame(false);
+        mixer_btn.add_css_class("bar-btn");
+        mixer_btn.set_tooltip_text(Some("Open Audio Mixer"));
+        right_box.append(&mixer_btn);
 
-    let mixer_btn = gtk4::Button::with_label("Mixer");
-    mixer_btn.set_has_frame(false);
-    mixer_btn.add_css_class("bar-btn");
-    mixer_btn.set_tooltip_text(Some("Open Audio Mixer"));
-    right_box.append(&mixer_btn);
+        let power_btn = gtk4::Button::with_label("Pwr: --");
+        power_btn.set_has_frame(false);
+        power_btn.add_css_class("bar-btn");
+        power_btn.set_tooltip_text(Some("Cycle Power Profile"));
+        right_box.append(&power_btn);
 
-    let power_btn = gtk4::Button::with_label("Pwr: --");
-    power_btn.set_has_frame(false);
-    power_btn.add_css_class("bar-btn");
-    power_btn.set_tooltip_text(Some("Cycle Power Profile"));
-    right_box.append(&power_btn);
+        let monitor_btn = gtk4::Button::with_label("Mon");
+        monitor_btn.set_has_frame(false);
+        monitor_btn.add_css_class("bar-btn");
+        monitor_btn.set_tooltip_text(Some("Open System Monitor (btop)"));
+        right_box.append(&monitor_btn);
 
-    let monitor_btn = gtk4::Button::with_label("Mon");
-    monitor_btn.set_has_frame(false);
-    monitor_btn.add_css_class("bar-btn");
-    monitor_btn.set_tooltip_text(Some("Open System Monitor (btop)"));
-    right_box.append(&monitor_btn);
+        let power_menu_btn = gtk4::Button::with_label("Power");
+        power_menu_btn.set_has_frame(false);
+        power_menu_btn.add_css_class("power-menu-btn");
+        power_menu_btn.set_tooltip_text(Some("Open Power Menu"));
+        right_box.append(&power_menu_btn);
 
-    let power_menu_btn = gtk4::Button::with_label("Power");
-    power_menu_btn.set_has_frame(false);
-    power_menu_btn.add_css_class("power-menu-btn");
-    power_menu_btn.set_tooltip_text(Some("Open Power Menu"));
-    right_box.append(&power_menu_btn);
+        root.set_start_widget(Some(&left_box));
+        root.set_center_widget(Some(&clock_label));
+        root.set_end_widget(Some(&right_box));
+        window.set_child(Some(&root));
 
-    root.set_start_widget(Some(&left_box));
-    root.set_center_widget(Some(&clock_label));
-    root.set_end_widget(Some(&right_box));
-    window.set_child(Some(&root));
+        let wire_quick_action = |button: &gtk4::Button, action: QuickAction| {
+            let backend_job = Arc::clone(&ctx.backend);
+            button.connect_clicked(move |_| {
+                let backend_inner = Arc::clone(&backend_job);
+                spawn_worker(
+                    move || backend_inner.launch_quick_action(action),
+                    move |outcome| match outcome {
+                        Some(Ok(())) => {}
+                        Some(Err(err)) => {
+                            eprintln!("warning: quick action {action:?} failed: {err}");
+                        }
+                        None => {
+                            eprintln!("warning: quick action {action:?} worker failed");
+                        }
+                    },
+                );
+            });
+        };
 
-    let backend = Arc::new(SystemBarBackend::with_compositor_socket(
-        config.clone(),
-        compositor_socket.clone(),
-    ));
-    let sni_state = Arc::new(Mutex::new(SniState::new()));
-    if config.show_sni_tray {
-        if let Err(err) = spawn_sni_watcher(Arc::clone(&sni_state)) {
-            eprintln!("warning: D-Bus SNI watcher unavailable (continuing without tray): {err}");
+        wire_quick_action(&launcher_btn, QuickAction::Launcher);
+        wire_quick_action(&network_btn, QuickAction::NetworkSettings);
+        wire_quick_action(&bluetooth_btn, QuickAction::BluetoothTui);
+        wire_quick_action(&mixer_btn, QuickAction::AudioMixer);
+        wire_quick_action(&monitor_btn, QuickAction::SystemMonitor);
+        wire_quick_action(&power_menu_btn, QuickAction::PowerMenu);
+
+        // Audio mute toggle with in-flight guard and JoinError/Err recovery.
+        {
+            let backend_job = Arc::clone(&ctx.backend);
+            let in_flight = Rc::clone(&ctx.audio_in_flight);
+            let refresh_after = Rc::clone(&ctx.full_refresh_slot);
+            audio_mute_btn.connect_clicked(move |btn| {
+                if in_flight.get() {
+                    return;
+                }
+                in_flight.set(true);
+                btn.set_sensitive(false);
+
+                let btn_done = btn.clone();
+                let in_flight_done = Rc::clone(&in_flight);
+                let backend_inner = Arc::clone(&backend_job);
+                let refresh_done = Rc::clone(&refresh_after);
+                spawn_worker(
+                    move || backend_inner.toggle_audio_mute(),
+                    move |outcome| {
+                        in_flight_done.set(false);
+                        btn_done.set_sensitive(true);
+                        match outcome {
+                            Some(Ok(ind)) => {
+                                let label = if ind.muted {
+                                    "Vol: Mute".to_owned()
+                                } else {
+                                    format!("Vol: {}%", ind.volume_pct)
+                                };
+                                btn_done.set_label(&label);
+                                set_class(&btn_done, "status-muted", ind.muted);
+                                if let Some(cb) = refresh_done.borrow().as_ref() {
+                                    cb();
+                                }
+                            }
+                            Some(Err(err)) => {
+                                eprintln!("warning: failed to toggle audio mute: {err}");
+                            }
+                            None => {
+                                eprintln!("warning: audio mute toggle worker failed");
+                            }
+                        }
+                    },
+                );
+            });
+        }
+
+        // Power profile cycle with in-flight guard and JoinError/Err recovery.
+        {
+            let backend_job = Arc::clone(&ctx.backend);
+            let in_flight = Rc::clone(&ctx.power_in_flight);
+            let refresh_after = Rc::clone(&ctx.full_refresh_slot);
+            power_btn.connect_clicked(move |btn| {
+                if in_flight.get() {
+                    return;
+                }
+                in_flight.set(true);
+                btn.set_sensitive(false);
+
+                let btn_done = btn.clone();
+                let in_flight_done = Rc::clone(&in_flight);
+                let backend_inner = Arc::clone(&backend_job);
+                let refresh_done = Rc::clone(&refresh_after);
+                spawn_worker(
+                    move || backend_inner.cycle_power_profile(),
+                    move |outcome| {
+                        in_flight_done.set(false);
+                        btn_done.set_sensitive(true);
+                        match outcome {
+                            Some(Ok(ind)) => {
+                                btn_done.set_label(&ind.profile);
+                                set_class(&btn_done, "status-muted", false);
+                                if let Some(cb) = refresh_done.borrow().as_ref() {
+                                    cb();
+                                }
+                            }
+                            Some(Err(err)) => {
+                                eprintln!("warning: failed to cycle power profile: {err}");
+                            }
+                            None => {
+                                eprintln!("warning: power profile cycle worker failed");
+                            }
+                        }
+                    },
+                );
+            });
+        }
+
+        let closing = Rc::new(Cell::new(false));
+        {
+            let loop_for_close = ctx.main_loop.clone();
+            let stop_for_close = Arc::clone(&ctx.stop_events);
+            let closing_flag = Rc::clone(&closing);
+            window.connect_close_request(move |_| {
+                if !closing_flag.get() {
+                    stop_for_close.store(true, Ordering::Release);
+                    if loop_for_close.is_running() {
+                        loop_for_close.quit();
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let loop_for_destroy = ctx.main_loop.clone();
+            let stop_for_destroy = Arc::clone(&ctx.stop_events);
+            let closing_flag = Rc::clone(&closing);
+            window.connect_destroy(move |_| {
+                if !closing_flag.get() {
+                    stop_for_destroy.store(true, Ordering::Release);
+                    if loop_for_destroy.is_running() {
+                        loop_for_destroy.quit();
+                    }
+                }
+            });
+        }
+
+        let widgets = BarWidgets {
+            workspaces_box,
+            focused_label,
+            clock_label,
+            tray_box,
+            network_btn,
+            bluetooth_btn,
+            audio_mute_btn,
+            power_btn,
+        };
+
+        MonitorBarEntry {
+            monitor: monitor.cloned(),
+            window,
+            widgets,
+            closing,
         }
     }
 
-    let widgets = BarWidgets {
-        workspaces_box,
-        focused_label,
-        clock_label,
-        tray_box,
-        network_btn: network_btn.clone(),
-        bluetooth_btn: bluetooth_btn.clone(),
-        audio_mute_btn: audio_mute_btn.clone(),
-        power_btn: power_btn.clone(),
-    };
-
-    let config_rc = Rc::new(config.clone());
-    let refresh_in_flight = Rc::new(Cell::new(false));
-    let refresh_pending = Rc::new(Cell::new(false));
-
-    type RefreshCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
-    let refresh_slot: RefreshCallback = Rc::new(RefCell::new(None));
-
-    let apply_snapshot = {
-        let widgets = widgets.clone();
-        let window_for_apply = window.clone();
-        let config_rc = Rc::clone(&config_rc);
-        let backend = Arc::clone(&backend);
-        let refresh_slot = Rc::clone(&refresh_slot);
-        Rc::new(move |snapshot: BarSnapshot| {
-            let monitor_width = window_for_apply.surface().and_then(|surface| {
-                gdk::Display::default()
-                    .and_then(|display| display.monitor_at_surface(&surface))
-                    .map(|monitor| monitor.geometry().width())
+    fn apply_snapshot_to_entry(
+        entry: &MonitorBarEntry,
+        snapshot: &BarSnapshot,
+        config: &BarConfig,
+        backend: &Arc<SystemBarBackend>,
+        fast_refresh_slot: &RefreshCallback,
+    ) {
+        let monitor_width = entry
+            .monitor
+            .as_ref()
+            .map(|monitor| monitor.geometry().width())
+            .or_else(|| {
+                entry.window.surface().and_then(|surface| {
+                    gdk::Display::default()
+                        .and_then(|display| display.monitor_at_surface(&surface))
+                        .map(|monitor| monitor.geometry().width())
+                })
             });
-            let bar_width = resolve_effective_bar_width(window_for_apply.width(), monitor_width);
-            let labels = format_bar_summary(&snapshot, bar_width, config_rc.max_title_chars);
+        let bar_width = resolve_effective_bar_width(entry.window.width(), monitor_width);
+        let labels = format_bar_summary(snapshot, bar_width, config.max_title_chars);
 
-            let title_cap = if bar_width <= MIN_BAR_WIDTH_PX {
-                config_rc.max_title_chars.min(18)
-            } else {
-                config_rc.max_title_chars
-            };
-            widgets
-                .focused_label
-                .set_max_width_chars(i32::try_from(title_cap).unwrap_or(48));
+        let title_cap = if bar_width <= MIN_BAR_WIDTH_PX {
+            config.max_title_chars.min(18)
+        } else {
+            config.max_title_chars
+        };
+        entry
+            .widgets
+            .focused_label
+            .set_max_width_chars(i32::try_from(title_cap).unwrap_or(48));
 
-            widgets.clock_label.set_text(&labels.clock);
-            widgets.focused_label.set_text(&labels.focused_title);
-            widgets
-                .focused_label
-                .set_visible(!labels.focused_title.is_empty());
+        entry.widgets.clock_label.set_text(&labels.clock);
+        entry.widgets.focused_label.set_text(&labels.focused_title);
+        entry
+            .widgets
+            .focused_label
+            .set_visible(!labels.focused_title.is_empty());
 
-            // Rebuild workspace pills.
-            while let Some(child) = widgets.workspaces_box.first_child() {
-                widgets.workspaces_box.remove(&child);
-            }
-            if snapshot.compositor_connected && !snapshot.workspaces.is_empty() {
-                for ws in &snapshot.workspaces {
-                    let ws_btn = gtk4::Button::with_label(&ws.index.to_string());
-                    ws_btn.set_has_frame(false);
-                    ws_btn.add_css_class("workspace-btn");
-                    if ws.active {
-                        ws_btn.add_css_class("active");
-                    }
-                    ws_btn.set_tooltip_text(Some(&format!(
-                        "Workspace {} ({} windows)",
-                        ws.index, ws.window_count
-                    )));
-
-                    let ws_index = ws.index;
-                    let backend_job = Arc::clone(&backend);
-                    let refresh_after = Rc::clone(&refresh_slot);
-                    ws_btn.connect_clicked(move |_| {
-                        let backend_inner = Arc::clone(&backend_job);
-                        let refresh_inner = Rc::clone(&refresh_after);
-                        spawn_worker(
-                            move || backend_inner.switch_workspace(ws_index),
-                            move |outcome| match outcome {
-                                Some(Ok(())) => {
-                                    if let Some(cb) = refresh_inner.borrow().as_ref() {
-                                        cb();
-                                    }
-                                }
-                                Some(Err(err)) => {
-                                    eprintln!(
-                                        "warning: failed to switch workspace to {ws_index}: {err}"
-                                    );
-                                }
-                                None => {
-                                    eprintln!("warning: workspace switch worker failed");
-                                }
-                            },
-                        );
-                    });
-
-                    widgets.workspaces_box.append(&ws_btn);
+        // Rebuild workspace pills.
+        while let Some(child) = entry.widgets.workspaces_box.first_child() {
+            entry.widgets.workspaces_box.remove(&child);
+        }
+        if snapshot.compositor_connected && !snapshot.workspaces.is_empty() {
+            for ws in &snapshot.workspaces {
+                let ws_btn = gtk4::Button::with_label(&ws.index.to_string());
+                ws_btn.set_has_frame(false);
+                ws_btn.add_css_class("workspace-btn");
+                if ws.active {
+                    ws_btn.add_css_class("active");
                 }
-            } else {
-                let offline_lbl = gtk4::Label::new(Some("WS --"));
-                offline_lbl.add_css_class("status-muted");
-                widgets.workspaces_box.append(&offline_lbl);
-            }
+                ws_btn.set_tooltip_text(Some(&format!(
+                    "Workspace {} ({} windows)",
+                    ws.index, ws.window_count
+                )));
 
-            // Rebuild SNI tray icons.
-            if config_rc.show_sni_tray {
-                while let Some(child) = widgets.tray_box.first_child() {
-                    widgets.tray_box.remove(&child);
-                }
-                for item in &snapshot.tray_items {
-                    let btn = gtk4::Button::builder().has_frame(false).build();
-                    btn.add_css_class("tray-btn");
-                    if !item.icon_name.is_empty() {
-                        let icon_path = Path::new(&item.icon_name);
-                        let img = if icon_path.is_absolute() && icon_path.is_file() {
-                            gtk4::Image::from_file(icon_path)
-                        } else {
-                            gtk4::Image::from_icon_name(&item.icon_name)
-                        };
-                        img.set_pixel_size(16);
-                        btn.set_child(Some(&img));
-                    } else {
-                        let fallback = truncate_label(&item.title, 10);
-                        btn.set_label(&fallback);
-                    }
-                    let tip = if item.title.is_empty() {
-                        item.id.as_str()
-                    } else {
-                        item.title.as_str()
-                    };
-                    btn.set_tooltip_text(Some(tip));
-                    set_class(
-                        &btn,
-                        "status-alert",
-                        item.status == SniStatus::NeedsAttention,
+                let ws_index = ws.index;
+                let backend_job = Arc::clone(backend);
+                let refresh_after = Rc::clone(fast_refresh_slot);
+                ws_btn.connect_clicked(move |_| {
+                    let backend_inner = Arc::clone(&backend_job);
+                    let refresh_inner = Rc::clone(&refresh_after);
+                    spawn_worker(
+                        move || backend_inner.switch_workspace(ws_index),
+                        move |outcome| match outcome {
+                            Some(Ok(())) => {
+                                if let Some(cb) = refresh_inner.borrow().as_ref() {
+                                    cb();
+                                }
+                            }
+                            Some(Err(err)) => {
+                                eprintln!(
+                                    "warning: failed to switch workspace to {ws_index}: {err}"
+                                );
+                            }
+                            None => {
+                                eprintln!("warning: workspace switch worker failed");
+                            }
+                        },
                     );
-                    set_class(&btn, "status-muted", item.status == SniStatus::Passive);
+                });
 
+                entry.widgets.workspaces_box.append(&ws_btn);
+            }
+        } else {
+            let offline_lbl = gtk4::Label::new(Some("WS --"));
+            offline_lbl.add_css_class("status-muted");
+            entry.widgets.workspaces_box.append(&offline_lbl);
+        }
+
+        // Rebuild SNI tray icons (hiding Passive items).
+        if config.show_sni_tray {
+            while let Some(child) = entry.widgets.tray_box.first_child() {
+                entry.widgets.tray_box.remove(&child);
+            }
+            for item in visible_tray_items(&snapshot.tray_items) {
+                let btn = gtk4::Button::builder().has_frame(false).build();
+                btn.add_css_class("tray-btn");
+                if !item.icon_name.is_empty() {
+                    let icon_path = Path::new(&item.icon_name);
+                    let img = if icon_path.is_absolute() && icon_path.is_file() {
+                        gtk4::Image::from_file(icon_path)
+                    } else {
+                        gtk4::Image::from_icon_name(&item.icon_name)
+                    };
+                    img.set_pixel_size(16);
+                    btn.set_child(Some(&img));
+                } else if let Some(pixmap) = item.icon_pixmap.as_ref() {
+                    let bytes = glib::Bytes::from(&pixmap.rgba);
+                    let stride = (pixmap.width as usize) * 4;
+                    let texture = gdk::MemoryTexture::new(
+                        pixmap.width,
+                        pixmap.height,
+                        gdk::MemoryFormat::R8g8b8a8,
+                        &bytes,
+                        stride,
+                    );
+                    let img = gtk4::Image::from_paintable(Some(&texture));
+                    img.set_pixel_size(16);
+                    btn.set_child(Some(&img));
+                } else {
+                    let fallback = truncate_label(&item.title, 10);
+                    btn.set_label(&fallback);
+                }
+                let tip = if item.title.is_empty() {
+                    item.id.as_str()
+                } else {
+                    item.title.as_str()
+                };
+                btn.set_tooltip_text(Some(tip));
+                set_class(
+                    &btn,
+                    "status-alert",
+                    item.status == SniStatus::NeedsAttention,
+                );
+
+                // Primary click -> Activate.
+                {
                     let service = item.service.clone();
                     let object_path = item.object_path.clone();
                     btn.connect_clicked(move |_| {
@@ -677,52 +864,193 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                             },
                         );
                     });
-
-                    widgets.tray_box.append(&btn);
                 }
+
+                // Right-click (button 3) -> ContextMenu.
+                {
+                    let right_click = gtk4::GestureClick::new();
+                    right_click.set_button(3);
+                    let service = item.service.clone();
+                    let object_path = item.object_path.clone();
+                    right_click.connect_pressed(move |gesture, _, x, y| {
+                        gesture.set_state(gtk4::EventSequenceState::Claimed);
+                        let x_pos = x.round() as i32;
+                        let y_pos = y.round() as i32;
+                        let service_job = service.clone();
+                        let object_path_job = object_path.clone();
+                        let service_log = service.clone();
+                        let object_path_log = object_path.clone();
+                        spawn_worker(
+                            move || {
+                                crate::sni::context_menu_sni_item(
+                                    &service_job,
+                                    &object_path_job,
+                                    x_pos,
+                                    y_pos,
+                                )
+                            },
+                            move |outcome| match outcome {
+                                Some(Ok(())) => {}
+                                Some(Err(err)) => {
+                                    eprintln!(
+                                        "warning: failed to open SNI context menu for `{service_log}{object_path_log}`: {err}"
+                                    );
+                                }
+                                None => {
+                                    eprintln!(
+                                        "warning: SNI context menu worker failed for `{service_log}{object_path_log}`"
+                                    );
+                                }
+                            },
+                        );
+                    });
+                    btn.add_controller(right_click);
+                }
+
+                // Middle-click (button 2) -> SecondaryActivate.
+                {
+                    let middle_click = gtk4::GestureClick::new();
+                    middle_click.set_button(2);
+                    let service = item.service.clone();
+                    let object_path = item.object_path.clone();
+                    middle_click.connect_pressed(move |gesture, _, x, y| {
+                        gesture.set_state(gtk4::EventSequenceState::Claimed);
+                        let x_pos = x.round() as i32;
+                        let y_pos = y.round() as i32;
+                        let service_job = service.clone();
+                        let object_path_job = object_path.clone();
+                        let service_log = service.clone();
+                        let object_path_log = object_path.clone();
+                        spawn_worker(
+                            move || {
+                                crate::sni::secondary_activate_sni_item(
+                                    &service_job,
+                                    &object_path_job,
+                                    x_pos,
+                                    y_pos,
+                                )
+                            },
+                            move |outcome| match outcome {
+                                Some(Ok(())) => {}
+                                Some(Err(err)) => {
+                                    eprintln!(
+                                        "warning: failed to secondary-activate SNI item `{service_log}{object_path_log}`: {err}"
+                                    );
+                                }
+                                None => {
+                                    eprintln!(
+                                        "warning: SNI secondary-activate worker failed for `{service_log}{object_path_log}`"
+                                    );
+                                }
+                            },
+                        );
+                    });
+                    btn.add_controller(middle_click);
+                }
+
+                entry.widgets.tray_box.append(&btn);
             }
+        }
 
-            // Network & Bluetooth indicators.
-            widgets.network_btn.set_label(&labels.network);
-            let net_offline = snapshot
-                .network
-                .as_ref()
-                .map(|net| !net.connected)
-                .unwrap_or(true);
-            set_class(&widgets.network_btn, "status-muted", net_offline);
+        // Network & Bluetooth indicators.
+        entry.widgets.network_btn.set_label(&labels.network);
+        let net_offline = snapshot
+            .network
+            .as_ref()
+            .map(|net| !net.connected)
+            .unwrap_or(true);
+        set_class(&entry.widgets.network_btn, "status-muted", net_offline);
 
-            widgets
-                .bluetooth_btn
-                .set_label(format_bluetooth_label(snapshot.network.as_ref()));
-            let bt_muted = !snapshot
-                .network
-                .as_ref()
-                .is_some_and(|net| net.bluetooth_powered);
-            set_class(&widgets.bluetooth_btn, "status-muted", bt_muted);
+        entry
+            .widgets
+            .bluetooth_btn
+            .set_label(format_bluetooth_label(snapshot.network.as_ref()));
+        let bt_muted = !snapshot
+            .network
+            .as_ref()
+            .is_some_and(|net| net.bluetooth_powered);
+        set_class(&entry.widgets.bluetooth_btn, "status-muted", bt_muted);
 
-            // Audio indicator.
-            widgets.audio_mute_btn.set_label(&labels.audio);
-            let audio_muted = snapshot.audio.as_ref().map(|a| a.muted).unwrap_or(true);
-            set_class(&widgets.audio_mute_btn, "status-muted", audio_muted);
+        // Audio indicator.
+        entry.widgets.audio_mute_btn.set_label(&labels.audio);
+        let audio_muted = snapshot.audio.as_ref().map(|a| a.muted).unwrap_or(true);
+        set_class(&entry.widgets.audio_mute_btn, "status-muted", audio_muted);
 
-            // Power profile indicator.
-            widgets.power_btn.set_label(&labels.power);
-            set_class(&widgets.power_btn, "status-muted", snapshot.power.is_none());
+        // Power profile indicator.
+        entry.widgets.power_btn.set_label(&labels.power);
+        set_class(
+            &entry.widgets.power_btn,
+            "status-muted",
+            snapshot.power.is_none(),
+        );
+    }
+
+    config.validate()?;
+
+    gtk4::init().map_err(|err| BarError::Io(io::Error::other(err.to_string())))?;
+
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data(BAR_CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let backend = Arc::new(SystemBarBackend::with_compositor_socket(
+        config.clone(),
+        compositor_socket.clone(),
+    ));
+    let sni_state = Arc::new(Mutex::new(SniState::new()));
+    let config_rc = Rc::new(config.clone());
+    let main_loop = glib::MainLoop::new(None, false);
+    let stop_events = Arc::new(AtomicBool::new(false));
+    let audio_in_flight = Rc::new(Cell::new(false));
+    let power_in_flight = Rc::new(Cell::new(false));
+
+    let entries: Rc<RefCell<Vec<MonitorBarEntry>>> = Rc::new(RefCell::new(Vec::new()));
+    let latest_snapshot: Rc<RefCell<Option<BarSnapshot>>> = Rc::new(RefCell::new(None));
+
+    let refresh_in_flight = Rc::new(Cell::new(false));
+    let pending_full = Rc::new(Cell::new(false));
+    let pending_fast = Rc::new(Cell::new(false));
+    let full_refresh_slot: RefreshCallback = Rc::new(RefCell::new(None));
+    let fast_refresh_slot: RefreshCallback = Rc::new(RefCell::new(None));
+
+    let apply_snapshot_all = {
+        let entries = Rc::clone(&entries);
+        let latest_snapshot = Rc::clone(&latest_snapshot);
+        let config_rc = Rc::clone(&config_rc);
+        let backend = Arc::clone(&backend);
+        let fast_refresh_slot = Rc::clone(&fast_refresh_slot);
+        Rc::new(move |snapshot: BarSnapshot| {
+            *latest_snapshot.borrow_mut() = Some(snapshot.clone());
+            for entry in entries.borrow().iter() {
+                apply_snapshot_to_entry(entry, &snapshot, &config_rc, &backend, &fast_refresh_slot);
+            }
         })
     };
 
-    let trigger_refresh: Rc<dyn Fn()> = {
+    let trigger_full_refresh: Rc<dyn Fn()> = {
         let backend = Arc::clone(&backend);
         let sni_state = Arc::clone(&sni_state);
         let config_rc = Rc::clone(&config_rc);
         let refresh_in_flight = Rc::clone(&refresh_in_flight);
-        let refresh_pending = Rc::clone(&refresh_pending);
-        let apply_snapshot = Rc::clone(&apply_snapshot);
-        let refresh_slot_self = Rc::clone(&refresh_slot);
+        let pending_full = Rc::clone(&pending_full);
+        let pending_fast = Rc::clone(&pending_fast);
+        let apply_snapshot_all = Rc::clone(&apply_snapshot_all);
+        let full_slot = Rc::clone(&full_refresh_slot);
+        let fast_slot = Rc::clone(&fast_refresh_slot);
 
         Rc::new(move || {
             if refresh_in_flight.get() {
-                refresh_pending.set(true);
+                pending_full.set(true);
                 return;
             }
             refresh_in_flight.set(true);
@@ -731,9 +1059,11 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
             let sni_job = Arc::clone(&sni_state);
             let config_job = (*config_rc).clone();
             let in_flight_done = Rc::clone(&refresh_in_flight);
-            let pending_done = Rc::clone(&refresh_pending);
-            let apply_done = Rc::clone(&apply_snapshot);
-            let slot_done = Rc::clone(&refresh_slot_self);
+            let pending_full_done = Rc::clone(&pending_full);
+            let pending_fast_done = Rc::clone(&pending_fast);
+            let apply_done = Rc::clone(&apply_snapshot_all);
+            let full_slot_done = Rc::clone(&full_slot);
+            let fast_slot_done = Rc::clone(&fast_slot);
 
             spawn_worker(
                 move || {
@@ -754,8 +1084,13 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
                     if let Some(snapshot) = outcome {
                         apply_done(snapshot);
                     }
-                    if pending_done.replace(false) {
-                        if let Some(cb) = slot_done.borrow().as_ref() {
+                    if pending_full_done.replace(false) {
+                        pending_fast_done.set(false);
+                        if let Some(cb) = full_slot_done.borrow().as_ref() {
+                            cb();
+                        }
+                    } else if pending_fast_done.replace(false) {
+                        if let Some(cb) = fast_slot_done.borrow().as_ref() {
                             cb();
                         }
                     }
@@ -763,143 +1098,248 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
             );
         })
     };
-    *refresh_slot.borrow_mut() = Some(Rc::clone(&trigger_refresh));
 
-    // Wire quick-action launcher buttons off the GTK main thread.
-    let wire_quick_action = |button: &gtk4::Button, action: QuickAction| {
-        let backend_job = Arc::clone(&backend);
-        button.connect_clicked(move |_| {
-            let backend_inner = Arc::clone(&backend_job);
+    let trigger_fast_refresh: Rc<dyn Fn()> = {
+        let backend = Arc::clone(&backend);
+        let sni_state = Arc::clone(&sni_state);
+        let config_rc = Rc::clone(&config_rc);
+        let latest_snapshot = Rc::clone(&latest_snapshot);
+        let refresh_in_flight = Rc::clone(&refresh_in_flight);
+        let pending_full = Rc::clone(&pending_full);
+        let pending_fast = Rc::clone(&pending_fast);
+        let apply_snapshot_all = Rc::clone(&apply_snapshot_all);
+        let full_slot = Rc::clone(&full_refresh_slot);
+        let fast_slot = Rc::clone(&fast_refresh_slot);
+
+        Rc::new(move || {
+            if refresh_in_flight.get() {
+                pending_fast.set(true);
+                return;
+            }
+            refresh_in_flight.set(true);
+
+            let backend_job = Arc::clone(&backend);
+            let sni_job = Arc::clone(&sni_state);
+            let config_job = (*config_rc).clone();
+            let latest_done = Rc::clone(&latest_snapshot);
+            let in_flight_done = Rc::clone(&refresh_in_flight);
+            let pending_full_done = Rc::clone(&pending_full);
+            let pending_fast_done = Rc::clone(&pending_fast);
+            let apply_done = Rc::clone(&apply_snapshot_all);
+            let full_slot_done = Rc::clone(&full_slot);
+            let fast_slot_done = Rc::clone(&fast_slot);
+
             spawn_worker(
-                move || backend_inner.launch_quick_action(action),
-                move |outcome| match outcome {
-                    Some(Ok(())) => {}
-                    Some(Err(err)) => {
-                        eprintln!("warning: quick action {action:?} failed: {err}");
+                move || {
+                    let (workspaces, active_workspace, focused_app_id, compositor_connected) =
+                        match backend_job.query_compositor() {
+                            Ok((workspaces, active_workspace, focused_app_id)) => {
+                                (workspaces, active_workspace, focused_app_id, true)
+                            }
+                            Err(_) => (Vec::new(), 0, None, false),
+                        };
+                    let tray_items = if config_job.show_sni_tray {
+                        match sni_job.lock() {
+                            Ok(guard) => guard.snapshot_items(),
+                            Err(poisoned) => {
+                                eprintln!(
+                                    "warning: SNI tray state mutex poisoned; recovering snapshot"
+                                );
+                                poisoned.into_inner().snapshot_items()
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    let clock_text = format_clock_safe(&config_job.clock_format);
+                    FastRefreshData {
+                        workspaces,
+                        active_workspace,
+                        focused_app_id,
+                        compositor_connected,
+                        tray_items,
+                        clock_text,
                     }
-                    None => {
-                        eprintln!("warning: quick action {action:?} worker failed");
+                },
+                move |outcome| {
+                    in_flight_done.set(false);
+                    if let Some(fast) = outcome {
+                        let (audio, network, power) = latest_done
+                            .borrow()
+                            .as_ref()
+                            .map(|prev| {
+                                (prev.audio.clone(), prev.network.clone(), prev.power.clone())
+                            })
+                            .unwrap_or((None, None, None));
+                        let merged = BarSnapshot {
+                            version: BAR_CONTRACT_VERSION,
+                            workspaces: fast.workspaces,
+                            active_workspace: fast.active_workspace,
+                            focused_app_id: fast.focused_app_id,
+                            clock_text: fast.clock_text,
+                            audio,
+                            network,
+                            power,
+                            tray_items: fast.tray_items,
+                            compositor_connected: fast.compositor_connected,
+                        };
+                        apply_done(merged);
+                    }
+                    if pending_full_done.replace(false) {
+                        pending_fast_done.set(false);
+                        if let Some(cb) = full_slot_done.borrow().as_ref() {
+                            cb();
+                        }
+                    } else if pending_fast_done.replace(false) {
+                        if let Some(cb) = fast_slot_done.borrow().as_ref() {
+                            cb();
+                        }
                     }
                 },
             );
-        });
+        })
     };
 
-    wire_quick_action(&launcher_btn, QuickAction::Launcher);
-    wire_quick_action(&network_btn, QuickAction::NetworkSettings);
-    wire_quick_action(&bluetooth_btn, QuickAction::BluetoothTui);
-    wire_quick_action(&mixer_btn, QuickAction::AudioMixer);
-    wire_quick_action(&monitor_btn, QuickAction::SystemMonitor);
-    wire_quick_action(&power_menu_btn, QuickAction::PowerMenu);
+    *full_refresh_slot.borrow_mut() = Some(Rc::clone(&trigger_full_refresh));
+    *fast_refresh_slot.borrow_mut() = Some(Rc::clone(&trigger_fast_refresh));
+    FAST_REFRESH_CB.with(|cell| {
+        *cell.borrow_mut() = Some(Rc::clone(&trigger_fast_refresh));
+    });
 
-    // Audio mute toggle with in-flight guard and JoinError/Err recovery.
-    let audio_in_flight = Rc::new(Cell::new(false));
-    {
-        let backend_job = Arc::clone(&backend);
-        let in_flight = Rc::clone(&audio_in_flight);
-        audio_mute_btn.connect_clicked(move |btn| {
-            if in_flight.get() {
-                return;
-            }
-            in_flight.set(true);
-            btn.set_sensitive(false);
+    let window_ctx = Rc::new(MonitorWindowContext {
+        backend: Arc::clone(&backend),
+        audio_in_flight: Rc::clone(&audio_in_flight),
+        power_in_flight: Rc::clone(&power_in_flight),
+        full_refresh_slot: Rc::clone(&full_refresh_slot),
+        stop_events: Arc::clone(&stop_events),
+        main_loop: main_loop.clone(),
+    });
 
-            let btn_done = btn.clone();
-            let in_flight_done = Rc::clone(&in_flight);
-            let backend_inner = Arc::clone(&backend_job);
-            spawn_worker(
-                move || backend_inner.toggle_audio_mute(),
-                move |outcome| {
-                    in_flight_done.set(false);
-                    btn_done.set_sensitive(true);
-                    match outcome {
-                        Some(Ok(ind)) => {
-                            let label = if ind.muted {
-                                "Vol: Mute".to_owned()
-                            } else {
-                                format!("Vol: {}%", ind.volume_pct)
-                            };
-                            btn_done.set_label(&label);
-                            set_class(&btn_done, "status-muted", ind.muted);
-                        }
-                        Some(Err(err)) => {
-                            eprintln!("warning: failed to toggle audio mute: {err}");
-                        }
-                        None => {
-                            eprintln!("warning: audio mute toggle worker failed");
-                        }
+    let sync_monitors = {
+        let entries = Rc::clone(&entries);
+        let latest_snapshot = Rc::clone(&latest_snapshot);
+        let config_rc = Rc::clone(&config_rc);
+        let backend = Arc::clone(&backend);
+        let window_ctx = Rc::clone(&window_ctx);
+        let fast_refresh_slot = Rc::clone(&fast_refresh_slot);
+
+        Rc::new(move |model: &gio::ListModel| {
+            let mut current_monitors = Vec::new();
+            for idx in 0..model.n_items() {
+                if let Some(obj) = model.item(idx) {
+                    if let Ok(mon) = obj.downcast::<gdk::Monitor>() {
+                        current_monitors.push(mon);
                     }
-                },
-            );
+                }
+            }
+
+            let mut list = entries.borrow_mut();
+            let mut idx = 0;
+            while idx < list.len() {
+                let keep = match list[idx].monitor.as_ref() {
+                    Some(existing) => current_monitors.iter().any(|m| m == existing),
+                    None => current_monitors.is_empty(),
+                };
+                if keep {
+                    idx += 1;
+                } else {
+                    let removed = list.remove(idx);
+                    removed.closing.set(true);
+                    removed.window.close();
+                }
+            }
+
+            let snapshot_clone = latest_snapshot.borrow().clone();
+            if current_monitors.is_empty() {
+                if list.is_empty() {
+                    let entry = build_bar_window_for_monitor(&config_rc, None, &window_ctx);
+                    if let Some(ref snap) = snapshot_clone {
+                        apply_snapshot_to_entry(
+                            &entry,
+                            snap,
+                            &config_rc,
+                            &backend,
+                            &fast_refresh_slot,
+                        );
+                    }
+                    entry.window.present();
+                    list.push(entry);
+                }
+            } else {
+                for mon in current_monitors {
+                    let exists = list
+                        .iter()
+                        .any(|entry| entry.monitor.as_ref() == Some(&mon));
+                    if !exists {
+                        let entry =
+                            build_bar_window_for_monitor(&config_rc, Some(&mon), &window_ctx);
+                        if let Some(ref snap) = snapshot_clone {
+                            apply_snapshot_to_entry(
+                                &entry,
+                                snap,
+                                &config_rc,
+                                &backend,
+                                &fast_refresh_slot,
+                            );
+                        }
+                        entry.window.present();
+                        list.push(entry);
+                    }
+                }
+            }
+        })
+    };
+
+    if let Some(display) = gdk::Display::default() {
+        let monitors = display.monitors();
+        sync_monitors(&monitors);
+        let sync_on_change = Rc::clone(&sync_monitors);
+        monitors.connect_items_changed(move |model, _, _, _| {
+            sync_on_change(model);
         });
+    } else {
+        let entry = build_bar_window_for_monitor(&config_rc, None, &window_ctx);
+        entry.window.present();
+        entries.borrow_mut().push(entry);
     }
 
-    // Power profile cycle with in-flight guard and JoinError/Err recovery.
-    let power_in_flight = Rc::new(Cell::new(false));
-    {
-        let backend_job = Arc::clone(&backend);
-        let in_flight = Rc::clone(&power_in_flight);
-        let refresh_after = Rc::clone(&trigger_refresh);
-        power_btn.connect_clicked(move |btn| {
-            if in_flight.get() {
-                return;
+    // Coalesced event-driven wakeup from compositor IPC and SNI watcher threads (no 100 ms polling).
+    let fast_wakeup_queued = Arc::new(AtomicBool::new(false));
+    let schedule_fast_wakeup: Arc<dyn Fn() + Send + Sync> = {
+        let queued = Arc::clone(&fast_wakeup_queued);
+        Arc::new(move || {
+            if !queued.swap(true, Ordering::AcqRel) {
+                let queued_inner = Arc::clone(&queued);
+                glib::MainContext::default().invoke(move || {
+                    queued_inner.store(false, Ordering::Release);
+                    FAST_REFRESH_CB.with(|cell| {
+                        if let Some(cb) = cell.borrow().as_ref() {
+                            cb();
+                        }
+                    });
+                });
             }
-            in_flight.set(true);
-            btn.set_sensitive(false);
+        })
+    };
 
-            let btn_done = btn.clone();
-            let in_flight_done = Rc::clone(&in_flight);
-            let backend_inner = Arc::clone(&backend_job);
-            let refresh_done = Rc::clone(&refresh_after);
-            spawn_worker(
-                move || backend_inner.cycle_power_profile(),
-                move |outcome| {
-                    in_flight_done.set(false);
-                    btn_done.set_sensitive(true);
-                    match outcome {
-                        Some(Ok(ind)) => {
-                            btn_done.set_label(&ind.profile);
-                            set_class(&btn_done, "status-muted", false);
-                            refresh_done();
-                        }
-                        Some(Err(err)) => {
-                            eprintln!("warning: failed to cycle power profile: {err}");
-                        }
-                        None => {
-                            eprintln!("warning: power profile cycle worker failed");
-                        }
-                    }
-                },
-            );
-        });
+    if config.show_sni_tray {
+        if let Err(err) =
+            spawn_sni_watcher_with_notify(Arc::clone(&sni_state), Arc::clone(&schedule_fast_wakeup))
+        {
+            eprintln!("warning: D-Bus SNI watcher unavailable (continuing without tray): {err}");
+        }
     }
 
-    // Background compositor SubscribeEvents listener that schedules refreshes on state changes.
-    let stop_events = Arc::new(AtomicBool::new(false));
-    let refresh_event_flag = Arc::new(AtomicBool::new(false));
     {
-        let event_flag = Arc::clone(&refresh_event_flag);
+        let schedule_for_ipc = Arc::clone(&schedule_fast_wakeup);
         spawn_compositor_event_listener(compositor_socket, Arc::clone(&stop_events), move || {
-            event_flag.store(true, Ordering::Release);
+            schedule_for_ipc();
         });
     }
 
-    // Poll the lightweight atomic event flag on the GTK main loop so background threads
-    // never capture non-Send GTK widgets.
+    // Periodic non-blocking full telemetry refresh.
     {
-        let event_flag = Arc::clone(&refresh_event_flag);
-        let refresh_cb = Rc::clone(&trigger_refresh);
-        glib::timeout_add_local(Duration::from_millis(100), move || {
-            if event_flag.swap(false, Ordering::AcqRel) {
-                refresh_cb();
-            }
-            glib::ControlFlow::Continue
-        });
-    }
-
-    // Periodic non-blocking telemetry refresh.
-    {
-        let refresh_cb = Rc::clone(&trigger_refresh);
+        let refresh_cb = Rc::clone(&trigger_full_refresh);
         glib::timeout_add_local(
             Duration::from_millis(config.refresh_interval_ms),
             move || {
@@ -909,40 +1349,25 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         );
     }
 
-    // Periodic 1-second local clock update (zero subprocesses).
+    // Periodic 1-second local clock update across all live monitor windows (zero subprocesses).
     {
-        let clock_label = widgets.clock_label.clone();
+        let entries_clock = Rc::clone(&entries);
         let clock_fmt = config.clock_format.clone();
         glib::timeout_add_seconds_local(1, move || {
-            clock_label.set_text(&format_clock_safe(&clock_fmt));
+            let text = format_clock_safe(&clock_fmt);
+            for entry in entries_clock.borrow().iter() {
+                entry.widgets.clock_label.set_text(&text);
+            }
             glib::ControlFlow::Continue
         });
     }
 
-    let main_loop = glib::MainLoop::new(None, false);
-    let loop_for_close = main_loop.clone();
-    let stop_for_close = Arc::clone(&stop_events);
-    window.connect_close_request(move |_| {
-        stop_for_close.store(true, Ordering::Release);
-        if loop_for_close.is_running() {
-            loop_for_close.quit();
-        }
-        glib::Propagation::Proceed
-    });
-
-    let loop_for_destroy = main_loop.clone();
-    let stop_for_destroy = Arc::clone(&stop_events);
-    window.connect_destroy(move |_| {
-        stop_for_destroy.store(true, Ordering::Release);
-        if loop_for_destroy.is_running() {
-            loop_for_destroy.quit();
-        }
-    });
-
-    trigger_refresh();
-    window.present();
+    trigger_full_refresh();
     main_loop.run();
 
+    FAST_REFRESH_CB.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
     stop_events.store(true, Ordering::Release);
     Ok(())
 }
@@ -1025,6 +1450,7 @@ mod tests {
                 id: "example-tray".to_owned(),
                 title: "Example Tray".to_owned(),
                 icon_name: "application-x-executable".to_owned(),
+                icon_pixmap: None,
                 status: SniStatus::Active,
             }],
             compositor_connected: true,
@@ -1134,5 +1560,97 @@ mod tests {
         assert_eq!(wide_disconnected.network, "Net: Off");
         assert!(!narrow_disconnected.network.contains(" BT"));
         assert!(!wide_disconnected.network.contains(" BT"));
+    }
+
+    #[test]
+    fn bar_ui_hides_passive_sni_items() {
+        let items = vec![
+            SniItemSummary {
+                service: "org.example.ActiveOne".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "active-one".to_owned(),
+                title: "Active One".to_owned(),
+                icon_name: "emblem-default".to_owned(),
+                icon_pixmap: None,
+                status: SniStatus::Active,
+            },
+            SniItemSummary {
+                service: "org.example.PassiveHidden".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "passive-hidden".to_owned(),
+                title: "Passive Hidden".to_owned(),
+                icon_name: String::new(),
+                icon_pixmap: None,
+                status: SniStatus::Passive,
+            },
+            SniItemSummary {
+                service: "org.example.Alert".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "alert-item".to_owned(),
+                title: "Alert Item".to_owned(),
+                icon_name: String::new(),
+                icon_pixmap: Some(crate::sni::SniIconPixmap {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255, 0, 0, 255],
+                }),
+                status: SniStatus::NeedsAttention,
+            },
+            SniItemSummary {
+                service: "org.example.ActiveTwo".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "active-two".to_owned(),
+                title: "Active Two".to_owned(),
+                icon_name: "dialog-information".to_owned(),
+                icon_pixmap: None,
+                status: SniStatus::Active,
+            },
+        ];
+
+        let visible = visible_tray_items(&items);
+        let visible_ids: Vec<&str> = visible.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(visible_ids, vec!["active-one", "alert-item", "active-two"]);
+        assert!(visible.iter().all(|item| item.status != SniStatus::Passive));
+
+        // Verify narrow (MIN_BAR_WIDTH_PX) and long-text summary rendering alongside tray items.
+        let snapshot = BarSnapshot {
+            version: BAR_CONTRACT_VERSION,
+            workspaces: vec![WorkspaceItem {
+                index: 1,
+                active: true,
+                window_count: 3,
+            }],
+            active_workspace: 1,
+            focused_app_id: Some(
+                "org.example.ExtremelyLongWindowTitleThatMustBeTruncatedAtNarrowBarWidth"
+                    .to_owned(),
+            ),
+            clock_text: "Thu Dec 10  12:30".to_owned(),
+            audio: Some(AudioIndicator {
+                volume_pct: 50,
+                muted: false,
+                node_description: None,
+            }),
+            network: Some(NetworkIndicator {
+                connected: true,
+                wifi_ssid: Some("VeryLongOfficeWirelessNetworkNameExceedingBudget".to_owned()),
+                link_summary: "VeryLongOfficeWirelessNetworkNameExceedingBudget".to_owned(),
+                bluetooth_powered: false,
+            }),
+            power: Some(PowerIndicator {
+                profile: "balanced".to_owned(),
+            }),
+            tray_items: items,
+            compositor_connected: true,
+        };
+
+        let narrow = format_bar_summary(&snapshot, MIN_BAR_WIDTH_PX, 48);
+        assert!(narrow.focused_title.chars().count() <= 18);
+        assert!(narrow.focused_title.ends_with("..."));
+        assert!(narrow.network.contains("..."));
+        assert_eq!(narrow.power, "Bal");
+        // Verify JSON serialization omits icon_pixmap cleanly.
+        let serialized = serde_json::to_string(&snapshot).expect("snapshot should serialize");
+        assert!(!serialized.contains("icon_pixmap"));
     }
 }
