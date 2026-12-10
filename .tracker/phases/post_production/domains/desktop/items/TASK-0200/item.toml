@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0200"
 type = "task"
 title = "Fix launcher capture-phase arrow trap, add visible launch error banner & empty-state UI, reuse ListBoxRow widgets incrementally, switch to Layer::Overlay, defer .desktop scan past toggle check, and wire --dmenu CLI + GTK 4 picker (BUG-0176, TASK-0168)"
-status = "pending"
+status = "open"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-10T12:22:39Z"
-updated_at = "2026-12-10T12:48:20Z"
+updated_at = "2026-12-10T16:16:03Z"
 source_ref = "STEP 5AO"
 
 [effort]

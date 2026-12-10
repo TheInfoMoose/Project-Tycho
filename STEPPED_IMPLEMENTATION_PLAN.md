@@ -9522,6 +9522,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 5AN: Harden `launcher` `.desktop` Parser, Spotlight `>` Hint & Frecency, `/etc/tycho/launcher.toml` & `dmenu` Filter (`BUG-0176`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -9532,11 +9533,12 @@ ALLOWED_FILES:
   - components/launcher/src/desktop.rs
   - components/launcher/src/spotlight.rs
   - components/launcher/src/lib.rs
+  - components/launcher/src/ui.rs
   - components/launcher/config/launcher.toml (NEW)
 READ_ONLY_REFS:
   - components/clipboard/bin/tycho-clipboard-ctl:12-13,54-58 (dmenu stdin/stdout picker contract)
 FORBIDDEN_SCOPE:
-  - Any file not listed in ALLOWED_FILES. Do not modify `components/launcher/Cargo.toml`, `components/launcher/Cargo.lock`, `components/launcher/src/ui.rs`, `components/launcher/src/main.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/launcher/Cargo.toml`, `components/launcher/Cargo.lock`, `components/launcher/src/main.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
 
 [PRE_GATE]
 true
@@ -9547,11 +9549,11 @@ Goal: `tycho-launcher`'s core engine filters unavailable `TryExec=` apps, decode
 Contract & Behavior:
   1. `components/launcher/src/desktop.rs`:
      - Export `pub struct DesktopAction { pub id: String, pub name: String, pub exec: String, pub icon: String }` and add `#[serde(default)] pub actions: Vec<DesktopAction>` to `DesktopEntry` (preserving serde backward compatibility).
-     - Add Freedesktop desktop-entry string unescaping (`\s` -> `' '`, `\n` -> `'\n'`, `\t` -> `'\t'`, `\r` -> `'\r'`, `\\` -> `'\\'`) applied to `Name`, `Comment`, `GenericName`, `Keywords`, and action `Name` values (leaving `Exec` escaping for `split_exec_line`).
+     - Add Freedesktop desktop-entry string unescaping (`\s` -> `' '`, `\n` -> `'\n'`, `\t` -> `'\t'`, `\r` -> `'\r'`, `\\` -> `'\\'`) applied to `Name`, `Comment`, `GenericName`, `Keywords`, and action `Name` values (leaving `Exec` escaping for `parse_exec_tokens`).
      - Honor `TryExec=`: export `pub fn parse_desktop_str_with_path(content: &str, id: String, path: PathBuf, active_desktops: &[String], search_path: Option<&std::ffi::OsStr>) -> Option<DesktopEntry>` (with `parse_desktop_str` delegating using `env::var_os("PATH")`). When `TryExec=` is present and non-empty, verify the target path (absolute/contains `/` directly, or bare binary searched across `search_path`) exists as a regular file with any executable bit (`mode & 0o111 != 0`); return `None` otherwise.
      - Parse `Actions=` semicolon-delimited IDs and matching `[Desktop Action <id>]` sections (`Name`, `Exec`, optional `Icon`) into `DesktopEntry.actions` in declared `Actions=` order, skipping actions missing non-empty `Name` or `Exec`.
   2. `components/launcher/src/spotlight.rs`:
-     - Add `SpotlightItem::RunHint(String)` variant (with `SpotlightItemKind::Run`, `badge() == "RUN"`, title `"Type a command to run..."`, subtitle explaining `> <command>`) returned as a 1-element list when `raw_query.trim()` is bare `">"` (empty command after `>`), while `> <cmd>` continues returning `SpotlightItem::ShellCmd(cmd)`. Ensure `build_spotlight_launch_plan` returns `Err(LauncherError::EmptyCommand)` if invoked on `RunHint`.
+     - Add `SpotlightItem::RunHint(String)` variant (with existing `SpotlightKind::Run`, `badge() == "Run"`, title `"Type a command to run..."`, subtitle explaining `> <command>`) returned as a 1-element list when `raw_query.trim()` is bare `">"` (empty command after `>`), while `> <cmd>` continues returning `SpotlightItem::ShellCmd(cmd)`.
      - Export `pub struct FrecencyEntry { pub count: u32, pub last_used_epoch_secs: u64 }` and `pub struct FrecencyStore` with `new()`, `load_from_path(path: &Path) -> Self` (gracefully returning empty store on missing/corrupt file), `save_atomic(&self, path: &Path) -> Result<(), LauncherError>` (temp file + rename in same dir, `0o600` permissions), `record_launch(&mut self, key: &str, now_epoch_secs: u64)`, `score(&self, key: &str, now_epoch_secs: u64) -> u64` (frequency weighted by recency decay bucket), and `default_frecency_path() -> Option<PathBuf>` (`${XDG_STATE_HOME:-$HOME/.local/state}/tycho/launcher-frecency.json`).
      - Export `pub fn search_spotlight_with_frecency(apps: &[DesktopEntry], actions: &[SpotlightItem], pinned_ids: &[String], frecency: &FrecencyStore, now_epoch_secs: u64, raw_query: &str, max_results: usize) -> Vec<SpotlightItem>`:
        - Within the same text-match rank (`0..=4`), sort higher `frecency.score(...)` ahead of lower score before alphabetical tie-breaking.
@@ -9561,6 +9563,9 @@ Contract & Behavior:
      - Export `pub const SYSTEM_LAUNCHER_CONFIG_PATH: &str = "/etc/tycho/launcher.toml";`, `pub fn load_effective_launcher_config_with_paths(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<LauncherConfig, LauncherError>`, and `pub fn load_effective_launcher_config(explicit: Option<&Path>) -> Result<LauncherConfig, LauncherError>` (precedence: explicit `--config` > user `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/launcher.toml` > `/etc/tycho/launcher.toml` > `LauncherConfig::default()`).
      - Export `pub fn filter_dmenu_items(items: &[String], query: &str) -> Vec<(usize, String)>`: empty/whitespace query returns all items with original indices in order; non-empty query matches case-insensitively, ranking prefix matches before interior substring matches while preserving original index order within each rank.
      - Create `components/launcher/config/launcher.toml` `(NEW)` matching `LauncherConfig::default()` with clear comments (zero `/home/`, `sway`, `COSMIC`).
+  4. `components/launcher/src/ui.rs` (minimal compile-compatibility updates only; leave GTK 4 UI work to `STEP 5AO`):
+     - Return `Err(LauncherError::EmptyCommand)` for `SpotlightItem::RunHint(_)` in `build_spotlight_launch_plan`.
+     - Initialize `actions: Vec::new()` on the `DesktopEntry` literal in `tests::sample_entry`.
 
 Must still work:
   - Existing `DesktopEntry` tests (`OnlyShowIn`/`NotShowIn`, `NoDisplay`/`Hidden`, category matching), `LoadedSlots` layered `slots.toml`/`user.d/*.toml` resolution (including `"control"` fallback), `acquire_or_toggle` `0o600` socket safety, and `SpotlightItem::ShellCmd` execution plans.
@@ -9584,6 +9589,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 5AO: Harden `launcher` GTK 4 UI, Add `--dmenu` Picker, Incremental Rows, `Layer::Overlay` & Deferred Scan (`BUG-0176`, `TASK-0168`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
