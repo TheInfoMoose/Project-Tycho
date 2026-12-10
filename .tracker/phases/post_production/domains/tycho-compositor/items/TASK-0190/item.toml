@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0190"
 type = "task"
 title = "Implement zwp_text_input_v3 & zwp_input_method_v2 Wayland IME bridge (TychoImeState, PopupKind::InputMethod, session-lock isolation, and zwp_virtual_keyboard_v1 IME grab pass-through) (TASK-0166)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T04:00:18Z"
+updated_at = "2026-12-10T04:08:18Z"
 source_ref = "STEP 5AE"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 55
 iteration_count = 1
+last_timer_session = "TASK-0190@2026-12-10T03:13:01Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "5f61c8c"
+summary = "STEP 5AE: Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME Bridge (`TASK-0166`) (phased check PASS)"
