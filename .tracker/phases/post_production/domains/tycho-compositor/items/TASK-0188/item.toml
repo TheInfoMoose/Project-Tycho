@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0188"
 type = "task"
 title = "Auto-load /etc/tycho/outputs.toml (resolve_effective_output_profiles) and upgrade drm_backend + main to multi-output CRTC/connector scanout honoring arrange_outputs(), strict per-connector hotplug matching, and disconnect telemetry clear (TASK-0166, BUG-0082)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T02:38:41Z"
+updated_at = "2026-12-10T03:06:04Z"
 source_ref = "STEP 5AC"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0188@2026-12-10T02:59:46Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "fe35948"
+summary = "STEP 5AC: Auto-Load `/etc/tycho/outputs.toml` & Wire Multi-Output DRM/KMS + CLI Runtime (`TASK-0166`, `BUG-0082`) (phased check PASS)"
