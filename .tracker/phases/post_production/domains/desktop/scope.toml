@@ -180,7 +180,7 @@ created_at = "2026-12-10T12:22:39Z"
 [[items.tasks]]
 id = "TASK-0197"
 title = "Fix bar SwitchWorkspace GeometryCommits IPC deserialization & real compositor mock (BUG-0164), ship systemd/tycho-bar.service & config/bar.toml, and add /etc/tycho/bar.toml default config auto-load (TASK-0163)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T12:22:39Z"
 
