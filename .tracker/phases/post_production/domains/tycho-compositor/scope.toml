@@ -239,6 +239,6 @@ created_at = "2026-12-10T04:54:25Z"
 [[items.tasks]]
 id = "TASK-0195"
 title = "Clear DrmScanoutTracker::last_render_failed on DPMS-Off Applied and Off -> On restore and ignore last_render_failed while DPMS-Off in next_dispatch_timeout_for_power() (BUG-0211)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T12:22:39Z"
