@@ -8646,6 +8646,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 5Z: Close Compositor Protocol/State Gaps and Replace 62.5 Hz IPC Polling with `calloop` FD Source (`BUG-0175`, `TASK-0167`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -8654,6 +8655,7 @@ STEP 5Z: Fix stale `floating_drag`, wire live `EdgeBond` floating seam resize/bo
 [SCOPE_LOCK]
 ALLOWED_FILES:
   - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/layout_bridge.rs
   - components/tycho-compositor/src/state.rs
   - components/tycho-compositor/src/shell.rs
   - components/tycho-compositor/src/capture.rs
@@ -8661,7 +8663,6 @@ ALLOWED_FILES:
   - components/tycho-compositor/src/drm_backend.rs
   - components/tycho-compositor/src/main.rs
 READ_ONLY_REFS:
-  - components/tycho-compositor/src/layout_bridge.rs:763-818 (bond_floating, resize_floating_seam)
   - components/tycho-tiler/src/sticky.rs:197-240 (bond_touching, unbond)
 FORBIDDEN_SCOPE:
   - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
@@ -8673,9 +8674,10 @@ grep -qE 'PAGE_FLIP_ASYNC' components/tycho-compositor/src/drm_backend.rs && gre
 Goal: Close all 6 compositor protocol/state gaps in `BUG-0175` and eliminate 62.5 Hz (`16 ms`) idle CPU wakeups and `O(n^2 log n)` z-order loops (`TASK-0167`) across `headless`, `winit`, and `drm-kms`.
 
 Contract & Behavior:
-  1. `components/tycho-compositor/src/state.rs`, `src/shell.rs`, `src/capture.rs`, `src/xwayland_bridge.rs`, and `src/main.rs` (`BUG-0175`):
+  1. `components/tycho-compositor/src/layout_bridge.rs`, `src/state.rs`, `src/shell.rs`, `src/capture.rs`, `src/xwayland_bridge.rs`, and `src/main.rs` (`BUG-0175`):
      - **Stale `floating_drag` cleanup:** Clear `self.floating_drag = None` whenever `drag.tile_id` is no longer `WindowMode::Floating(_)` on `self.workspaces.active_workspace()` — specifically after `ToggleFloating`, `ToggleFullscreen`, `ApplyZonePreset`, `MoveToWorkspace`, and `poll_ipc` mode/workspace transitions — so clicks are never suppressed after changing a dragged window's mode.
      - **Live `EdgeBond` floating seam resize & auto-bond:**
+       - Expose `unbond_floating(&mut self, id: TileId) -> bool` (delegating to `tycho_tiler::unbond`) and any needed active-workspace floating-window inspection/auto-bond helper on `WorkspaceSet` in `layout_bridge.rs`.
        - When a Sticky floating drag completes (`SnapMode::MagneticAll` active when `BTN_LEFT` is released or after `drag_floating_window` snaps in `MagneticAll` mode), automatically bond the snapped floating window with any touching floating neighbor(s) on the active workspace (`bond_floating` allocating a monotonic `GroupId`), and when dragged in `SnapMode::Free` away from bonded seams (no longer sharing a collinear seam), break stale bonds via `tycho_tiler::unbond`.
        - When the active focused window is `WindowMode::Floating(_)` and `CompositorAction::ResizeEdge(edge, direction)` (or `IpcCommand::ResizeActive { edge, direction }`) is invoked, dispatch `resize_floating_window_seam` using a deterministic `64 px` step (`+64` when growing / moving `Right`/`Down` as appropriate for top-left Y-down `PixelRect` coordinates: `Edge::Left` + `Direction::Left` => `delta_px = -64`, `Edge::Left` + `Direction::Right` => `+64`, `Edge::Right` + `Direction::Right` => `+64`, `Edge::Right` + `Direction::Left` => `-64`, `Edge::Top` + `Direction::Up` => `-64`, `Edge::Top` + `Direction::Down` => `+64`, `Edge::Bottom` + `Direction::Down` => `+64`, `Edge::Bottom` + `Direction::Up` => `-64`, `min_size = (128, 96)`) so `Meta + WASD + Arrow` resizes floating windows and their coupled `EdgeBond` seam neighbors live!
      - **`XdgShellHandler::grab`:** Implement `XdgShellHandler::grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial)` in `shell.rs`: verify `Seat::from_resource(&seat) == Some(self.seat.clone())`, resolve `find_popup_root_surface(&PopupKind::Xdg(surface.clone()))`, call `self.popups.grab_popup::<Self>(root, PopupKind::Xdg(surface), &self.seat, serial)`, and install `PopupKeyboardGrab::new(&grab)` / `PopupPointerGrab::new(&grab)` on the seat keyboard and pointer handles when grab succeeds (ignoring `InvalidGrab` / dead resources safely per Smithay popup manager semantics).
