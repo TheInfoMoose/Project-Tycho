@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::desktop::{Category, DesktopEntry};
+#[cfg(feature = "gtk4-ui")]
+use crate::spotlight::FrecencyStore;
 use crate::spotlight::SpotlightItem;
 #[cfg(feature = "gtk4-ui")]
 use crate::SlotCommand;
@@ -14,6 +16,7 @@ use crate::{
 
 pub const APP_MENU_NAMESPACE: &str = "tycho-launcher";
 pub const SPOTLIGHT_NAMESPACE: &str = "tycho-spotlight";
+pub const DMENU_NAMESPACE: &str = "tycho-dmenu";
 pub const MIN_MENU_WIDTH_PX: i32 = 600;
 pub const MIN_MENU_HEIGHT_PX: i32 = 560;
 pub const MIN_SPOTLIGHT_WIDTH_PX: i32 = 620;
@@ -109,12 +112,34 @@ window,
 .footer-button:hover {
     background-color: #303645;
 }
+
+.launcher-error {
+    background-color: #3a1f24;
+    color: #ffb4bc;
+    border: 1px solid #6e2f39;
+    border-radius: 4px;
+    padding: 6px 10px;
+    font-size: 0.9em;
+}
+
+.launcher-empty {
+    color: #9aa3b2;
+    padding: 16px 10px;
+    font-style: italic;
+}
+
+.dmenu-prompt {
+    color: #b7c4db;
+    font-weight: 600;
+    padding: 0 6px 0 2px;
+}
 "#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherMode {
     AppMenu,
     Spotlight,
+    Dmenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,14 +182,19 @@ pub fn handle_launcher_key(key: LauncherKey, search_focused: bool) -> LauncherDi
     }
 }
 
-/// Maps a logical key event into an App Menu disposition, passing `Return`
+/// Maps a logical key event into an App Menu disposition, passing `Up`, `Down`, and `Return`
 /// through when a sidebar or footer button holds focus.
 pub fn handle_app_menu_key(
     key: LauncherKey,
     search_focused: bool,
     button_focused: bool,
 ) -> LauncherDisposition {
-    if button_focused && key == LauncherKey::Return {
+    if button_focused
+        && matches!(
+            key,
+            LauncherKey::Up | LauncherKey::Down | LauncherKey::Return
+        )
+    {
         return LauncherDisposition::PassThrough;
     }
     handle_launcher_key(key, search_focused)
@@ -325,6 +355,7 @@ pub fn default_toggle_socket_path(mode: LauncherMode) -> PathBuf {
     let filename = match mode {
         LauncherMode::AppMenu => "tycho-launcher.sock",
         LauncherMode::Spotlight => "tycho-spotlight.sock",
+        LauncherMode::Dmenu => "tycho-dmenu.sock",
     };
     let base = env::var_os("XDG_RUNTIME_DIR")
         .filter(|value| !value.is_empty())
@@ -360,6 +391,15 @@ pub fn format_launcher_dry_run_summary(
                 format!("anchor=top margin_top=96px width={width}px max_height={max_height}px"),
             )
         }
+        LauncherMode::Dmenu => {
+            let width = config.spotlight_width_px.max(MIN_SPOTLIGHT_WIDTH_PX);
+            let max_height = config.spotlight_max_height_px;
+            (
+                "dmenu",
+                DMENU_NAMESPACE,
+                format!("anchor=top margin_top=96px width={width}px max_height={max_height}px"),
+            )
+        }
     };
 
     let terminal_cmd = slots
@@ -378,7 +418,7 @@ pub fn format_launcher_dry_run_summary(
     format!(
         "mode={mode_name}\n\
          namespace={namespace}\n\
-         layer=top keyboard_mode=exclusive animations=false\n\
+         layer=overlay keyboard_mode=exclusive animations=false\n\
          {geometry}\n\
          toggle_socket={}\n\
          entries={entries_count}\n\
@@ -526,13 +566,164 @@ fn button_has_focus(window: &gtk4::Window) -> bool {
 }
 
 #[cfg(feature = "gtk4-ui")]
-fn create_icon_widget(icon: &str, fallback: &str, pixel_size: i32) -> gtk4::Image {
-    let image = match resolve_icon_source(icon, fallback) {
-        IconSource::FilePath(path) => gtk4::Image::from_file(path),
-        IconSource::ThemeName(name) => gtk4::Image::from_icon_name(&name),
-    };
+fn update_icon_widget(image: &gtk4::Image, icon: &str, fallback: &str, pixel_size: i32) {
+    match resolve_icon_source(icon, fallback) {
+        IconSource::FilePath(path) => image.set_from_file(Some(path)),
+        IconSource::ThemeName(name) => image.set_icon_name(Some(&name)),
+    }
     image.set_pixel_size(pixel_size);
-    image
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn create_error_banner(max_width_chars: i32) -> gtk4::Label {
+    use gtk4::pango;
+    use gtk4::prelude::*;
+
+    let label = gtk4::Label::new(None);
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.set_ellipsize(pango::EllipsizeMode::End);
+    label.set_max_width_chars(max_width_chars);
+    label.add_css_class("launcher-error");
+    label.set_visible(false);
+    label
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn show_error_banner(label: &gtk4::Label, message: &str) {
+    use gtk4::prelude::*;
+
+    let sanitized = truncate_entry_text(message, 120);
+    label.set_text(&sanitized);
+    label.set_visible(true);
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn clear_error_banner(label: &gtk4::Label) {
+    use gtk4::prelude::*;
+
+    if label.is_visible() {
+        label.set_text("");
+        label.set_visible(false);
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn create_empty_placeholder(message: &str) -> gtk4::Label {
+    use gtk4::prelude::*;
+
+    let label = gtk4::Label::new(Some(message));
+    label.set_halign(gtk4::Align::Center);
+    label.set_valign(gtk4::Align::Center);
+    label.add_css_class("launcher-empty");
+    label
+}
+
+#[cfg(feature = "gtk4-ui")]
+struct PooledEntryRow {
+    row: gtk4::ListBoxRow,
+    icon: gtk4::Image,
+    title: gtk4::Label,
+    subtitle: gtk4::Label,
+    badge: Option<gtk4::Label>,
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn create_pooled_entry_row(
+    with_badge: bool,
+    title_max_chars: i32,
+    subtitle_max_chars: i32,
+) -> PooledEntryRow {
+    use gtk4::pango;
+    use gtk4::prelude::*;
+
+    let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+    let icon = gtk4::Image::new();
+
+    let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    text_col.set_hexpand(true);
+
+    let title = gtk4::Label::new(None);
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    title.set_ellipsize(pango::EllipsizeMode::End);
+    title.set_max_width_chars(title_max_chars);
+    title.add_css_class("entry-title");
+    text_col.append(&title);
+
+    let subtitle = gtk4::Label::new(None);
+    subtitle.set_xalign(0.0);
+    subtitle.set_hexpand(true);
+    subtitle.set_ellipsize(pango::EllipsizeMode::End);
+    subtitle.set_max_width_chars(subtitle_max_chars);
+    subtitle.add_css_class("entry-subtitle");
+    subtitle.set_visible(false);
+    text_col.append(&subtitle);
+
+    row_box.append(&icon);
+    row_box.append(&text_col);
+
+    let badge = if with_badge {
+        let badge_label = gtk4::Label::new(None);
+        badge_label.add_css_class("spotlight-badge");
+        badge_label.set_valign(gtk4::Align::Center);
+        row_box.append(&badge_label);
+        Some(badge_label)
+    } else {
+        None
+    };
+
+    let row = gtk4::ListBoxRow::new();
+    row.set_child(Some(&row_box));
+
+    PooledEntryRow {
+        row,
+        icon,
+        title,
+        subtitle,
+        badge,
+    }
+}
+
+#[cfg(feature = "gtk4-ui")]
+struct DmenuPooledRow {
+    row: gtk4::ListBoxRow,
+    label: gtk4::Label,
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn create_dmenu_pooled_row() -> DmenuPooledRow {
+    use gtk4::pango;
+    use gtk4::prelude::*;
+
+    let label = gtk4::Label::new(None);
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.set_ellipsize(pango::EllipsizeMode::End);
+    label.set_max_width_chars(56);
+    label.add_css_class("entry-title");
+
+    let row = gtk4::ListBoxRow::new();
+    row.set_child(Some(&label));
+
+    DmenuPooledRow { row, label }
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn current_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(feature = "gtk4-ui")]
+fn spotlight_frecency_key(item: &SpotlightItem) -> Option<String> {
+    match item {
+        SpotlightItem::App(entry) => Some(entry.id.clone()),
+        SpotlightItem::Action(action) => Some(action.name.clone()),
+        SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => None,
+    }
 }
 
 #[cfg(feature = "gtk4-ui")]
@@ -566,15 +757,19 @@ fn scroll_row_into_view(
     }
 }
 
-/// Runs the GTK 4 + `gtk4-layer-shell` categorized App Menu.
+/// Runs the GTK 4 + `gtk4-layer-shell` categorized App Menu, deferring `.desktop` entry loading
+/// until after single-instance toggle-socket acquisition succeeds.
 #[cfg(feature = "gtk4-ui")]
-pub fn run_app_menu(
+pub fn run_app_menu_with_loader<F>(
     config: LauncherConfig,
     slots: LoadedSlots,
-    entries: Vec<DesktopEntry>,
+    load_entries: F,
     toggle_socket: PathBuf,
     dry_run: bool,
-) -> Result<(), LauncherError> {
+) -> Result<(), LauncherError>
+where
+    F: FnOnce() -> Vec<DesktopEntry>,
+{
     use std::cell::RefCell;
     use std::io;
     use std::rc::Rc;
@@ -616,6 +811,8 @@ pub fn run_app_menu(
         return Ok(());
     };
 
+    let entries = load_entries();
+
     gtk4::init().map_err(|err| LauncherError::Io(io::Error::other(err.to_string())))?;
 
     if let Some(settings) = gtk4::Settings::default() {
@@ -644,7 +841,7 @@ pub fn run_app_menu(
         .build();
 
     window.init_layer_shell();
-    window.set_layer(Layer::Top);
+    window.set_layer(Layer::Overlay);
     window.set_namespace(Some(APP_MENU_NAMESPACE));
     window.set_anchor(Edge::Top, true);
     window.set_anchor(Edge::Left, true);
@@ -653,7 +850,7 @@ pub fn run_app_menu(
     window.set_keyboard_mode(KeyboardMode::Exclusive);
 
     // Top-down container tree:
-    // Root Box(Vertical) -> Header (SearchEntry) -> Separator -> Body Box(Horizontal) -> Footer Box(Horizontal)
+    // Root Box(Vertical) -> Header (SearchEntry) -> Error Banner -> Separator -> Body Box(Horizontal) -> Footer Box(Horizontal)
     let root = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(0)
@@ -673,6 +870,11 @@ pub fn run_app_menu(
     search_entry.add_css_class("launcher-search");
     header.append(&search_entry);
 
+    let error_banner = create_error_banner(56);
+    error_banner.set_margin_start(8);
+    error_banner.set_margin_end(8);
+    error_banner.set_margin_bottom(6);
+
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .vexpand(true)
@@ -688,6 +890,8 @@ pub fn run_app_menu(
     let list_box = gtk4::ListBox::new();
     list_box.set_selection_mode(gtk4::SelectionMode::Single);
     list_box.add_css_class("launcher-list");
+    let empty_placeholder = create_empty_placeholder("No matching applications");
+    list_box.set_placeholder(Some(&empty_placeholder));
 
     let scrolled = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -707,6 +911,7 @@ pub fn run_app_menu(
     footer.add_css_class("launcher-footer");
 
     root.append(&header);
+    root.append(&error_banner);
     root.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     root.append(&body);
     root.append(&footer);
@@ -718,16 +923,15 @@ pub fn run_app_menu(
     let selected_plan: Rc<RefCell<Option<LaunchPlan>>> = Rc::new(RefCell::new(None));
     let category_buttons: Rc<RefCell<Vec<(Category, gtk4::Button)>>> =
         Rc::new(RefCell::new(Vec::new()));
+    let row_pool: Rc<RefCell<Vec<PooledEntryRow>>> = Rc::new(RefCell::new(Vec::new()));
 
     let populate_list = {
         let state = Rc::clone(&state);
         let pinned_ids = Rc::clone(&pinned_ids);
         let list_box = list_box.clone();
         let category_buttons = Rc::clone(&category_buttons);
+        let row_pool = Rc::clone(&row_pool);
         Rc::new(move || {
-            while let Some(child) = list_box.first_child() {
-                list_box.remove(&child);
-            }
             let select_idx = {
                 let st = state.borrow();
                 for (cat, btn) in category_buttons.borrow().iter() {
@@ -738,49 +942,43 @@ pub fn run_app_menu(
                     }
                 }
                 let filtered = st.filtered_entries(&pinned_ids);
-                for entry in &filtered {
-                    let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-                    let icon = create_icon_widget(&entry.icon, "application-x-executable", 24);
-
-                    let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-                    text_col.set_hexpand(true);
-
-                    let title_text = truncate_entry_text(&entry.name, 42);
-                    let title = gtk4::Label::new(Some(&title_text));
-                    title.set_xalign(0.0);
-                    title.set_hexpand(true);
-                    title.set_ellipsize(pango::EllipsizeMode::End);
-                    title.set_max_width_chars(38);
-                    title.add_css_class("entry-title");
-                    text_col.append(&title);
-
-                    if !entry.comment.is_empty() {
-                        let subtitle_text = truncate_entry_text(&entry.comment, 52);
-                        let subtitle = gtk4::Label::new(Some(&subtitle_text));
-                        subtitle.set_xalign(0.0);
-                        subtitle.set_hexpand(true);
-                        subtitle.set_ellipsize(pango::EllipsizeMode::End);
-                        subtitle.set_max_width_chars(46);
-                        subtitle.add_css_class("entry-subtitle");
-                        text_col.append(&subtitle);
+                let mut pool = row_pool.borrow_mut();
+                for (idx, entry) in filtered.iter().enumerate() {
+                    if idx == pool.len() {
+                        let pooled = create_pooled_entry_row(false, 38, 46);
+                        list_box.append(&pooled.row);
+                        pool.push(pooled);
                     }
-
-                    row_box.append(&icon);
-                    row_box.append(&text_col);
-                    let row = gtk4::ListBoxRow::new();
-                    row.set_child(Some(&row_box));
-                    list_box.append(&row);
+                    let pooled = &pool[idx];
+                    update_icon_widget(&pooled.icon, &entry.icon, "application-x-executable", 24);
+                    pooled.title.set_text(&truncate_entry_text(&entry.name, 42));
+                    if entry.comment.is_empty() {
+                        pooled.subtitle.set_text("");
+                        pooled.subtitle.set_visible(false);
+                    } else {
+                        pooled
+                            .subtitle
+                            .set_text(&truncate_entry_text(&entry.comment, 52));
+                        pooled.subtitle.set_visible(true);
+                    }
+                    pooled.row.set_visible(true);
+                }
+                for pooled in pool.iter().skip(filtered.len()) {
+                    pooled.row.set_visible(false);
                 }
                 if filtered.is_empty() {
                     None
                 } else {
-                    Some(st.selected_index().min(filtered.len() - 1) as i32)
+                    Some(st.selected_index().min(filtered.len() - 1))
                 }
             };
             if let Some(idx) = select_idx {
-                if let Some(row) = list_box.row_at_index(idx) {
-                    list_box.select_row(Some(&row));
+                let pool = row_pool.borrow();
+                if let Some(pooled) = pool.get(idx) {
+                    list_box.select_row(Some(&pooled.row));
                 }
+            } else {
+                list_box.unselect_all();
             }
         })
     };
@@ -803,7 +1001,9 @@ pub fn run_app_menu(
 
         let state_ref = Rc::clone(&state);
         let populate_ref = Rc::clone(&populate_list);
+        let error_ref = error_banner.clone();
         button.connect_clicked(move |_| {
+            clear_error_banner(&error_ref);
             state_ref.borrow_mut().set_category(category);
             populate_ref();
         });
@@ -859,7 +1059,9 @@ pub fn run_app_menu(
     {
         let state_ref = Rc::clone(&state);
         let populate_ref = Rc::clone(&populate_list);
+        let error_ref = error_banner.clone();
         search_entry.connect_search_changed(move |entry| {
+            clear_error_banner(&error_ref);
             state_ref.borrow_mut().set_query(entry.text().as_str());
             populate_ref();
         });
@@ -870,6 +1072,7 @@ pub fn run_app_menu(
         let pinned_ref = Rc::clone(&pinned_ids);
         let slots_ref = Rc::clone(&slots_rc);
         let selected_ref = Rc::clone(&selected_plan);
+        let error_ref = error_banner.clone();
         let window_weak = window.downgrade();
         list_box.connect_row_activated(move |_, row| {
             let idx = row.index();
@@ -884,14 +1087,17 @@ pub fn run_app_menu(
                         if selected_ref.borrow().is_none() {
                             *selected_ref.borrow_mut() = Some(plan);
                         }
+                        if let Some(win) = window_weak.upgrade() {
+                            win.close();
+                        }
                     }
                     Err(err) => {
-                        eprintln!("error: failed to build launch plan for {}: {err}", entry.id);
+                        show_error_banner(
+                            &error_ref,
+                            &format!("Failed to launch {}: {err}", entry.name),
+                        );
                     }
                 }
-            }
-            if let Some(win) = window_weak.upgrade() {
-                win.close();
             }
         });
     }
@@ -899,7 +1105,9 @@ pub fn run_app_menu(
     {
         let state_ref = Rc::clone(&state);
         let pinned_ref = Rc::clone(&pinned_ids);
+        let error_ref = error_banner.clone();
         list_box.connect_row_selected(move |_, row| {
+            clear_error_banner(&error_ref);
             if let Some(row) = row {
                 let idx = row.index();
                 if idx >= 0 {
@@ -922,6 +1130,7 @@ pub fn run_app_menu(
         let pinned_ref = Rc::clone(&pinned_ids);
         let slots_ref = Rc::clone(&slots_rc);
         let selected_ref = Rc::clone(&selected_plan);
+        let error_ref = error_banner.clone();
         key_controller.connect_key_pressed(move |_, key, _, modifier| {
             let Some(win) = window_weak.upgrade() else {
                 return glib::Propagation::Proceed;
@@ -939,26 +1148,32 @@ pub fn run_app_menu(
                     glib::Propagation::Stop
                 }
                 LauncherDisposition::MoveNext => {
+                    clear_error_banner(&error_ref);
                     state_ref.borrow_mut().move_selection(1, &pinned_ref);
                     let (idx, total_rows) = {
                         let st = state_ref.borrow();
                         (st.selected_index(), st.filtered_entries(&pinned_ref).len())
                     };
-                    if let Some(row) = list_ref.row_at_index(idx as i32) {
-                        list_ref.select_row(Some(&row));
-                        scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
+                    if total_rows > 0 {
+                        if let Some(row) = list_ref.row_at_index(idx as i32) {
+                            list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
+                        }
                     }
                     glib::Propagation::Stop
                 }
                 LauncherDisposition::MovePrev => {
+                    clear_error_banner(&error_ref);
                     state_ref.borrow_mut().move_selection(-1, &pinned_ref);
                     let (idx, total_rows) = {
                         let st = state_ref.borrow();
                         (st.selected_index(), st.filtered_entries(&pinned_ref).len())
                     };
-                    if let Some(row) = list_ref.row_at_index(idx as i32) {
-                        list_ref.select_row(Some(&row));
-                        scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
+                    if total_rows > 0 {
+                        if let Some(row) = list_ref.row_at_index(idx as i32) {
+                            list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, idx, total_rows);
+                        }
                     }
                     glib::Propagation::Stop
                 }
@@ -970,15 +1185,15 @@ pub fn run_app_menu(
                                 if selected_ref.borrow().is_none() {
                                     *selected_ref.borrow_mut() = Some(plan);
                                 }
+                                win.close();
                             }
                             Err(err) => {
-                                eprintln!(
-                                    "error: failed to build launch plan for {}: {err}",
-                                    entry.id
+                                show_error_banner(
+                                    &error_ref,
+                                    &format!("Failed to launch {}: {err}", entry.name),
                                 );
                             }
                         }
-                        win.close();
                     }
                     glib::Propagation::Stop
                 }
@@ -1045,27 +1260,45 @@ pub fn run_app_menu(
 
 /// Stub when compiled without the `gtk4-ui` feature.
 #[cfg(not(feature = "gtk4-ui"))]
-pub fn run_app_menu(
+pub fn run_app_menu_with_loader<F>(
     _config: LauncherConfig,
     _slots: LoadedSlots,
-    _entries: Vec<DesktopEntry>,
+    _load_entries: F,
     _toggle_socket: PathBuf,
     _dry_run: bool,
-) -> Result<(), LauncherError> {
+) -> Result<(), LauncherError>
+where
+    F: FnOnce() -> Vec<DesktopEntry>,
+{
     Err(LauncherError::Validation(
         "gtk4-ui feature is disabled".to_owned(),
     ))
 }
 
-/// Runs the GTK 4 + `gtk4-layer-shell` Spotlight launcher.
-#[cfg(feature = "gtk4-ui")]
-pub fn run_spotlight(
+/// Runs the GTK 4 + `gtk4-layer-shell` categorized App Menu.
+pub fn run_app_menu(
     config: LauncherConfig,
     slots: LoadedSlots,
     entries: Vec<DesktopEntry>,
     toggle_socket: PathBuf,
     dry_run: bool,
 ) -> Result<(), LauncherError> {
+    run_app_menu_with_loader(config, slots, move || entries, toggle_socket, dry_run)
+}
+
+/// Runs the GTK 4 + `gtk4-layer-shell` Spotlight launcher, deferring `.desktop` entry loading
+/// until after single-instance toggle-socket acquisition succeeds.
+#[cfg(feature = "gtk4-ui")]
+pub fn run_spotlight_with_loader<F>(
+    config: LauncherConfig,
+    slots: LoadedSlots,
+    load_entries: F,
+    toggle_socket: PathBuf,
+    dry_run: bool,
+) -> Result<(), LauncherError>
+where
+    F: FnOnce() -> Vec<DesktopEntry>,
+{
     use std::cell::{Cell, RefCell};
     use std::io;
     use std::rc::Rc;
@@ -1074,10 +1307,10 @@ pub fn run_spotlight(
     use std::time::Instant;
 
     use gtk4::prelude::*;
-    use gtk4::{gdk, glib, pango};
+    use gtk4::{gdk, glib};
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-    use crate::spotlight::{builtin_actions, search_spotlight};
+    use crate::spotlight::{builtin_actions, search_spotlight_with_frecency};
     use crate::{acquire_or_toggle, SystemCommandLauncher};
 
     thread_local! {
@@ -1108,6 +1341,15 @@ pub fn run_spotlight(
         return Ok(());
     };
 
+    let entries = load_entries();
+    let frecency_path = FrecencyStore::default_frecency_path();
+    let frecency = Rc::new(RefCell::new(
+        frecency_path
+            .as_deref()
+            .map(FrecencyStore::load_from_path)
+            .unwrap_or_default(),
+    ));
+
     gtk4::init().map_err(|err| LauncherError::Io(io::Error::other(err.to_string())))?;
 
     if let Some(settings) = gtk4::Settings::default() {
@@ -1134,7 +1376,7 @@ pub fn run_spotlight(
         .build();
 
     window.init_layer_shell();
-    window.set_layer(Layer::Top);
+    window.set_layer(Layer::Overlay);
     window.set_namespace(Some(SPOTLIGHT_NAMESPACE));
     window.set_anchor(Edge::Top, true);
     window.set_margin(Edge::Top, 96);
@@ -1156,9 +1398,13 @@ pub fn run_spotlight(
     search_entry.set_placeholder_text(Some("Search apps, actions, or `> command`..."));
     search_entry.add_css_class("launcher-search");
 
+    let error_banner = create_error_banner(58);
+
     let list_box = gtk4::ListBox::new();
     list_box.set_selection_mode(gtk4::SelectionMode::Single);
     list_box.add_css_class("launcher-list");
+    let empty_placeholder = create_empty_placeholder("No matching results");
+    list_box.set_placeholder(Some(&empty_placeholder));
 
     let scrolled = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -1170,6 +1416,7 @@ pub fn run_spotlight(
         .build();
 
     root.append(&search_entry);
+    root.append(&error_banner);
     root.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     root.append(&scrolled);
     window.set_child(Some(&root));
@@ -1182,73 +1429,78 @@ pub fn run_spotlight(
     let current_items: Rc<RefCell<Vec<SpotlightItem>>> = Rc::new(RefCell::new(Vec::new()));
     let selected_idx: Rc<Cell<usize>> = Rc::new(Cell::new(0));
     let selected_plan: Rc<RefCell<Option<LaunchPlan>>> = Rc::new(RefCell::new(None));
+    let selected_frecency_key: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let row_pool: Rc<RefCell<Vec<PooledEntryRow>>> = Rc::new(RefCell::new(Vec::new()));
 
     let populate_results = {
         let apps_rc = Rc::clone(&apps_rc);
         let actions_rc = Rc::clone(&actions_rc);
         let pinned_rc = Rc::clone(&pinned_rc);
+        let frecency_ref = Rc::clone(&frecency);
         let current_items = Rc::clone(&current_items);
         let selected_idx = Rc::clone(&selected_idx);
         let list_box = list_box.clone();
+        let row_pool = Rc::clone(&row_pool);
         Rc::new(move |query: &str| {
-            while let Some(child) = list_box.first_child() {
-                list_box.remove(&child);
-            }
-            let results = search_spotlight(&apps_rc, &actions_rc, &pinned_rc, query, max_results);
-            for item in &results {
-                let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
-
-                let icon = create_icon_widget(item.icon(), "application-x-executable", 22);
-
-                let text_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
-                text_col.set_hexpand(true);
-
-                let title_text = truncate_entry_text(item.title(), 44);
-                let title = gtk4::Label::new(Some(&title_text));
-                title.set_xalign(0.0);
-                title.set_hexpand(true);
-                title.set_ellipsize(pango::EllipsizeMode::End);
-                title.set_max_width_chars(40);
-                title.add_css_class("entry-title");
-                text_col.append(&title);
-
-                if !item.subtitle().is_empty() {
-                    let subtitle_text = truncate_entry_text(item.subtitle(), 54);
-                    let subtitle = gtk4::Label::new(Some(&subtitle_text));
-                    subtitle.set_xalign(0.0);
-                    subtitle.set_hexpand(true);
-                    subtitle.set_ellipsize(pango::EllipsizeMode::End);
-                    subtitle.set_max_width_chars(48);
-                    subtitle.add_css_class("entry-subtitle");
-                    text_col.append(&subtitle);
+            let results = search_spotlight_with_frecency(
+                &apps_rc,
+                &actions_rc,
+                &pinned_rc,
+                &frecency_ref.borrow(),
+                current_epoch_secs(),
+                query,
+                max_results,
+            );
+            {
+                let mut pool = row_pool.borrow_mut();
+                for (idx, item) in results.iter().enumerate() {
+                    if idx == pool.len() {
+                        let pooled = create_pooled_entry_row(true, 40, 48);
+                        list_box.append(&pooled.row);
+                        pool.push(pooled);
+                    }
+                    let pooled = &pool[idx];
+                    update_icon_widget(&pooled.icon, item.icon(), "application-x-executable", 22);
+                    pooled
+                        .title
+                        .set_text(&truncate_entry_text(item.title(), 44));
+                    if item.subtitle().is_empty() {
+                        pooled.subtitle.set_text("");
+                        pooled.subtitle.set_visible(false);
+                    } else {
+                        pooled
+                            .subtitle
+                            .set_text(&truncate_entry_text(item.subtitle(), 54));
+                        pooled.subtitle.set_visible(true);
+                    }
+                    if let Some(ref badge) = pooled.badge {
+                        badge.set_text(item.kind().badge());
+                    }
+                    pooled.row.set_visible(true);
                 }
-
-                let badge = gtk4::Label::new(Some(item.kind().badge()));
-                badge.add_css_class("spotlight-badge");
-                badge.set_valign(gtk4::Align::Center);
-
-                row_box.append(&icon);
-                row_box.append(&text_col);
-                row_box.append(&badge);
-
-                let row = gtk4::ListBoxRow::new();
-                row.set_child(Some(&row_box));
-                list_box.append(&row);
+                for pooled in pool.iter().skip(results.len()) {
+                    pooled.row.set_visible(false);
+                }
             }
             let has_items = !results.is_empty();
             *current_items.borrow_mut() = results;
             selected_idx.set(0);
             if has_items {
-                if let Some(row) = list_box.row_at_index(0) {
-                    list_box.select_row(Some(&row));
+                let pool = row_pool.borrow();
+                if let Some(pooled) = pool.first() {
+                    list_box.select_row(Some(&pooled.row));
                 }
+            } else {
+                list_box.unselect_all();
             }
         })
     };
 
     {
         let populate_ref = Rc::clone(&populate_results);
+        let error_ref = error_banner.clone();
         search_entry.connect_search_changed(move |entry| {
+            clear_error_banner(&error_ref);
             populate_ref(entry.text().as_str());
         });
     }
@@ -1257,6 +1509,8 @@ pub fn run_spotlight(
         let items_ref = Rc::clone(&current_items);
         let slots_ref = Rc::clone(&slots_rc);
         let selected_ref = Rc::clone(&selected_plan);
+        let frecency_key_ref = Rc::clone(&selected_frecency_key);
+        let error_ref = error_banner.clone();
         let window_weak = window.downgrade();
         list_box.connect_row_activated(move |_, row| {
             let idx = row.index();
@@ -1264,19 +1518,27 @@ pub fn run_spotlight(
                 return;
             }
             if let Some(item) = items_ref.borrow().get(idx as usize) {
+                if matches!(item, SpotlightItem::RunHint(_)) {
+                    show_error_banner(&error_ref, item.subtitle());
+                    return;
+                }
                 match build_spotlight_launch_plan(item, &slots_ref) {
                     Ok(plan) => {
                         if selected_ref.borrow().is_none() {
                             *selected_ref.borrow_mut() = Some(plan);
+                            *frecency_key_ref.borrow_mut() = spotlight_frecency_key(item);
+                        }
+                        if let Some(win) = window_weak.upgrade() {
+                            win.close();
                         }
                     }
                     Err(err) => {
-                        eprintln!("error: failed to build spotlight launch plan: {err}");
+                        show_error_banner(
+                            &error_ref,
+                            &format!("Failed to launch {}: {err}", item.title()),
+                        );
                     }
                 }
-            }
-            if let Some(win) = window_weak.upgrade() {
-                win.close();
             }
         });
     }
@@ -1284,7 +1546,9 @@ pub fn run_spotlight(
     {
         let items_ref = Rc::clone(&current_items);
         let idx_ref = Rc::clone(&selected_idx);
+        let error_ref = error_banner.clone();
         list_box.connect_row_selected(move |_, row| {
+            clear_error_banner(&error_ref);
             if let Some(row) = row {
                 let idx = row.index();
                 if idx >= 0 {
@@ -1310,6 +1574,8 @@ pub fn run_spotlight(
         let idx_ref = Rc::clone(&selected_idx);
         let slots_ref = Rc::clone(&slots_rc);
         let selected_ref = Rc::clone(&selected_plan);
+        let frecency_key_ref = Rc::clone(&selected_frecency_key);
+        let error_ref = error_banner.clone();
         key_controller.connect_key_pressed(move |_, key, _, modifier| {
             let Some(win) = window_weak.upgrade() else {
                 return glib::Propagation::Proceed;
@@ -1326,6 +1592,7 @@ pub fn run_spotlight(
                     glib::Propagation::Stop
                 }
                 LauncherDisposition::MoveNext => {
+                    clear_error_banner(&error_ref);
                     let len = items_ref.borrow().len();
                     if len > 0 {
                         let next = (idx_ref.get() + 1) % len;
@@ -1338,6 +1605,7 @@ pub fn run_spotlight(
                     glib::Propagation::Stop
                 }
                 LauncherDisposition::MovePrev => {
+                    clear_error_banner(&error_ref);
                     let len = items_ref.borrow().len();
                     if len > 0 {
                         let current = idx_ref.get().min(len - 1);
@@ -1354,17 +1622,25 @@ pub fn run_spotlight(
                     let items = items_ref.borrow();
                     let idx = idx_ref.get();
                     if let Some(item) = items.get(idx).or_else(|| items.first()) {
+                        if matches!(item, SpotlightItem::RunHint(_)) {
+                            show_error_banner(&error_ref, item.subtitle());
+                            return glib::Propagation::Stop;
+                        }
                         match build_spotlight_launch_plan(item, &slots_ref) {
                             Ok(plan) => {
                                 if selected_ref.borrow().is_none() {
                                     *selected_ref.borrow_mut() = Some(plan);
+                                    *frecency_key_ref.borrow_mut() = spotlight_frecency_key(item);
                                 }
+                                win.close();
                             }
                             Err(err) => {
-                                eprintln!("error: failed to build spotlight launch plan: {err}");
+                                show_error_banner(
+                                    &error_ref,
+                                    &format!("Failed to launch {}: {err}", item.title()),
+                                );
                             }
                         }
-                        win.close();
                     }
                     glib::Propagation::Stop
                 }
@@ -1422,22 +1698,407 @@ pub fn run_spotlight(
     drop(toggle_guard);
 
     let plan = selected_plan.borrow_mut().take();
-    if dry_run {
+    let launch_result = if dry_run {
         run_deferred_selection(plan, &DryRunCommandLauncher)
     } else {
         run_deferred_selection(plan, &SystemCommandLauncher)
+    };
+    if launch_result.is_ok() && !dry_run {
+        if let Some(key) = selected_frecency_key.borrow_mut().take() {
+            if let Some(path) = frecency_path.as_deref() {
+                let mut store = frecency.borrow_mut();
+                store.record_launch(&key, current_epoch_secs());
+                let _ = store.save_atomic(path);
+            }
+        }
     }
+    launch_result
 }
 
 /// Stub when compiled without the `gtk4-ui` feature.
 #[cfg(not(feature = "gtk4-ui"))]
-pub fn run_spotlight(
+pub fn run_spotlight_with_loader<F>(
     _config: LauncherConfig,
     _slots: LoadedSlots,
-    _entries: Vec<DesktopEntry>,
+    _load_entries: F,
     _toggle_socket: PathBuf,
     _dry_run: bool,
+) -> Result<(), LauncherError>
+where
+    F: FnOnce() -> Vec<DesktopEntry>,
+{
+    Err(LauncherError::Validation(
+        "gtk4-ui feature is disabled".to_owned(),
+    ))
+}
+
+/// Runs the GTK 4 + `gtk4-layer-shell` Spotlight launcher.
+pub fn run_spotlight(
+    config: LauncherConfig,
+    slots: LoadedSlots,
+    entries: Vec<DesktopEntry>,
+    toggle_socket: PathBuf,
+    dry_run: bool,
 ) -> Result<(), LauncherError> {
+    run_spotlight_with_loader(config, slots, move || entries, toggle_socket, dry_run)
+}
+
+/// Runs the GTK 4 + `gtk4-layer-shell` Dmenu stdin/stdout picker.
+#[cfg(feature = "gtk4-ui")]
+pub fn run_dmenu(
+    config: LauncherConfig,
+    items: Vec<String>,
+    prompt: Option<String>,
+    toggle_socket: PathBuf,
+    _dry_run: bool,
+) -> Result<Option<String>, LauncherError> {
+    use std::cell::{Cell, RefCell};
+    use std::io;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use gtk4::prelude::*;
+    use gtk4::{gdk, glib, pango};
+    use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+    use crate::{acquire_or_toggle, filter_dmenu_items};
+
+    thread_local! {
+        static ACTIVE_DMENU_WINDOW: RefCell<Option<glib::WeakRef<gtk4::Window>>> = const { RefCell::new(None) };
+    }
+
+    fn close_active_window() {
+        ACTIVE_DMENU_WINDOW.with(|slot| {
+            if let Some(window) = slot.borrow().as_ref().and_then(glib::WeakRef::upgrade) {
+                window.close();
+            }
+        });
+    }
+
+    fn clear_active_window() {
+        ACTIVE_DMENU_WINDOW.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+
+    let toggle_requested = Arc::new(AtomicBool::new(false));
+    let toggle_flag = Arc::clone(&toggle_requested);
+    let Some(toggle_guard) = acquire_or_toggle(&toggle_socket, move || {
+        toggle_flag.store(true, Ordering::SeqCst);
+        glib::MainContext::default().invoke(close_active_window);
+    })?
+    else {
+        return Ok(None);
+    };
+
+    gtk4::init().map_err(|err| LauncherError::Io(io::Error::other(err.to_string())))?;
+
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_enable_animations(false);
+    }
+
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_data(LAUNCHER_CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+
+    let width = config.spotlight_width_px.max(MIN_SPOTLIGHT_WIDTH_PX);
+
+    let window = gtk4::Window::builder()
+        .title("Select")
+        .decorated(false)
+        .resizable(false)
+        .default_width(width)
+        .build();
+
+    window.init_layer_shell();
+    window.set_layer(Layer::Overlay);
+    window.set_namespace(Some(DMENU_NAMESPACE));
+    window.set_anchor(Edge::Top, true);
+    window.set_margin(Edge::Top, 96);
+    window.set_keyboard_mode(KeyboardMode::Exclusive);
+
+    let root = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(10)
+        .margin_end(10)
+        .width_request(width)
+        .build();
+    root.add_css_class("spotlight-frame");
+
+    let header = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+
+    if let Some(ref prompt_text) = prompt {
+        let trimmed = prompt_text.trim();
+        if !trimmed.is_empty() {
+            let prompt_label = gtk4::Label::new(Some(&truncate_entry_text(trimmed, 24)));
+            prompt_label.set_ellipsize(pango::EllipsizeMode::End);
+            prompt_label.set_max_width_chars(24);
+            prompt_label.add_css_class("dmenu-prompt");
+            header.append(&prompt_label);
+        }
+    }
+
+    let search_entry = gtk4::SearchEntry::new();
+    search_entry.set_hexpand(true);
+    let placeholder = prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Filter items...");
+    search_entry.set_placeholder_text(Some(placeholder));
+    search_entry.add_css_class("launcher-search");
+    header.append(&search_entry);
+
+    let list_box = gtk4::ListBox::new();
+    list_box.set_selection_mode(gtk4::SelectionMode::Single);
+    list_box.add_css_class("launcher-list");
+    let empty_placeholder = create_empty_placeholder("No matching items");
+    list_box.set_placeholder(Some(&empty_placeholder));
+
+    let scrolled = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .max_content_height(config.spotlight_max_height_px)
+        .propagate_natural_height(true)
+        .hexpand(true)
+        .child(&list_box)
+        .build();
+
+    root.append(&header);
+    root.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    root.append(&scrolled);
+    window.set_child(Some(&root));
+
+    let items_rc = Rc::new(items);
+    let current_items: Rc<RefCell<Vec<(usize, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    let selected_idx: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let selected_line: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let row_pool: Rc<RefCell<Vec<DmenuPooledRow>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let populate_results = {
+        let items_rc = Rc::clone(&items_rc);
+        let current_items = Rc::clone(&current_items);
+        let selected_idx = Rc::clone(&selected_idx);
+        let list_box = list_box.clone();
+        let row_pool = Rc::clone(&row_pool);
+        Rc::new(move |query: &str| {
+            let results = filter_dmenu_items(&items_rc, query);
+            {
+                let mut pool = row_pool.borrow_mut();
+                for (idx, (_, line)) in results.iter().enumerate() {
+                    if idx == pool.len() {
+                        let pooled = create_dmenu_pooled_row();
+                        list_box.append(&pooled.row);
+                        pool.push(pooled);
+                    }
+                    let pooled = &pool[idx];
+                    pooled.label.set_text(&truncate_entry_text(line, 64));
+                    pooled.row.set_visible(true);
+                }
+                for pooled in pool.iter().skip(results.len()) {
+                    pooled.row.set_visible(false);
+                }
+            }
+            let has_items = !results.is_empty();
+            *current_items.borrow_mut() = results;
+            selected_idx.set(0);
+            if has_items {
+                let pool = row_pool.borrow();
+                if let Some(pooled) = pool.first() {
+                    list_box.select_row(Some(&pooled.row));
+                }
+            } else {
+                list_box.unselect_all();
+            }
+        })
+    };
+
+    {
+        let populate_ref = Rc::clone(&populate_results);
+        search_entry.connect_search_changed(move |entry| {
+            populate_ref(entry.text().as_str());
+        });
+    }
+
+    {
+        let items_ref = Rc::clone(&current_items);
+        let selected_ref = Rc::clone(&selected_line);
+        let window_weak = window.downgrade();
+        list_box.connect_row_activated(move |_, row| {
+            let idx = row.index();
+            if idx < 0 {
+                return;
+            }
+            if let Some((_, line)) = items_ref.borrow().get(idx as usize) {
+                if selected_ref.borrow().is_none() {
+                    *selected_ref.borrow_mut() = Some(line.clone());
+                }
+                if let Some(win) = window_weak.upgrade() {
+                    win.close();
+                }
+            }
+        });
+    }
+
+    {
+        let items_ref = Rc::clone(&current_items);
+        let idx_ref = Rc::clone(&selected_idx);
+        list_box.connect_row_selected(move |_, row| {
+            if let Some(row) = row {
+                let idx = row.index();
+                if idx >= 0 {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        idx_ref.set((idx as usize).min(len - 1));
+                    } else {
+                        idx_ref.set(0);
+                    }
+                }
+            }
+        });
+    }
+
+    let key_controller = gtk4::EventControllerKey::new();
+    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    {
+        let window_weak = window.downgrade();
+        let search_ref = search_entry.clone();
+        let list_ref = list_box.clone();
+        let scrolled_ref = scrolled.clone();
+        let items_ref = Rc::clone(&current_items);
+        let idx_ref = Rc::clone(&selected_idx);
+        let selected_ref = Rc::clone(&selected_line);
+        key_controller.connect_key_pressed(move |_, key, _, modifier| {
+            let Some(win) = window_weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let focused = search_has_focus(&win, &search_ref);
+            let mapped = map_gdk_key(key, modifier);
+            match handle_launcher_key(mapped, focused) {
+                LauncherDisposition::Close => {
+                    win.close();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::FocusSearch => {
+                    search_ref.grab_focus();
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MoveNext => {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        let next = (idx_ref.get() + 1) % len;
+                        idx_ref.set(next);
+                        if let Some(row) = list_ref.row_at_index(next as i32) {
+                            list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, next, len);
+                        }
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::MovePrev => {
+                    let len = items_ref.borrow().len();
+                    if len > 0 {
+                        let current = idx_ref.get().min(len - 1);
+                        let prev = if current == 0 { len - 1 } else { current - 1 };
+                        idx_ref.set(prev);
+                        if let Some(row) = list_ref.row_at_index(prev as i32) {
+                            list_ref.select_row(Some(&row));
+                            scroll_row_into_view(&scrolled_ref, &list_ref, &row, prev, len);
+                        }
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::ActivateSelected => {
+                    let items = items_ref.borrow();
+                    let idx = idx_ref.get();
+                    if let Some((_, line)) = items.get(idx).or_else(|| items.first()) {
+                        if selected_ref.borrow().is_none() {
+                            *selected_ref.borrow_mut() = Some(line.clone());
+                        }
+                        win.close();
+                    }
+                    glib::Propagation::Stop
+                }
+                LauncherDisposition::PassThrough => glib::Propagation::Proceed,
+            }
+        });
+    }
+    window.add_controller(key_controller);
+
+    let opened_at = Instant::now();
+    window.connect_is_active_notify(move |win| {
+        if !win.is_active() && should_close_on_focus_loss(opened_at.elapsed()) {
+            win.close();
+        }
+    });
+
+    let main_loop = glib::MainLoop::new(None, false);
+    let loop_for_close = main_loop.clone();
+    window.connect_close_request(move |_| {
+        clear_active_window();
+        if loop_for_close.is_running() {
+            loop_for_close.quit();
+        }
+        glib::Propagation::Proceed
+    });
+
+    let loop_for_destroy = main_loop.clone();
+    window.connect_destroy(move |_| {
+        clear_active_window();
+        if loop_for_destroy.is_running() {
+            loop_for_destroy.quit();
+        }
+    });
+
+    ACTIVE_DMENU_WINDOW.with(|slot| {
+        *slot.borrow_mut() = Some(window.downgrade());
+    });
+
+    populate_results("");
+    window.present();
+    search_entry.grab_focus();
+
+    if toggle_requested.load(Ordering::SeqCst) {
+        window.close();
+    } else {
+        main_loop.run();
+    }
+
+    clear_active_window();
+    drop(window);
+    while glib::MainContext::default().iteration(false) {}
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
+    drop(toggle_guard);
+
+    let result = selected_line.borrow_mut().take();
+    Ok(result)
+}
+
+/// Stub when compiled without the `gtk4-ui` feature.
+#[cfg(not(feature = "gtk4-ui"))]
+pub fn run_dmenu(
+    _config: LauncherConfig,
+    _items: Vec<String>,
+    _prompt: Option<String>,
+    _toggle_socket: PathBuf,
+    _dry_run: bool,
+) -> Result<Option<String>, LauncherError> {
     Err(LauncherError::Validation(
         "gtk4-ui feature is disabled".to_owned(),
     ))
@@ -1746,5 +2407,99 @@ mod tests {
             resolve_icon_source("   ", "application-x-executable"),
             IconSource::ThemeName("application-x-executable".to_owned())
         );
+    }
+
+    #[test]
+    fn app_menu_key_passes_arrows_and_return_through_when_button_focused() {
+        // When a sidebar or footer button has focus, Up/Down/Return pass through to GTK.
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Up, false, true),
+            LauncherDisposition::PassThrough
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Down, false, true),
+            LauncherDisposition::PassThrough
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Return, false, true),
+            LauncherDisposition::PassThrough
+        );
+
+        // Escape and search focus shortcuts still operate when a button is focused.
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Escape, false, true),
+            LauncherDisposition::Close
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::CtrlF, false, true),
+            LauncherDisposition::FocusSearch
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Slash, false, true),
+            LauncherDisposition::FocusSearch
+        );
+
+        // When no button has focus, Up/Down/Return control the application list.
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Up, true, false),
+            LauncherDisposition::MovePrev
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Down, true, false),
+            LauncherDisposition::MoveNext
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Return, true, false),
+            LauncherDisposition::ActivateSelected
+        );
+        assert_eq!(
+            handle_app_menu_key(LauncherKey::Escape, true, false),
+            LauncherDisposition::Close
+        );
+    }
+
+    #[test]
+    fn launcher_dry_run_reports_overlay_layer_and_dmenu_mode() {
+        let cfg = LauncherConfig {
+            menu_width_px: 320,
+            menu_height_px: 300,
+            spotlight_width_px: 400,
+            ..LauncherConfig::default()
+        };
+        let slots = LoadedSlots::default();
+
+        let menu_sock = default_toggle_socket_path(LauncherMode::AppMenu);
+        let menu_summary =
+            format_launcher_dry_run_summary(LauncherMode::AppMenu, &cfg, &slots, &menu_sock, 8);
+        assert!(menu_summary.contains("mode=app-menu"));
+        assert!(menu_summary.contains("layer=overlay"));
+        assert!(!menu_summary.contains("layer=top"));
+        assert!(menu_summary.contains(&format!("size={MIN_MENU_WIDTH_PX}x{MIN_MENU_HEIGHT_PX}px")));
+
+        let spot_sock = default_toggle_socket_path(LauncherMode::Spotlight);
+        let spot_summary =
+            format_launcher_dry_run_summary(LauncherMode::Spotlight, &cfg, &slots, &spot_sock, 8);
+        assert!(spot_summary.contains("mode=spotlight"));
+        assert!(spot_summary.contains("layer=overlay"));
+        assert!(!spot_summary.contains("layer=top"));
+        assert!(spot_summary.contains(&format!("width={MIN_SPOTLIGHT_WIDTH_PX}px")));
+
+        let dmenu_sock = default_toggle_socket_path(LauncherMode::Dmenu);
+        assert!(dmenu_sock.ends_with("tycho-dmenu.sock"));
+        let dmenu_summary =
+            format_launcher_dry_run_summary(LauncherMode::Dmenu, &cfg, &slots, &dmenu_sock, 5);
+        assert!(dmenu_summary.contains("mode=dmenu"));
+        assert!(dmenu_summary.contains(DMENU_NAMESPACE));
+        assert!(dmenu_summary.contains("layer=overlay"));
+        assert!(!dmenu_summary.contains("layer=top"));
+        assert!(dmenu_summary.contains(&format!("width={MIN_SPOTLIGHT_WIDTH_PX}px")));
+        assert!(dmenu_summary.contains("entries=5"));
+
+        // Long dmenu/entry text truncates cleanly for narrow supported widths.
+        let long_line =
+            "clipboard-entry-with-very-long-payload-that-exceeds-narrow-width-bounds-0123456789";
+        let truncated = truncate_entry_text(long_line, 64);
+        assert_eq!(truncated.chars().count(), 64);
+        assert!(truncated.ends_with("..."));
     }
 }

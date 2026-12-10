@@ -1,21 +1,25 @@
 use std::env;
+use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use tycho_launcher::desktop::{
-    current_desktop_names, desktop_search_dirs, load_desktop_entries_from_dirs,
+    current_desktop_names, desktop_search_dirs, load_desktop_entries_from_dirs, DesktopEntry,
 };
 use tycho_launcher::spotlight::{builtin_actions, search_spotlight};
 use tycho_launcher::ui::{
-    default_toggle_socket_path, format_launcher_dry_run_summary, run_app_menu, run_spotlight,
-    LauncherMode,
+    default_toggle_socket_path, format_launcher_dry_run_summary, run_app_menu_with_loader,
+    run_dmenu, run_spotlight_with_loader, LauncherMode,
 };
-use tycho_launcher::{load_slots_from_dirs, LauncherConfig, LauncherError, LoadedSlots};
+use tycho_launcher::{
+    load_effective_launcher_config, load_slots_from_dirs, LauncherError, LoadedSlots,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliAction {
     AppMenu,
     Spotlight,
+    Dmenu,
     ListApps,
     Search(String),
     Help,
@@ -24,6 +28,7 @@ enum CliAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CliOptions {
     action: CliAction,
+    prompt: Option<String>,
     config: Option<PathBuf>,
     slots_dir: Option<PathBuf>,
     toggle_socket: Option<PathBuf>,
@@ -37,11 +42,13 @@ Usage: tycho-launcher [OPTIONS]
 
 Modes (default: App Menu):
   --spotlight              Open the centered GTK 4 Spotlight app/action/run launcher.
+  --dmenu                  Read lines from stdin, filter interactively, and print selection.
   --list-apps              Print JSON array of discovered XDG .desktop entries.
   --search <QUERY>         Print JSON array of ranked Spotlight results for QUERY.
   -h, --help               Show this help text.
 
 Options:
+  --prompt <TEXT>          Prompt text displayed in --dmenu mode.
   --config <PATH>          TOML launcher configuration file path.
   --slots-dir <PATH>       Directory containing slots.toml and optional user.d/*.toml.
   --toggle-socket <PATH>   Single-instance toggle Unix domain socket path.
@@ -54,8 +61,10 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut spotlight = false;
+    let mut dmenu = false;
     let mut list_apps = false;
     let mut search: Option<String> = None;
+    let mut prompt: Option<String> = None;
     let mut config: Option<PathBuf> = None;
     let mut slots_dir: Option<PathBuf> = None;
     let mut toggle_socket: Option<PathBuf> = None;
@@ -67,6 +76,7 @@ where
             "-h" | "--help" => {
                 return Ok(CliOptions {
                     action: CliAction::Help,
+                    prompt,
                     config,
                     slots_dir,
                     toggle_socket,
@@ -76,6 +86,9 @@ where
             "--spotlight" => {
                 spotlight = true;
             }
+            "--dmenu" => {
+                dmenu = true;
+            }
             "--list-apps" => {
                 list_apps = true;
             }
@@ -84,6 +97,12 @@ where
                     .next()
                     .ok_or_else(|| "--search requires a query argument".to_owned())?;
                 search = Some(query);
+            }
+            "--prompt" => {
+                let text = iter
+                    .next()
+                    .ok_or_else(|| "--prompt requires a text argument".to_owned())?;
+                prompt = Some(text);
             }
             "--config" => {
                 let path = iter
@@ -115,8 +134,15 @@ where
     if list_apps && search.is_some() {
         return Err("specify only one of --list-apps or --search".to_owned());
     }
+    if dmenu && (spotlight || list_apps || search.is_some()) {
+        return Err(
+            "--dmenu cannot be combined with --spotlight, --list-apps, or --search".to_owned(),
+        );
+    }
 
-    let action = if list_apps {
+    let action = if dmenu {
+        CliAction::Dmenu
+    } else if list_apps {
         CliAction::ListApps
     } else if let Some(query) = search {
         CliAction::Search(query)
@@ -128,6 +154,7 @@ where
 
     Ok(CliOptions {
         action,
+        prompt,
         config,
         slots_dir,
         toggle_socket,
@@ -144,19 +171,6 @@ fn default_user_tycho_config_dir() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".config").join("tycho"))
 }
 
-fn load_config(path: Option<&Path>) -> Result<LauncherConfig, LauncherError> {
-    if let Some(explicit) = path {
-        return LauncherConfig::load_from_path(explicit);
-    }
-    if let Some(default_dir) = default_user_tycho_config_dir() {
-        let candidate = default_dir.join("launcher.toml");
-        if candidate.is_file() {
-            return LauncherConfig::load_from_path(&candidate);
-        }
-    }
-    Ok(LauncherConfig::default())
-}
-
 fn load_slots(slots_dir: Option<&Path>) -> LoadedSlots {
     if let Some(explicit) = slots_dir {
         load_slots_from_dirs(Some(explicit), None)
@@ -166,25 +180,45 @@ fn load_slots(slots_dir: Option<&Path>) -> LoadedSlots {
     }
 }
 
-fn run(options: CliOptions) -> Result<(), LauncherError> {
+fn load_desktop_entries() -> Vec<DesktopEntry> {
+    let active_desktops = current_desktop_names(env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
+    load_desktop_entries_from_dirs(&desktop_search_dirs(), &active_desktops)
+}
+
+fn read_dmenu_lines<R: BufRead>(mut reader: R) -> Result<Vec<String>, LauncherError> {
+    let mut items = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let bytes = reader.read_line(&mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        items.push(trimmed.to_owned());
+    }
+    Ok(items)
+}
+
+fn run(options: CliOptions) -> Result<ExitCode, LauncherError> {
     if options.action == CliAction::Help {
         print_usage();
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
-    let config = load_config(options.config.as_deref())?;
+    let config = load_effective_launcher_config(options.config.as_deref())?;
     let slots = load_slots(options.slots_dir.as_deref());
-    let active_desktops = current_desktop_names(env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
-    let entries = load_desktop_entries_from_dirs(&desktop_search_dirs(), &active_desktops);
 
     match options.action {
         CliAction::Help => unreachable!("handled above"),
         CliAction::ListApps => {
+            let entries = load_desktop_entries();
             let json = serde_json::to_string_pretty(&entries)?;
             println!("{json}");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         CliAction::Search(query) => {
+            let entries = load_desktop_entries();
             let actions = builtin_actions(&slots);
             let results = search_spotlight(
                 &entries,
@@ -195,13 +229,40 @@ fn run(options: CliOptions) -> Result<(), LauncherError> {
             );
             let json = serde_json::to_string_pretty(&results)?;
             println!("{json}");
-            Ok(())
+            Ok(ExitCode::SUCCESS)
+        }
+        CliAction::Dmenu => {
+            let items = read_dmenu_lines(io::stdin().lock())?;
+            let socket = options
+                .toggle_socket
+                .unwrap_or_else(|| default_toggle_socket_path(LauncherMode::Dmenu));
+            if options.dry_run {
+                println!(
+                    "{}",
+                    format_launcher_dry_run_summary(
+                        LauncherMode::Dmenu,
+                        &config,
+                        &slots,
+                        &socket,
+                        items.len(),
+                    )
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            match run_dmenu(config, items, options.prompt, socket, false)? {
+                Some(selected) => {
+                    println!("{selected}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                None => Ok(ExitCode::FAILURE),
+            }
         }
         CliAction::AppMenu => {
             let socket = options
                 .toggle_socket
                 .unwrap_or_else(|| default_toggle_socket_path(LauncherMode::AppMenu));
             if options.dry_run {
+                let entries = load_desktop_entries();
                 println!(
                     "{}",
                     format_launcher_dry_run_summary(
@@ -212,15 +273,17 @@ fn run(options: CliOptions) -> Result<(), LauncherError> {
                         entries.len(),
                     )
                 );
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
-            run_app_menu(config, slots, entries, socket, false)
+            run_app_menu_with_loader(config, slots, load_desktop_entries, socket, false)?;
+            Ok(ExitCode::SUCCESS)
         }
         CliAction::Spotlight => {
             let socket = options
                 .toggle_socket
                 .unwrap_or_else(|| default_toggle_socket_path(LauncherMode::Spotlight));
             if options.dry_run {
+                let entries = load_desktop_entries();
                 println!(
                     "{}",
                     format_launcher_dry_run_summary(
@@ -231,9 +294,10 @@ fn run(options: CliOptions) -> Result<(), LauncherError> {
                         entries.len(),
                     )
                 );
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
-            run_spotlight(config, slots, entries, socket, false)
+            run_spotlight_with_loader(config, slots, load_desktop_entries, socket, false)?;
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
@@ -248,12 +312,13 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Err(err) = run(options) {
-        eprintln!("error: {err}");
-        return ExitCode::FAILURE;
+    match run(options) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
     }
-
-    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -312,5 +377,32 @@ mod tests {
         assert!(parse_args(to_strings(&["--slots-dir"])).is_err());
         assert!(parse_args(to_strings(&["--toggle-socket"])).is_err());
         assert!(parse_args(to_strings(&["--list-apps", "--search", "rio"])).is_err());
+    }
+
+    #[test]
+    fn cli_parses_dmenu_prompt_and_rejects_conflicting_modes() {
+        let dmenu_opts = parse_args(to_strings(&["--dmenu"])).expect("dmenu mode");
+        assert_eq!(dmenu_opts.action, CliAction::Dmenu);
+        assert_eq!(dmenu_opts.prompt, None);
+        assert!(!dmenu_opts.dry_run);
+
+        let prompt_opts =
+            parse_args(to_strings(&["--dmenu", "--prompt", "Clipboard:"])).expect("dmenu prompt");
+        assert_eq!(prompt_opts.action, CliAction::Dmenu);
+        assert_eq!(prompt_opts.prompt.as_deref(), Some("Clipboard:"));
+
+        let dry_run_opts =
+            parse_args(to_strings(&["--dmenu", "--dry-run"])).expect("dmenu dry-run");
+        assert_eq!(dry_run_opts.action, CliAction::Dmenu);
+        assert!(dry_run_opts.dry_run);
+
+        assert!(parse_args(to_strings(&["--dmenu", "--spotlight"])).is_err());
+        assert!(parse_args(to_strings(&["--dmenu", "--list-apps"])).is_err());
+        assert!(parse_args(to_strings(&["--dmenu", "--search", "foo"])).is_err());
+        assert!(parse_args(to_strings(&["--prompt"])).is_err());
+
+        let parsed_lines =
+            read_dmenu_lines(io::Cursor::new("alpha\r\nbeta  \ngamma")).expect("read dmenu lines");
+        assert_eq!(parsed_lines, vec!["alpha", "beta  ", "gamma"]);
     }
 }
