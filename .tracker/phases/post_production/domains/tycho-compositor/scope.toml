@@ -148,7 +148,7 @@ created_at = "2026-12-10T02:38:41Z"
 [[items.tasks]]
 id = "TASK-0189"
 title = "Implement zwlr_output_power_management_v1 (OutputPowerManagerState, exclusive per-output controller semantics, and DRM/KMS CRTC DrmSurface::clear DPMS off/restore) (TASK-0166)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"
 
