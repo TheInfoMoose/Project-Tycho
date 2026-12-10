@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use tycho_bar::ui::{format_bar_dry_run_summary, run_bar_ui};
 use tycho_bar::{
-    collect_bar_snapshot, BarConfig, BarPosition, SystemBarBackend, IPC_SOCKET_ENV,
+    collect_bar_snapshot, load_effective_bar_config, BarPosition, SystemBarBackend, IPC_SOCKET_ENV,
     MAX_BAR_HEIGHT_PX, MIN_BAR_HEIGHT_PX,
 };
 
@@ -157,15 +157,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let mut config = match opts.config.as_deref() {
-        Some(path) => match BarConfig::load_from_path(path) {
-            Ok(cfg) => cfg,
-            Err(err) => {
-                eprintln!("error: {err}");
-                return ExitCode::FAILURE;
-            }
-        },
-        None => BarConfig::default(),
+    let mut config = match load_effective_bar_config(opts.config.as_deref()) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
     };
 
     if let Some(pos) = opts.position {

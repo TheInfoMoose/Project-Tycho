@@ -17,7 +17,7 @@ Standalone Rust status bar panel, `tycho-compositor` IPC telemetry bridge, built
 
 ## IPC, D-Bus SNI & Quick-Access Slot Bindings
 
-- **Compositor IPC (`$TYCHO_COMPOSITOR_SOCK` / `--socket`):** Uses the newline-delimited v1 JSON protocol (`GetWorkspaces`, `GetState`, `SwitchWorkspace`, and a reconnecting background `SubscribeEvents` listener reacting to `WorkspaceChanged`, `FocusChanged`, and `OutputsChanged`).
+- **Compositor IPC (`$TYCHO_COMPOSITOR_SOCK` / `--socket`):** Uses the newline-delimited v1 JSON protocol (`GetWorkspaces`, `GetState`, `SwitchWorkspace`, and a reconnecting background `SubscribeEvents` listener reacting to `WorkspaceChanged`, `FocusChanged`, and `OutputsChanged`). `SwitchWorkspace` accepts both live compositor `GeometryCommits` payloads and `Ack` replies.
 - **D-Bus SNI tray (`org.kde.StatusNotifierWatcher`):** Served on the session bus via `zbus` at `/StatusNotifierWatcher` with automatic `NameOwnerChanged` cleanup when tray clients exit. If the session bus is unavailable, the bar logs a warning and continues running.
 - **Quick-access controls & telemetry:**
   - **Apps:** `tycho-slot-launch launcher`
@@ -39,6 +39,16 @@ tycho-bar --help
 
 - `--status` prints a single-line `BarSnapshot` JSON document (degrading offline subsystems gracefully) and exits `0`.
 - `--dry-run` prints the layer-shell configuration, narrow (`800px`) and wide (`1920px`) formatted labels, SNI tray count, and quick-action bindings without requiring a Wayland display.
+
+## Configuration & Systemd User Service
+
+- **Config auto-load precedence:**
+  1. Explicit `--config <PATH>` (must exist and parse cleanly; errors if missing or invalid).
+  2. User override at `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/bar.toml` (loaded if present as a file).
+  3. System default at `/etc/tycho/bar.toml` (shipped in `config/bar.toml`; loaded if present as a file).
+  4. Built-in `BarConfig::default()`.
+  Malformed TOML or out-of-bounds values in any selected or auto-discovered config file fail fast with an error instead of silently falling back. CLI `--position` and `--height` flags override loaded config values before validation.
+- **Systemd user unit (`systemd/tycho-bar.service`):** Ships a ready-to-enable `systemd --user` service (`PartOf=tycho-session.target`, `After=tycho-session.target`, `WantedBy=tycho-session.target`) executing `/usr/bin/tycho-bar` with `Restart=on-failure` (`RestartSec=1s`).
 
 ## Standalone Isolation & Out-of-Scope Boundaries
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho Status Bar
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-bar
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=tycho-session.target

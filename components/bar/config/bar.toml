@@ -1,0 +1,32 @@
+# Default system configuration for tycho-bar (/etc/tycho/bar.toml).
+#
+# Precedence:
+#   1. Explicit `--config <PATH>` CLI flag (must exist and parse cleanly)
+#   2. User override at `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/bar.toml`
+#   3. System default at `/etc/tycho/bar.toml`
+#   4. Built-in `BarConfig::default()`
+
+# Edge position of the bar panel: "top" or "bottom".
+position = "top"
+
+# Bar height in logical pixels (allowed range: 20..=64).
+height_px = 30
+
+# Local clock format (chrono strftime syntax).
+clock_format = "%a %b %d  %H:%M"
+
+# Subsystem telemetry poll interval in milliseconds (minimum: 250).
+refresh_interval_ms = 2000
+
+# Enable the built-in D-Bus StatusNotifierWatcher (SNI) system tray host.
+show_sni_tray = true
+
+# Maximum focused-window title characters on wide displays (minimum: 8).
+max_title_chars = 48
+
+# Subsystem CLI executables invoked for status telemetry and quick actions.
+audio_ctl_command = "tycho-audio-ctl"
+network_ctl_command = "tycho-network-ctl"
+power_session_command = "tycho-power-session"
+slot_launch_command = "tycho-slot-launch"
+control_command = "tycho-control"

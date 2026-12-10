@@ -36,6 +36,9 @@ pub const MIN_BAR_HEIGHT_PX: i32 = 20;
 /// Maximum permitted bar height in logical pixels.
 pub const MAX_BAR_HEIGHT_PX: i32 = 64;
 
+/// System-wide default configuration path for `tycho-bar`.
+pub const SYSTEM_BAR_CONFIG_PATH: &str = "/etc/tycho/bar.toml";
+
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const NARROW_MAX_TITLE_CHARS: usize = 18;
 const NARROW_MAX_SSID_CHARS: usize = 12;
@@ -176,6 +179,61 @@ impl BarConfig {
         }
         Ok(())
     }
+}
+
+/// Resolves the effective [`BarConfig`] using explicit paths for deterministic testing.
+///
+/// Precedence:
+/// 1. `explicit` (`--config <PATH>`): must exist and parse cleanly.
+/// 2. `user_path` (`${XDG_CONFIG_HOME:-$HOME/.config}/tycho/bar.toml`): loaded if present as a file.
+/// 3. `system_path` (`/etc/tycho/bar.toml`): loaded if present as a file.
+/// 4. [`BarConfig::default()`].
+///
+/// Any malformed TOML or invalid bounds in a selected or auto-discovered file returns `Err`.
+pub fn load_effective_bar_config_with_paths(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Result<BarConfig, BarError> {
+    if let Some(path) = explicit {
+        return BarConfig::load_from_path(path);
+    }
+    if let Some(path) = user_path {
+        if path.is_file() {
+            return BarConfig::load_from_path(path);
+        }
+    }
+    if system_path.is_file() {
+        return BarConfig::load_from_path(system_path);
+    }
+    Ok(BarConfig::default())
+}
+
+fn default_user_bar_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return Some(PathBuf::from(xdg).join("tycho").join("bar.toml"));
+        }
+    }
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("tycho")
+                .join("bar.toml")
+        })
+}
+
+/// Resolves the effective [`BarConfig`] using `--config`, user XDG config, `/etc/tycho/bar.toml`,
+/// or built-in defaults.
+pub fn load_effective_bar_config(explicit: Option<&Path>) -> Result<BarConfig, BarError> {
+    let user_path = default_user_bar_config_path();
+    load_effective_bar_config_with_paths(
+        explicit,
+        user_path.as_deref(),
+        Path::new(SYSTEM_BAR_CONFIG_PATH),
+    )
 }
 
 /// Summary of a single compositor workspace rendered in the bar.
@@ -405,10 +463,11 @@ impl BarBackend for SystemBarBackend {
     fn switch_workspace(&self, index: u32) -> Result<(), BarError> {
         let payload = self.send_ipc(WireIpcCommand::SwitchWorkspace { index })?;
         match payload {
+            WireIpcPayload::GeometryCommits(commits) if commits.is_array() => Ok(()),
             WireIpcPayload::Ack => Ok(()),
             other => Err(BarError::IpcError {
                 code: "unexpected_payload".to_owned(),
-                message: format!("expected Ack payload, got {other:?}"),
+                message: format!("expected GeometryCommits or Ack payload, got {other:?}"),
             }),
         }
     }
@@ -763,6 +822,7 @@ enum WireIpcPayload {
     Ack,
     State(WireCompositorStateSnapshot),
     Workspaces(Vec<WireWorkspaceSummary>),
+    GeometryCommits(serde_json::Value),
 }
 
 #[derive(Debug, Deserialize)]
@@ -881,7 +941,11 @@ mod tests {
                     serde_json::json!({
                         "Ok": {
                             "version": IPC_PROTOCOL_VERSION,
-                            "payload": "Ack"
+                            "payload": {
+                                "GeometryCommits": [
+                                    [10, idx, {"x": 0, "y": 0, "width": 2560, "height": 1410}]
+                                ]
+                            }
                         }
                     })
                 } else {
@@ -1057,5 +1121,74 @@ mod tests {
         assert_eq!(format_clock_at(dt, "%Y-%m-%d %H:%M"), "2026-12-09 14:05");
         assert_eq!(format_clock_at(dt, "%Q"), "14:05");
         assert_eq!(format_clock_at(dt, "bad %"), "14:05");
+    }
+
+    #[test]
+    fn bar_config_effective_load_precedence_and_default_file_parses() {
+        let shipped = BarConfig::from_toml_str(include_str!("../config/bar.toml"))
+            .expect("shipped config/bar.toml should parse and validate");
+        assert_eq!(shipped, BarConfig::default());
+
+        let dir = unique_temp_dir("config-precedence");
+        let explicit_path = dir.join("explicit.toml");
+        let user_path = dir.join("user.toml");
+        let system_path = dir.join("system.toml");
+        let missing_path = dir.join("does-not-exist.toml");
+
+        // 1. Neither user nor system exists -> built-in default.
+        let from_default =
+            load_effective_bar_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("fallback to default should succeed");
+        assert_eq!(from_default, BarConfig::default());
+
+        // 2. System config present -> loaded when user config is absent.
+        fs::write(&system_path, "position = \"bottom\"\nheight_px = 34\n")
+            .expect("write system config");
+        let from_system =
+            load_effective_bar_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("system config should load");
+        assert_eq!(from_system.position, BarPosition::Bottom);
+        assert_eq!(from_system.height_px, 34);
+
+        // 3. User config present -> overrides system config.
+        fs::write(&user_path, "position = \"top\"\nheight_px = 38\n").expect("write user config");
+        let from_user = load_effective_bar_config_with_paths(None, Some(&user_path), &system_path)
+            .expect("user config should override system config");
+        assert_eq!(from_user.position, BarPosition::Top);
+        assert_eq!(from_user.height_px, 38);
+
+        // 4. Explicit config -> overrides user and system config.
+        fs::write(&explicit_path, "position = \"bottom\"\nheight_px = 42\n")
+            .expect("write explicit config");
+        let from_explicit = load_effective_bar_config_with_paths(
+            Some(&explicit_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("explicit config should override user and system config");
+        assert_eq!(from_explicit.position, BarPosition::Bottom);
+        assert_eq!(from_explicit.height_px, 42);
+
+        // 5. Missing explicit path -> error (never silently falls back).
+        let missing_err = load_effective_bar_config_with_paths(
+            Some(&missing_path),
+            Some(&user_path),
+            &system_path,
+        );
+        assert!(matches!(missing_err, Err(BarError::Io(_))));
+
+        // 6. Malformed auto-loaded user TOML -> error (never silently falls back).
+        fs::write(&user_path, "height_px = [not-an-int\n").expect("write malformed user config");
+        let malformed_err =
+            load_effective_bar_config_with_paths(None, Some(&user_path), &system_path);
+        assert!(matches!(malformed_err, Err(BarError::Toml(_))));
+
+        // 7. Out-of-bounds auto-loaded system config -> validation error.
+        fs::remove_file(&user_path).expect("remove user config");
+        fs::write(&system_path, "height_px = 999\n").expect("write invalid bounds system config");
+        let bounds_err = load_effective_bar_config_with_paths(None, Some(&user_path), &system_path);
+        assert!(matches!(bounds_err, Err(BarError::Validation(_))));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
