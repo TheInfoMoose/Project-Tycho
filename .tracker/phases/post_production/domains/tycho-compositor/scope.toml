@@ -22,7 +22,7 @@ created_at = "2026-12-06T14:32:52Z"
 [[items.bugs]]
 id = "BUG-0082"
 title = "tycho-compositor: DRM hotplug loses per-connector VRR/tearing profile, unlisted connector falls back to first profile, disconnect keeps stale telemetry"
-status = "pending"
+status = "closed"
 severity = "low"
 created_at = "2026-12-08T03:54:12Z"
 
@@ -64,30 +64,72 @@ created_at = "2026-12-09T22:05:18Z"
 [[items.bugs]]
 id = "BUG-0198"
 title = "tycho-compositor: Guard XdgShellHandler::grab against session lock and unset keyboard popup grabs on lock"
-status = "pending"
+status = "closed"
 severity = "high"
 created_at = "2026-12-10T00:42:42Z"
 
 [[items.bugs]]
 id = "BUG-0199"
 title = "tycho-compositor: Stop shadowing non-Meta W/A/S/D keybinds when wasd_resize_chords is enabled"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T00:42:44Z"
 
 [[items.bugs]]
 id = "BUG-0200"
 title = "tycho-compositor: Drain buffered pipelined IPC commands on WouldBlock after deferred ReloadInputConfig"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T00:42:46Z"
 
 [[items.bugs]]
 id = "BUG-0201"
 title = "tycho-compositor: Do not permanently latch DRM async tearing off on transient EBUSY or EACCES/EPERM errors"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T00:42:48Z"
+
+[[items.bugs]]
+id = "BUG-0203"
+title = "tycho-compositor: DRM ext_session_lock_v1.locked hangs indefinitely when all outputs are DPMS-Off or zero outputs are connected"
+status = "pending"
+severity = "high"
+created_at = "2026-12-10T04:39:22Z"
+
+[[items.bugs]]
+id = "BUG-0204"
+title = "tycho-compositor: DRM apply_wlr_output_reconfigure clobbers 90/270-degree rotated output dimensions and neighbor positions"
+status = "pending"
+severity = "high"
+created_at = "2026-12-10T04:39:22Z"
+
+[[items.bugs]]
+id = "BUG-0205"
+title = "tycho-compositor: compute_capture_geometry truncates 90/270-degree rotated screencopy captures"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T04:39:22Z"
+
+[[items.bugs]]
+id = "BUG-0206"
+title = "tycho-compositor: Non-zero primary output logical origin places fullscreen windows off-screen at (0,0) and loses origin on resize"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T04:39:22Z"
+
+[[items.bugs]]
+id = "BUG-0207"
+title = "tycho-compositor: DRM DPMS-Off clear() error permanently suppresses retries and VT-resume reconfigure_scanout skips DPMS-Off re-apply"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T04:39:32Z"
+
+[[items.bugs]]
+id = "BUG-0208"
+title = "tycho-compositor: Secondary-output LockSurface receives primary fractional scale and unrotated dimensions"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T04:39:32Z"
 
 [[items.tasks]]
 id = "TASK-0165"
@@ -99,7 +141,7 @@ created_at = "2026-12-09T22:05:17Z"
 [[items.tasks]]
 id = "TASK-0166"
 title = "tycho-compositor: Auto-load /etc/tycho/outputs.toml, add multi-output runtime, and implement DPMS, zwp_text_input_v3, and wlr-output-management"
-status = "open"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T22:05:18Z"
 

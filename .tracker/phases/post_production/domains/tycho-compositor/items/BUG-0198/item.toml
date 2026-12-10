@@ -2,11 +2,11 @@
 id = "BUG-0198"
 type = "bug"
 title = "tycho-compositor: Guard XdgShellHandler::grab against session lock and unset keyboard popup grabs on lock"
-status = "pending"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T00:42:42Z"
-updated_at = "2026-12-10T00:51:18Z"
+updated_at = "2026-12-10T04:39:49Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "fd9b75f"
+summary = "Guarded XdgShellHandler::grab against ext-session-lock-v1, validated both keyboard and pointer grab serials before mutating focus, and dismissed active popups + unset keyboard grab in clear_session_lock_interrupted_state (STEP 5AA)."

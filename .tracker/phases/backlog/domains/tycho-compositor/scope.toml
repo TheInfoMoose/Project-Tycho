@@ -96,6 +96,20 @@ status = "pending"
 severity = "low"
 created_at = "2026-12-10T00:42:49Z"
 
+[[items.bugs]]
+id = "BUG-0209"
+title = "tycho-compositor: IME virtual-keyboard pass-through misses intercepted_keycodes release tracking and ZwpInputMethodV2::destroyed clears by ClientId"
+status = "pending"
+severity = "low"
+created_at = "2026-12-10T04:39:32Z"
+
+[[items.bugs]]
+id = "BUG-0210"
+title = "tycho-compositor: Disabled DRM heads reject VRR on re-enable, FullscreenOnly adaptive_sync_enabled diverges, and IPC SetOutputVrr skips wlr_output_manager_state"
+status = "pending"
+severity = "low"
+created_at = "2026-12-10T04:39:32Z"
+
 [[items.tasks]]
 id = "TASK-0065"
 title = "Exercise non-zero layout group and mods_latched in virtual keyboard modifier test"

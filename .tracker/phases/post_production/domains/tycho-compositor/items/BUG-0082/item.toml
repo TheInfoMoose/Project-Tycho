@@ -2,11 +2,11 @@
 id = "BUG-0082"
 type = "bug"
 title = "tycho-compositor: DRM hotplug loses per-connector VRR/tearing profile, unlisted connector falls back to first profile, disconnect keeps stale telemetry"
-status = "pending"
+status = "closed"
 severity = "low"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-08T03:54:12Z"
-updated_at = "2026-12-10T02:38:23Z"
+updated_at = "2026-12-10T04:39:58Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "fe35948"
+summary = "Added plan_drm_outputs_for_connectors strict connector profile matching (defaulting unlisted connectors to Off/false), multi-output ManagedOutput/DrmRuntime hotplug preservation, and empty-output disconnect telemetry clear (STEP 5AB-5AC)."
