@@ -1,5 +1,5 @@
 [Unit]
 Description=Project-Tycho Wayland Session
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target tycho-audio.target
+Wants=graphical-session-pre.target tycho-audio.target tycho-bar.service tycho-notifications.service tycho-osd.service tycho-wallpaper.service tycho-keyring.service tycho-polkit-agent.service tycho-idle.service tycho-clipboard.service tycho-input.service tycho-desktop-compat.service tycho-removable-media.service
 After=graphical-session-pre.target

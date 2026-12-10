@@ -33,6 +33,7 @@ pub enum ZonePreset {
 pub enum IpcCommand {
     Ping,
     GetState,
+    GetWorkspaces,
     SwitchWorkspace { index: u32 },
     ApplyZonePreset { preset: ZonePreset },
     ExitSession,

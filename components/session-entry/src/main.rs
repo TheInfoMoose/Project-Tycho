@@ -1,8 +1,10 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::Duration;
+use std::process::{Child, Command, ExitCode, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tycho_session::ipc::{
     ensure_socket_not_in_use, is_process_alive, send_request, wait_for_compositor_ready,
@@ -16,6 +18,32 @@ use tycho_session::{
 
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const DEFAULT_SHUTDOWN_GRACE_TIMEOUT: Duration = Duration::from_secs(3);
+const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const SYSTEM_OUTPUTS_CONFIG_PATH: &str = "/etc/tycho/outputs.toml";
+const SYSTEM_STARTUP_PROFILE_PATH: &str = "/etc/tycho/startup.toml";
+
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+fn install_shutdown_signal_handlers() {
+    SHUTDOWN_REQUESTED.store(false, Ordering::SeqCst);
+    // SAFETY: `libc::sigaction` is a C POD struct; zero-initialization followed by setting
+    // `sa_sigaction`, `sa_flags`, and `sigemptyset(&mut sa.sa_mask)` produces a valid descriptor.
+    // `handle_shutdown_signal` only performs an async-signal-safe atomic store.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handle_shutdown_signal as *const () as usize;
+        sa.sa_flags = 0;
+        libc::sigemptyset(&mut sa.sa_mask);
+        for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Backend {
@@ -39,6 +67,7 @@ struct StartOptions {
     backend: Backend,
     socket: PathBuf,
     profile: Option<PathBuf>,
+    outputs_config: Option<PathBuf>,
     compositor: String,
     xwayland: bool,
     no_systemd: bool,
@@ -90,6 +119,55 @@ fn default_startup_profile_path() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".config/tycho/startup.toml"))
 }
 
+fn default_outputs_config_path() -> Option<PathBuf> {
+    if let Some(config_home) = env::var_os("XDG_CONFIG_HOME") {
+        if !config_home.is_empty() {
+            return Some(PathBuf::from(config_home).join("tycho/outputs.toml"));
+        }
+    }
+    env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(|home| PathBuf::from(home).join(".config/tycho/outputs.toml"))
+}
+
+fn resolve_outputs_config_path_with(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Option<PathBuf> {
+    if let Some(path) = explicit {
+        return Some(path.to_path_buf());
+    }
+    if let Some(user) = user_path {
+        if user.is_file() {
+            return Some(user.to_path_buf());
+        }
+    }
+    if system_path.is_file() {
+        return Some(system_path.to_path_buf());
+    }
+    None
+}
+
+fn resolve_startup_profile_path_with(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Option<PathBuf> {
+    if let Some(path) = explicit {
+        return Some(path.to_path_buf());
+    }
+    if let Some(user) = user_path {
+        if user.is_file() {
+            return Some(user.to_path_buf());
+        }
+    }
+    if system_path.is_file() {
+        return Some(system_path.to_path_buf());
+    }
+    None
+}
+
 fn print_usage() {
     println!(
         "\
@@ -97,7 +175,8 @@ Usage: tycho-session <COMMAND> [OPTIONS]
 
 Commands:
   start [--backend <drm|winit|headless>] [--socket <PATH>] [--profile <PATH>]
-        [--compositor <BIN>] [--xwayland] [--no-systemd] [--dry-run] [--timeout-ms <u64>]
+        [--outputs-config <PATH>] [--compositor <BIN>] [--xwayland] [--no-systemd]
+        [--dry-run] [--timeout-ms <u64>]
       Launch tycho-compositor, wait for WAYLAND_DISPLAY over TYCHO_COMPOSITOR_SOCK,
       propagate session env to systemd --user and D-Bus, start tycho-session.target,
       execute startup profile entries, and stop tycho-session.target on exit.
@@ -150,6 +229,7 @@ where
             let mut backend = Backend::Drm;
             let mut socket = default_socket_path();
             let mut profile = None;
+            let mut outputs_config = None;
             let mut compositor = "tycho-compositor".to_string();
             let mut xwayland = false;
             let mut no_systemd = false;
@@ -186,6 +266,15 @@ where
                             .ok_or_else(|| "--profile requires a path".to_string())?;
                         profile = Some(PathBuf::from(val));
                     }
+                    "--outputs-config" => {
+                        let val = args
+                            .next()
+                            .ok_or_else(|| "--outputs-config requires a path".to_string())?;
+                        if val.trim().is_empty() {
+                            return Err("--outputs-config must not be empty".to_string());
+                        }
+                        outputs_config = Some(PathBuf::from(val));
+                    }
                     "--compositor" => {
                         let val = args
                             .next()
@@ -209,6 +298,7 @@ where
                 backend,
                 socket,
                 profile,
+                outputs_config,
                 compositor,
                 xwayland,
                 no_systemd,
@@ -319,19 +409,78 @@ fn load_profile(path: &Path) -> Result<StartupProfile, String> {
 fn resolve_profile_for_start(
     explicit: Option<&Path>,
 ) -> Result<Option<(PathBuf, StartupProfile)>, String> {
-    if let Some(path) = explicit {
-        return Ok(Some((path.to_path_buf(), load_profile(path)?)));
-    }
-    if let Some(default_path) = default_startup_profile_path() {
-        if default_path.is_file() {
-            return Ok(Some((default_path.clone(), load_profile(&default_path)?)));
-        }
+    let user_path = default_startup_profile_path();
+    if let Some(path) = resolve_startup_profile_path_with(
+        explicit,
+        user_path.as_deref(),
+        Path::new(SYSTEM_STARTUP_PROFILE_PATH),
+    ) {
+        return Ok(Some((path.clone(), load_profile(&path)?)));
     }
     Ok(None)
 }
 
+fn wait_for_compositor_or_signal(
+    child: &mut Child,
+    socket: &Path,
+    shutdown_flag: &AtomicBool,
+    grace_timeout: Duration,
+    poll_interval: Duration,
+) -> Result<ExitStatus, String> {
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|err| format!("failed waiting for compositor process: {err}"))?
+        {
+            return Ok(status);
+        }
+
+        if shutdown_flag.load(Ordering::SeqCst) {
+            let _ = send_request(socket, IpcCommand::ExitSession);
+            if let Ok(raw_pid) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: `raw_pid` is a live child PID owned by this process; sending `SIGTERM`
+                // requests graceful shutdown before escalating to `SIGKILL`.
+                unsafe {
+                    libc::kill(raw_pid, libc::SIGTERM);
+                }
+            }
+
+            let deadline = Instant::now() + grace_timeout;
+            loop {
+                if let Some(status) = child
+                    .try_wait()
+                    .map_err(|err| format!("failed waiting for compositor process: {err}"))?
+                {
+                    return Ok(status);
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let sleep_dur = deadline.saturating_duration_since(now).min(poll_interval);
+                if !sleep_dur.is_zero() {
+                    thread::sleep(sleep_dur);
+                }
+            }
+
+            let _ = child.kill();
+            return child
+                .wait()
+                .map_err(|err| format!("failed waiting for compositor process: {err}"));
+        }
+
+        thread::sleep(poll_interval);
+    }
+}
+
 fn run_start(opts: &StartOptions) -> Result<(), String> {
     let resolved_profile = resolve_profile_for_start(opts.profile.as_deref())?;
+    let user_outputs_path = default_outputs_config_path();
+    let resolved_outputs_config = resolve_outputs_config_path_with(
+        opts.outputs_config.as_deref(),
+        user_outputs_path.as_deref(),
+        Path::new(SYSTEM_OUTPUTS_CONFIG_PATH),
+    );
     let socket_str = opts.socket.to_string_lossy().into_owned();
 
     let mut comp_args = vec![
@@ -342,6 +491,10 @@ fn run_start(opts: &StartOptions) -> Result<(), String> {
     ];
     if opts.xwayland {
         comp_args.push("--xwayland".to_string());
+    }
+    if let Some(outputs_path) = &resolved_outputs_config {
+        comp_args.push("--outputs-config".to_string());
+        comp_args.push(outputs_path.to_string_lossy().into_owned());
     }
 
     if opts.dry_run {
@@ -381,6 +534,8 @@ fn run_start(opts: &StartOptions) -> Result<(), String> {
             opts.socket.display()
         )
     })?;
+
+    install_shutdown_signal_handlers();
 
     let mut child = Command::new(&opts.compositor)
         .args(&comp_args)
@@ -444,9 +599,13 @@ fn run_start(opts: &StartOptions) -> Result<(), String> {
         }
     }
 
-    let status = child
-        .wait()
-        .map_err(|err| format!("failed waiting for compositor process: {err}"))?;
+    let wait_result = wait_for_compositor_or_signal(
+        &mut child,
+        &opts.socket,
+        &SHUTDOWN_REQUESTED,
+        DEFAULT_SHUTDOWN_GRACE_TIMEOUT,
+        SHUTDOWN_POLL_INTERVAL,
+    );
 
     if started_target {
         if let Err(err) = stop_session_target(&mut runner, &session_env) {
@@ -454,7 +613,8 @@ fn run_start(opts: &StartOptions) -> Result<(), String> {
         }
     }
 
-    if status.success() {
+    let status = wait_result?;
+    if status.success() || SHUTDOWN_REQUESTED.load(Ordering::SeqCst) {
         Ok(())
     } else {
         Err(format!("compositor exited with status {status}"))
@@ -611,6 +771,7 @@ mod tests {
             backend: Backend::Headless,
             socket,
             profile: None,
+            outputs_config: None,
             compositor: "false".to_string(),
             xwayland: false,
             no_systemd: true,
@@ -759,6 +920,7 @@ mod tests {
             backend: Backend::Headless,
             socket: socket.clone(),
             profile: None,
+            outputs_config: None,
             compositor: fake_compositor.to_string_lossy().into_owned(),
             xwayland: false,
             no_systemd: true,
@@ -788,5 +950,161 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         server.join().expect("mock IPC server thread panicked");
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn resolve_outputs_config_and_startup_profile_fall_back_to_etc_tycho() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-session-config-fallback-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("failed to create temp dir");
+
+        let explicit_outputs = temp_dir.join("explicit-outputs.toml");
+        let user_outputs = temp_dir.join("user-outputs.toml");
+        let system_outputs = temp_dir.join("etc-outputs.toml");
+
+        let explicit_startup = temp_dir.join("explicit-startup.toml");
+        let user_startup = temp_dir.join("user-startup.toml");
+        let system_startup = temp_dir.join("etc-startup.toml");
+
+        // 1. None exist -> None unless explicit is provided (explicit always wins).
+        assert_eq!(
+            resolve_outputs_config_path_with(None, Some(&user_outputs), &system_outputs),
+            None
+        );
+        assert_eq!(
+            resolve_outputs_config_path_with(
+                Some(&explicit_outputs),
+                Some(&user_outputs),
+                &system_outputs
+            ),
+            Some(explicit_outputs.clone())
+        );
+        assert_eq!(
+            resolve_startup_profile_path_with(None, Some(&user_startup), &system_startup),
+            None
+        );
+        assert_eq!(
+            resolve_startup_profile_path_with(
+                Some(&explicit_startup),
+                Some(&user_startup),
+                &system_startup
+            ),
+            Some(explicit_startup.clone())
+        );
+
+        // 2. System file exists -> falls back to system path.
+        fs::write(&system_outputs, "").expect("write system outputs");
+        fs::write(&system_startup, "entries = []\n").expect("write system startup");
+        assert_eq!(
+            resolve_outputs_config_path_with(None, Some(&user_outputs), &system_outputs),
+            Some(system_outputs.clone())
+        );
+        assert_eq!(
+            resolve_startup_profile_path_with(None, Some(&user_startup), &system_startup),
+            Some(system_startup.clone())
+        );
+
+        // 3. User file exists -> user beats system; explicit still beats user.
+        fs::write(&user_outputs, "").expect("write user outputs");
+        fs::write(&user_startup, "entries = []\n").expect("write user startup");
+        assert_eq!(
+            resolve_outputs_config_path_with(None, Some(&user_outputs), &system_outputs),
+            Some(user_outputs.clone())
+        );
+        assert_eq!(
+            resolve_outputs_config_path_with(
+                Some(&explicit_outputs),
+                Some(&user_outputs),
+                &system_outputs
+            ),
+            Some(explicit_outputs)
+        );
+        assert_eq!(
+            resolve_startup_profile_path_with(None, Some(&user_startup), &system_startup),
+            Some(user_startup.clone())
+        );
+        assert_eq!(
+            resolve_startup_profile_path_with(
+                Some(&explicit_startup),
+                Some(&user_startup),
+                &system_startup
+            ),
+            Some(explicit_startup)
+        );
+
+        // 4. --outputs-config CLI parsing.
+        let parsed = parse_args_from([
+            "start",
+            "--backend",
+            "drm",
+            "--xwayland",
+            "--outputs-config",
+            "/etc/tycho/outputs.toml",
+        ])
+        .expect("start --outputs-config should parse");
+        match parsed {
+            CliCommand::Start(opts) => {
+                assert_eq!(opts.backend, Backend::Drm);
+                assert!(opts.xwayland);
+                assert_eq!(
+                    opts.outputs_config,
+                    Some(PathBuf::from("/etc/tycho/outputs.toml"))
+                );
+            }
+            other => panic!("expected CliCommand::Start, got {other:?}"),
+        }
+        assert!(parse_args_from(["start", "--outputs-config"]).is_err());
+        assert!(parse_args_from(["start", "--outputs-config", "   "]).is_err());
+
+        // 5. Shipped default config/startup.toml parses cleanly.
+        let default_profile = parse_startup_profile(include_str!("../config/startup.toml"))
+            .expect("shipped config/startup.toml must parse cleanly");
+        assert!(default_profile.entries.is_empty());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn wait_for_compositor_or_signal_requests_graceful_teardown() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let missing_socket = std::env::temp_dir().join(format!(
+            "tycho-session-signal-missing-{}-{nanos}.sock",
+            std::process::id()
+        ));
+
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("failed to spawn sleep child");
+
+        let shutdown_flag = AtomicBool::new(true);
+        let started = Instant::now();
+        let status = wait_for_compositor_or_signal(
+            &mut child,
+            &missing_socket,
+            &shutdown_flag,
+            Duration::from_secs(2),
+            Duration::from_millis(10),
+        )
+        .expect("wait_for_compositor_or_signal should terminate child cleanly");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "expected teardown well within grace timeout, took {elapsed:?}"
+        );
+        assert!(
+            !status.success(),
+            "sleep child terminated by signal should not report exit 0"
+        );
     }
 }

@@ -4,13 +4,21 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ipc::{
-    send_request, IpcClientError, IpcCommand, IpcResponse, ZonePreset, IPC_SOCKET_ENV,
+    send_request, IpcClientError, IpcCommand, IpcPayload, IpcResponse, ZonePreset, IPC_SOCKET_ENV,
 };
+
+/// Default timeout for waiting for a startup entry's window to map on its target workspace.
+pub const DEFAULT_MAP_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Default polling interval while waiting for a startup entry's window to map.
+pub const DEFAULT_MAP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Systemd user target activated once the compositor and session environment are ready.
 pub const SESSION_TARGET: &str = "tycho-session.target";
@@ -44,6 +52,10 @@ pub struct StartupEntry {
     pub args: Vec<String>,
     pub workspace: Option<u32>,
     pub zone_preset: Option<ZonePreset>,
+    #[serde(default)]
+    pub wait_for_map: Option<bool>,
+    #[serde(default)]
+    pub map_timeout_ms: Option<u64>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
@@ -279,15 +291,49 @@ fn ensure_ipc_ok(response: IpcResponse) -> Result<(), SessionError> {
     }
 }
 
+fn should_wait_for_map(entries: &[StartupEntry], idx: usize) -> Option<u32> {
+    let entry = &entries[idx];
+    let target_ws = entry.workspace?;
+    let enabled = match entry.wait_for_map {
+        Some(flag) => flag,
+        None => entries[idx + 1..]
+            .iter()
+            .any(|next| next.workspace.is_some() && next.workspace != entry.workspace),
+    };
+    enabled.then_some(target_ws)
+}
+
+fn query_workspace_window_count<T: IpcTransport>(ipc: &mut T, target_ws: u32) -> usize {
+    let Ok(IpcResponse::Ok {
+        payload: IpcPayload::Workspaces(value),
+        ..
+    }) = ipc.send(IpcCommand::GetWorkspaces)
+    else {
+        return 0;
+    };
+    let Some(items) = value.as_array() else {
+        return 0;
+    };
+    items
+        .iter()
+        .find(|item| item.get("index").and_then(|v| v.as_u64()) == Some(u64::from(target_ws)))
+        .and_then(|item| item.get("window_count").and_then(|v| v.as_u64()))
+        .unwrap_or(0) as usize
+}
+
 /// Executes startup profile entries in declaration order, dispatching workspace switches
-/// and zone presets over compositor IPC before spawning each command detached.
-pub fn execute_startup_profile<R: ProcessRunner, T: IpcTransport>(
+/// and zone presets over compositor IPC before spawning each command detached, and optionally
+/// synchronizing workspace window mapping via `IpcCommand::GetWorkspaces` before switching
+/// to subsequent workspaces.
+pub fn execute_startup_profile_with_sync<R: ProcessRunner, T: IpcTransport>(
     runner: &mut R,
     ipc: &mut T,
     env: &SessionEnv,
     profile: &StartupProfile,
+    default_map_timeout: Duration,
+    poll_interval: Duration,
 ) -> Result<(), SessionError> {
-    for entry in &profile.entries {
+    for (idx, entry) in profile.entries.iter().enumerate() {
         if let Some(index) = entry.workspace {
             let resp = ipc.send(IpcCommand::SwitchWorkspace { index })?;
             ensure_ipc_ok(resp)?;
@@ -296,10 +342,65 @@ pub fn execute_startup_profile<R: ProcessRunner, T: IpcTransport>(
             let resp = ipc.send(IpcCommand::ApplyZonePreset { preset })?;
             ensure_ipc_ok(resp)?;
         }
+
+        let wait_target = should_wait_for_map(&profile.entries, idx);
+        let baseline = wait_target.map(|ws| query_workspace_window_count(ipc, ws));
+
         let merged_env = env.merged_with(&entry.env);
         runner.spawn_detached(&entry.cmd, &entry.args, &merged_env)?;
+
+        if let (Some(target_ws), Some(baseline_count)) = (wait_target, baseline) {
+            let timeout = entry
+                .map_timeout_ms
+                .map(Duration::from_millis)
+                .unwrap_or(default_map_timeout);
+            let deadline = Instant::now() + timeout;
+            let mut mapped = false;
+
+            loop {
+                if query_workspace_window_count(ipc, target_ws) > baseline_count {
+                    mapped = true;
+                    break;
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let sleep_dur = deadline.saturating_duration_since(now).min(poll_interval);
+                if !sleep_dur.is_zero() {
+                    thread::sleep(sleep_dur);
+                }
+            }
+
+            if !mapped {
+                eprintln!(
+                    "tycho-session: warning: timed out after {}ms waiting for `{}` to map a window on workspace {}",
+                    timeout.as_millis(),
+                    entry.cmd,
+                    target_ws
+                );
+            }
+        }
     }
     Ok(())
+}
+
+/// Executes startup profile entries in declaration order, dispatching workspace switches
+/// and zone presets over compositor IPC before spawning each command detached.
+pub fn execute_startup_profile<R: ProcessRunner, T: IpcTransport>(
+    runner: &mut R,
+    ipc: &mut T,
+    env: &SessionEnv,
+    profile: &StartupProfile,
+) -> Result<(), SessionError> {
+    execute_startup_profile_with_sync(
+        runner,
+        ipc,
+        env,
+        profile,
+        DEFAULT_MAP_TIMEOUT,
+        DEFAULT_MAP_POLL_INTERVAL,
+    )
 }
 
 #[cfg(test)]
@@ -404,7 +505,7 @@ workspace = 0
         .expect_err("workspace = 0 must be rejected");
         assert!(matches!(zero_ws_err, SessionError::InvalidProfile(_)));
 
-        // Parse valid multi-entry profile.
+        // Parse valid multi-entry profile (wait_for_map = false exercises explicit opt-out).
         let profile = parse_startup_profile(
             r#"
 [[entries]]
@@ -412,6 +513,7 @@ cmd = "foot"
 args = ["--title", "main"]
 workspace = 1
 zone_preset = "Cockpit"
+wait_for_map = false
 
 [[entries]]
 cmd = "editor"
@@ -558,5 +660,155 @@ TERM = "xterm-256color"
         let err = execute_startup_profile(&mut runner, &mut failing_ipc, &session_env, &profile)
             .expect_err("IPC Error response must fail profile execution");
         assert!(matches!(err, SessionError::CompositorError { .. }));
+    }
+
+    #[test]
+    fn startup_profile_waits_for_workspace_window_map_before_switching() {
+        use std::collections::VecDeque;
+
+        struct ScriptedWorkspacesIpc {
+            log: Rc<RefCell<Vec<RecordedEvent>>>,
+            ws1_counts: VecDeque<usize>,
+            last_count: usize,
+        }
+
+        impl IpcTransport for ScriptedWorkspacesIpc {
+            fn send(&mut self, command: IpcCommand) -> Result<IpcResponse, SessionError> {
+                self.log
+                    .borrow_mut()
+                    .push(RecordedEvent::Ipc(command.clone()));
+                match command {
+                    IpcCommand::GetWorkspaces => {
+                        let count = self.ws1_counts.pop_front().unwrap_or(self.last_count);
+                        self.last_count = count;
+                        Ok(IpcResponse::Ok {
+                            version: IPC_PROTOCOL_VERSION,
+                            payload: IpcPayload::Workspaces(serde_json::json!([
+                                {
+                                    "index": 1,
+                                    "active": true,
+                                    "window_count": count,
+                                    "focused_window": null
+                                },
+                                {
+                                    "index": 2,
+                                    "active": false,
+                                    "window_count": 0,
+                                    "focused_window": null
+                                }
+                            ])),
+                        })
+                    }
+                    _ => Ok(IpcResponse::Ok {
+                        version: IPC_PROTOCOL_VERSION,
+                        payload: IpcPayload::Ack,
+                    }),
+                }
+            }
+        }
+
+        let profile = parse_startup_profile(
+            r#"
+[[entries]]
+cmd = "foot"
+workspace = 1
+
+[[entries]]
+cmd = "editor"
+workspace = 2
+"#,
+        )
+        .expect("profile should parse");
+
+        let session_env = SessionEnv::new("wayland-1", "/run/user/1000/tycho.sock", None);
+
+        // 1. Pre-spawn GetWorkspaces returns 0, first post-spawn poll returns 0, second returns 1.
+        //    SwitchWorkspace { index: 2 } must occur only after window_count reaches 1.
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut runner = MockRunner {
+            log: Rc::clone(&log),
+        };
+        let mut ipc = ScriptedWorkspacesIpc {
+            log: Rc::clone(&log),
+            ws1_counts: VecDeque::from([0, 0, 1]),
+            last_count: 1,
+        };
+
+        execute_startup_profile_with_sync(
+            &mut runner,
+            &mut ipc,
+            &session_env,
+            &profile,
+            Duration::from_millis(500),
+            Duration::from_millis(5),
+        )
+        .expect("execute_startup_profile_with_sync should succeed");
+
+        let events = log.borrow();
+        assert_eq!(
+            events.as_slice(),
+            &[
+                RecordedEvent::Ipc(IpcCommand::SwitchWorkspace { index: 1 }),
+                RecordedEvent::Ipc(IpcCommand::GetWorkspaces),
+                RecordedEvent::SpawnDetached {
+                    program: "foot".to_string(),
+                    args: vec![],
+                    env: session_env.vars().clone(),
+                },
+                RecordedEvent::Ipc(IpcCommand::GetWorkspaces),
+                RecordedEvent::Ipc(IpcCommand::GetWorkspaces),
+                RecordedEvent::Ipc(IpcCommand::SwitchWorkspace { index: 2 }),
+                RecordedEvent::SpawnDetached {
+                    program: "editor".to_string(),
+                    args: vec![],
+                    env: session_env.vars().clone(),
+                },
+            ]
+        );
+        drop(events);
+
+        // 2. Bounded timeout: window_count stays 0 forever -> warns and proceeds to entry 2
+        //    without returning Err.
+        let timeout_log = Rc::new(RefCell::new(Vec::new()));
+        let mut timeout_runner = MockRunner {
+            log: Rc::clone(&timeout_log),
+        };
+        let mut timeout_ipc = ScriptedWorkspacesIpc {
+            log: Rc::clone(&timeout_log),
+            ws1_counts: VecDeque::new(),
+            last_count: 0,
+        };
+
+        let started = Instant::now();
+        execute_startup_profile_with_sync(
+            &mut timeout_runner,
+            &mut timeout_ipc,
+            &session_env,
+            &profile,
+            Duration::from_millis(30),
+            Duration::from_millis(5),
+        )
+        .expect("timeout must not fail login");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "bounded timeout took too long: {:?}",
+            started.elapsed()
+        );
+
+        let timeout_events = timeout_log.borrow();
+        assert!(
+            timeout_events.contains(&RecordedEvent::Ipc(IpcCommand::SwitchWorkspace {
+                index: 2
+            })),
+            "entry 2 workspace switch must still be dispatched after timeout"
+        );
+        assert!(
+            timeout_events.contains(&RecordedEvent::SpawnDetached {
+                program: "editor".to_string(),
+                args: vec![],
+                env: session_env.vars().clone(),
+            }),
+            "entry 2 must still be spawned after timeout"
+        );
     }
 }

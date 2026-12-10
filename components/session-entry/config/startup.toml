@@ -1,0 +1,21 @@
+# Default system-wide Project-Tycho startup profile (/etc/tycho/startup.toml).
+# Overridden by --profile <PATH> or ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/startup.toml.
+
+entries = []
+
+# Example entries:
+#
+# [[entries]]
+# cmd = "rio"
+# args = ["--title", "main"]
+# workspace = 1
+# zone_preset = "Cockpit"
+# wait_for_map = true
+# map_timeout_ms = 1500
+#
+# [[entries]]
+# cmd = "chromium"
+# args = ["--new-window"]
+# workspace = 2
+# zone_preset = "Dual16x9"
+# wait_for_map = false

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=Tycho
 Comment=Project-Tycho Wayland Desktop Environment
-Exec=tycho-session start --backend drm
+Exec=tycho-session start --backend drm --xwayland
 Type=Application
 DesktopNames=Tycho
