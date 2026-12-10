@@ -1135,9 +1135,12 @@ impl TychoCompositorState {
             self.damage_tracker = OutputDamageTracker::from_output(&self.output);
             self.output_display = self.managed_outputs[0].display.clone();
             let primary_rect = self.managed_outputs[0].logical_rect;
-            let dim_commits = self
-                .workspaces
-                .set_output_dimensions(primary_rect.width, primary_rect.height);
+            let dim_commits = self.workspaces.set_output_rect(
+                primary_rect.x,
+                primary_rect.y,
+                primary_rect.width,
+                primary_rect.height,
+            );
 
             let active_outputs = self.active_outputs();
             let mut layer_commits = Vec::new();
@@ -1829,7 +1832,8 @@ impl TychoCompositorState {
             })
             .unwrap_or_else(|| {
                 let (w, h) = self.workspaces.output_dimensions();
-                (w, h, 0, 0)
+                let (ox, oy) = self.workspaces.output_origin();
+                (w, h, ox, oy)
             });
         let usable_w = u32::try_from(zone.size.w).unwrap_or(fallback_w).max(1);
         let usable_h = u32::try_from(zone.size.h).unwrap_or(fallback_h).max(1);
@@ -11389,5 +11393,229 @@ mod tests {
         drop(bar_surface);
         drop(state);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secondary_promoted_to_primary_at_nonzero_origin_places_fullscreen_on_screen() {
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+        use std::time::Duration;
+
+        use wayland_client::protocol::{wl_callback, wl_compositor, wl_registry, wl_surface};
+        use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
+        use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+        use crate::output_config::{arrange_outputs, OutputProfileConfig};
+
+        #[derive(Default)]
+        struct FullscreenClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            wm_base: Option<xdg_wm_base::XdgWmBase>,
+            last_configure_serial: Option<u32>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for FullscreenClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _data: &(),
+                _conn: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "xdg_wm_base" => {
+                            state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_callback::WlCallback, Arc<AtomicBool>> for FullscreenClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_callback::WlCallback,
+                event: wl_callback::Event,
+                done: &Arc<AtomicBool>,
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if matches!(event, wl_callback::Event::Done { .. }) {
+                    done.store(true, Ordering::Release);
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for FullscreenClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_compositor::WlCompositor,
+                _event: wl_compositor::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for FullscreenClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &wl_surface::WlSurface,
+                _event: wl_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<xdg_wm_base::XdgWmBase, ()> for FullscreenClient {
+            fn event(
+                _state: &mut Self,
+                wm_base: &xdg_wm_base::XdgWmBase,
+                event: xdg_wm_base::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm_base.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_surface::XdgSurface, ()> for FullscreenClient {
+            fn event(
+                state: &mut Self,
+                xdg_surface: &xdg_surface::XdgSurface,
+                event: xdg_surface::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    state.last_configure_serial = Some(serial);
+                    xdg_surface.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<xdg_toplevel::XdgToplevel, ()> for FullscreenClient {
+            fn event(
+                _state: &mut Self,
+                _proxy: &xdg_toplevel::XdgToplevel,
+                _event: xdg_toplevel::Event,
+                _data: &(),
+                _conn: &Connection,
+                _qh: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        fn roundtrip(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<FullscreenClient>,
+            client: &mut FullscreenClient,
+        ) {
+            let qh = queue.handle();
+            let done = Arc::new(AtomicBool::new(false));
+            let _cb = conn.display().sync(&qh, Arc::clone(&done));
+            for _ in 0..200 {
+                conn.flush().expect("flush client");
+                display.dispatch_clients(state).expect("dispatch server");
+                display.flush_clients().expect("flush server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                queue.dispatch_pending(client).expect("dispatch client");
+                if done.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            panic!("Wayland roundtrip timed out");
+        }
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 2560, 1440, None);
+
+        let (server_stream, client_stream) = UnixStream::pair().expect("UnixStream::pair");
+        state.accept_wayland_client(server_stream);
+        let conn = Connection::from_socket(client_stream).expect("client Connection");
+        let mut queue: EventQueue<FullscreenClient> = conn.new_event_queue();
+        let qh = queue.handle();
+        let mut client = FullscreenClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor");
+        let wm_base = client.wm_base.clone().expect("xdg_wm_base");
+        let wl_surface = compositor.create_surface(&qh, ());
+        let xdg_surface = wm_base.get_xdg_surface(&wl_surface, &qh, ());
+        let toplevel = xdg_surface.get_toplevel(&qh, ());
+        toplevel.set_fullscreen(None);
+        wl_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+        assert!(client.last_configure_serial.is_some());
+        wl_surface.commit();
+        roundtrip(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let promoted = arrange_outputs(&[OutputProfileConfig {
+            connector: "HDMI-A-1".to_string(),
+            physical_px: (1920, 1080),
+            refresh_mhz: 60_000,
+            scale: 1.0,
+            position: Some((2560, 0)),
+            vrr: VrrMode::Off,
+            allow_tearing: false,
+        }])
+        .expect("arrange_outputs for promoted HDMI-A-1 must succeed");
+        state.apply_resolved_outputs(&promoted);
+
+        assert_eq!(
+            state.workspaces.full_output_rect(),
+            PixelRect {
+                x: 2560,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            }
+        );
+
+        let focused = state
+            .workspaces
+            .focused_window()
+            .expect("mapped fullscreen window must be focused");
+        let window = state
+            .tile_to_window
+            .get(&focused)
+            .expect("tile_to_window entry must exist")
+            .clone();
+        assert_eq!(
+            state.space.element_location(&window),
+            Some(Point::from((2560, 0))),
+            "fullscreen window must be placed at promoted primary output origin (2560, 0)"
+        );
+
+        drop(toplevel);
+        drop(xdg_surface);
+        drop(wl_surface);
     }
 }

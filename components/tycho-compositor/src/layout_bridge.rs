@@ -129,6 +129,8 @@ struct WindowRecord {
 pub struct WorkspaceSet {
     workspaces: BTreeMap<u32, WorkspaceState>,
     active_workspace: u32,
+    output_x: i32,
+    output_y: i32,
     output_width: u32,
     output_height: u32,
     usable_x: i32,
@@ -168,6 +170,8 @@ impl WorkspaceSet {
         Self {
             workspaces,
             active_workspace: 1,
+            output_x: 0,
+            output_y: 0,
             output_width,
             output_height,
             usable_x: 0,
@@ -202,6 +206,11 @@ impl WorkspaceSet {
         self.overflow_policy = policy;
     }
 
+    /// Returns the logical output origin `(x, y)`.
+    pub const fn output_origin(&self) -> (i32, i32) {
+        (self.output_x, self.output_y)
+    }
+
     /// Returns the logical output dimensions `(width, height)`.
     pub const fn output_dimensions(&self) -> (u32, u32) {
         (self.output_width, self.output_height)
@@ -217,11 +226,11 @@ impl WorkspaceSet {
         }
     }
 
-    /// Returns the full output rectangle `(0, 0, output_width, output_height)`.
+    /// Returns the full output rectangle `(output_x, output_y, output_width, output_height)`.
     pub const fn full_output_rect(&self) -> PixelRect {
         PixelRect {
-            x: 0,
-            y: 0,
+            x: self.output_x,
+            y: self.output_y,
             width: self.output_width,
             height: self.output_height,
         }
@@ -377,45 +386,80 @@ impl WorkspaceSet {
         Vec::new()
     }
 
-    /// Updates the logical output dimensions, adjusts the usable area, migrates compatible
-    /// workspace lattices to the new [`AspectProfile`], and returns immediate geometry commits
-    /// for all managed windows.
-    pub fn set_output_dimensions(
+    /// Updates the logical output origin and dimensions, adjusts the usable area,
+    /// migrates compatible workspace lattices to the new [`AspectProfile`], translates
+    /// and clamps floating windows into the new usable area, and returns immediate
+    /// geometry commits for all managed windows.
+    pub fn set_output_rect(
         &mut self,
+        x: i32,
+        y: i32,
         width: u32,
         height: u32,
     ) -> Vec<(TileId, u32, PixelRect)> {
         let clamped_w = width.max(1);
         let clamped_h = height.max(1);
+        let old_usable_x = self.usable_x;
+        let old_usable_y = self.usable_y;
 
         if (
             self.usable_x,
             self.usable_y,
             self.usable_width,
             self.usable_height,
-        ) == (0, 0, self.output_width, self.output_height)
-        {
-            self.usable_x = 0;
-            self.usable_y = 0;
+        ) == (
+            self.output_x,
+            self.output_y,
+            self.output_width,
+            self.output_height,
+        ) {
+            self.usable_x = x;
+            self.usable_y = y;
             self.usable_width = clamped_w;
             self.usable_height = clamped_h;
         } else {
-            let max_origin_x = i32::try_from(clamped_w.saturating_sub(1)).unwrap_or(i32::MAX);
-            let max_origin_y = i32::try_from(clamped_h.saturating_sub(1)).unwrap_or(i32::MAX);
-            let clamped_x = self.usable_x.clamp(0, max_origin_x);
-            let clamped_y = self.usable_y.clamp(0, max_origin_y);
-            let max_w = clamped_w.saturating_sub(clamped_x as u32).max(1);
-            let max_h = clamped_h.saturating_sub(clamped_y as u32).max(1);
-            self.usable_x = clamped_x;
-            self.usable_y = clamped_y;
+            let max_rel_x = i32::try_from(clamped_w.saturating_sub(1)).unwrap_or(i32::MAX);
+            let max_rel_y = i32::try_from(clamped_h.saturating_sub(1)).unwrap_or(i32::MAX);
+            let rel_x = self.usable_x.saturating_sub(self.output_x);
+            let rel_y = self.usable_y.saturating_sub(self.output_y);
+            let clamped_rel_x = rel_x.clamp(0, max_rel_x);
+            let clamped_rel_y = rel_y.clamp(0, max_rel_y);
+            let max_w = clamped_w.saturating_sub(clamped_rel_x as u32).max(1);
+            let max_h = clamped_h.saturating_sub(clamped_rel_y as u32).max(1);
+            self.usable_x = x.saturating_add(clamped_rel_x);
+            self.usable_y = y.saturating_add(clamped_rel_y);
             self.usable_width = self.usable_width.clamp(1, max_w);
             self.usable_height = self.usable_height.clamp(1, max_h);
         }
 
+        self.output_x = x;
+        self.output_y = y;
         self.output_width = clamped_w;
         self.output_height = clamped_h;
 
         let new_profile = AspectProfile::from_dimensions(clamped_w, clamped_h);
+        let dx = self.usable_x.saturating_sub(old_usable_x);
+        let dy = self.usable_y.saturating_sub(old_usable_y);
+        let usable_x = self.usable_x;
+        let usable_y = self.usable_y;
+        let usable_w = self.usable_width.max(1);
+        let usable_h = self.usable_height.max(1);
+        let clamp_floating = |rect: PixelRect| -> PixelRect {
+            let w = rect.width.max(1).min(usable_w);
+            let h = rect.height.max(1).min(usable_h);
+            let max_x = usable_x
+                .saturating_add(i32::try_from(usable_w.saturating_sub(w)).unwrap_or(i32::MAX));
+            let max_y = usable_y
+                .saturating_add(i32::try_from(usable_h.saturating_sub(h)).unwrap_or(i32::MAX));
+            PixelRect {
+                x: rect.x.clamp(usable_x, max_x),
+                y: rect.y.clamp(usable_y, max_y),
+                width: w,
+                height: h,
+            }
+        };
+
+        let mut updated_floating = Vec::new();
         for ws in self.workspaces.values_mut() {
             if ws.layout.tiles().is_empty() {
                 ws.layout = Layout::new(new_profile);
@@ -423,9 +467,43 @@ impl WorkspaceSet {
             {
                 ws.layout = migrated;
             }
+            for fw in &mut ws.floating {
+                let translated = PixelRect {
+                    x: fw.rect.x.saturating_add(dx),
+                    y: fw.rect.y.saturating_add(dy),
+                    width: fw.rect.width,
+                    height: fw.rect.height,
+                };
+                fw.rect = clamp_floating(translated);
+                updated_floating.push((fw.id, fw.rect));
+            }
+        }
+        for (id, rect) in updated_floating {
+            if let Some(entry) = self.windows.get_mut(&id) {
+                entry.mode = match entry.mode {
+                    WindowMode::Floating(_) => WindowMode::Floating(rect),
+                    WindowMode::Fullscreen {
+                        restore: SavedMode::Floating(_),
+                    } => WindowMode::Fullscreen {
+                        restore: SavedMode::Floating(rect),
+                    },
+                    other => other,
+                };
+            }
         }
 
         self.all_window_commits()
+    }
+
+    /// Updates the logical output dimensions while preserving the current output origin,
+    /// adjusts the usable area, migrates compatible workspace lattices to the new
+    /// [`AspectProfile`], and returns immediate geometry commits for all managed windows.
+    pub fn set_output_dimensions(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Vec<(TileId, u32, PixelRect)> {
+        self.set_output_rect(self.output_x, self.output_y, width, height)
     }
 
     /// Updates the usable pixel area (e.g., when a layer-shell bar reserves exclusive space)
@@ -1795,5 +1873,98 @@ mod tests {
             .expect("exit fullscreen failed");
         assert_eq!(set.window_rect(TileId(1)), Some(rect1_before));
         assert_eq!(set.window_rect(TileId(2)), Some(rect2_before));
+    }
+
+    #[test]
+    fn workspace_set_non_zero_output_origin_fullscreen_floating_and_resize() {
+        let mut set = WorkspaceSet::new(2560, 1440, OverflowPolicy::NextWorkspace, Vec::new());
+        assert_eq!(set.output_origin(), (0, 0));
+
+        set.map_window(TileId(1), "org.example.Tiled", None);
+        set.map_window(TileId(2), "org.example.Float", None);
+        set.map_window(TileId(3), "org.example.Full", None);
+
+        set.toggle_floating(TileId(2))
+            .expect("toggle_floating(2) failed");
+        set.set_floating_rect(
+            TileId(2),
+            PixelRect {
+                x: 100,
+                y: 80,
+                width: 600,
+                height: 400,
+            },
+        )
+        .expect("set_floating_rect(2) failed");
+        set.set_fullscreen(TileId(3), true)
+            .expect("set_fullscreen(3, true) failed");
+
+        let commits = set.set_output_rect(2560, 100, 1920, 1080);
+        assert_eq!(set.output_origin(), (2560, 100));
+        assert_eq!(
+            set.full_output_rect(),
+            PixelRect {
+                x: 2560,
+                y: 100,
+                width: 1920,
+                height: 1080,
+            }
+        );
+
+        let full_commit = commits
+            .iter()
+            .find(|&&(id, _, _)| id == TileId(3))
+            .map(|&(_, _, rect)| rect)
+            .expect("fullscreen commit missing");
+        assert_eq!(
+            full_commit,
+            PixelRect {
+                x: 2560,
+                y: 100,
+                width: 1920,
+                height: 1080,
+            }
+        );
+
+        let float_rect = set
+            .window_rect(TileId(2))
+            .expect("floating window rect missing");
+        assert!(
+            float_rect.x >= 2560
+                && float_rect.x + float_rect.width as i32 <= 4480
+                && float_rect.y >= 100
+                && float_rect.y + float_rect.height as i32 <= 1180,
+            "floating window must translate inside [2560..4480, 100..1180], got {float_rect:?}"
+        );
+        assert_eq!(
+            float_rect,
+            PixelRect {
+                x: 2660,
+                y: 180,
+                width: 600,
+                height: 400,
+            }
+        );
+
+        let tiled_rect = set
+            .window_rect(TileId(1))
+            .expect("tiled window rect missing");
+        assert!(
+            tiled_rect.x >= 2560 && tiled_rect.y >= 100,
+            "tiled window must live inside non-zero output rect, got {tiled_rect:?}"
+        );
+
+        set.set_usable_area(2560, 140, 1920, 1040);
+        set.set_output_dimensions(1600, 900);
+        assert_eq!(set.output_origin(), (2560, 100));
+        assert_eq!(
+            set.usable_area(),
+            PixelRect {
+                x: 2560,
+                y: 140,
+                width: 1600,
+                height: 860,
+            }
+        );
     }
 }

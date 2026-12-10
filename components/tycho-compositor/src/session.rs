@@ -71,7 +71,9 @@ impl SessionLockHandler for TychoCompositorState {
         }
         let target_output = Output::from_resource(&output).unwrap_or_else(|| self.output.clone());
         let output_name = target_output.name();
-        let (logical_w, logical_h) = if output_name == self.output.name() {
+        let (logical_w, logical_h) = if let Some(rect) = self.output_logical_rect(&output_name) {
+            (rect.width, rect.height)
+        } else if output_name == self.output.name() {
             self.workspaces.output_dimensions()
         } else {
             let scale = target_output.current_scale().fractional_scale();
@@ -96,8 +98,9 @@ impl SessionLockHandler for TychoCompositorState {
         surface.with_pending_state(|state| {
             state.size = Some((logical_w, logical_h).into());
         });
-        self.sync_surface_fractional_scale(surface.wl_surface());
+        let wl_surface = surface.wl_surface().clone();
         self.lock_surfaces.insert(output_name, surface);
+        self.sync_surface_fractional_scale(&wl_surface);
         self.refresh_keyboard_focus();
         self.request_redraw();
     }
@@ -165,6 +168,9 @@ mod tests {
     use wayland_protocols::ext::session_lock::v1::client::{
         ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
     };
+    use wayland_protocols::wp::fractional_scale::v1::client::{
+        wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+    };
     use wayland_protocols::wp::primary_selection::zv1::client::{
         zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
         zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
@@ -203,8 +209,11 @@ mod tests {
         shm: Option<wl_shm::WlShm>,
         wm_base: Option<xdg_wm_base::XdgWmBase>,
         output: Option<wl_output::WlOutput>,
+        outputs: HashMap<u32, (wl_output::WlOutput, Option<String>)>,
         seat: Option<wl_seat::WlSeat>,
         lock_manager: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+        fractional_scale_manager:
+            Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
         idle_notifier: Option<ext_idle_notifier_v1::ExtIdleNotifierV1>,
         data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
         primary_selection_manager:
@@ -216,6 +225,7 @@ mod tests {
         lock_locked_count: usize,
         lock_finished_count: usize,
         lock_surface_configures: Vec<(u32, u32)>,
+        preferred_scales: Vec<u32>,
 
         pointer_enter_count: usize,
         pointer_leave_count: usize,
@@ -262,13 +272,21 @@ mod tests {
                         state.wm_base = Some(registry.bind(name, version.min(2), qh, ()));
                     }
                     "wl_output" => {
-                        state.output = Some(registry.bind(name, version.min(4), qh, ()));
+                        let out: wl_output::WlOutput = registry.bind(name, version.min(4), qh, ());
+                        state
+                            .outputs
+                            .insert(out.id().protocol_id(), (out.clone(), None));
+                        state.output = Some(out);
                     }
                     "wl_seat" => {
                         state.seat = Some(registry.bind(name, version.min(7), qh, ()));
                     }
                     "ext_session_lock_manager_v1" => {
                         state.lock_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                    }
+                    "wp_fractional_scale_manager_v1" => {
+                        state.fractional_scale_manager =
+                            Some(registry.bind(name, version.min(1), qh, ()));
                     }
                     "ext_idle_notifier_v1" => {
                         state.idle_notifier = Some(registry.bind(name, version.min(2), qh, ()));
@@ -334,9 +352,9 @@ mod tests {
         wl_shm_pool::WlShmPool,
         wl_buffer::WlBuffer,
         wl_surface::WlSurface,
-        wl_output::WlOutput,
         wl_seat::WlSeat,
         ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+        wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
         ext_idle_notifier_v1::ExtIdleNotifierV1,
         wl_data_device_manager::WlDataDeviceManager,
         wl_data_source::WlDataSource,
@@ -349,6 +367,38 @@ mod tests {
         ext_data_control_source_v1::ExtDataControlSourceV1,
         ext_data_control_offer_v1::ExtDataControlOfferV1,
     );
+
+    impl Dispatch<wl_output::WlOutput, ()> for TestClient {
+        fn event(
+            state: &mut Self,
+            proxy: &wl_output::WlOutput,
+            event: wl_output::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wl_output::Event::Name { name } = event {
+                if let Some(entry) = state.outputs.get_mut(&proxy.id().protocol_id()) {
+                    entry.1 = Some(name);
+                }
+            }
+        }
+    }
+
+    impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for TestClient {
+        fn event(
+            state: &mut Self,
+            _proxy: &wp_fractional_scale_v1::WpFractionalScaleV1,
+            event: wp_fractional_scale_v1::Event,
+            _data: &(),
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+                state.preferred_scales.push(scale);
+            }
+        }
+    }
 
     impl Dispatch<wl_pointer::WlPointer, ()> for TestClient {
         fn event(
@@ -1701,5 +1751,123 @@ mod tests {
             locker.state.pointer_leave_count, 1,
             "locker must receive wl_pointer.leave on unlock_and_destroy"
         );
+    }
+
+    #[test]
+    fn secondary_lock_surface_receives_rotated_dimensions_and_secondary_fractional_scale() {
+        use smithay::utils::Transform;
+        use tycho_tiler::{AspectProfile, PixelRect};
+
+        use crate::output_config::{ResolvedOutput, VrrMode};
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Wayland display");
+        let mut state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+
+        let resolved = vec![
+            (
+                ResolvedOutput {
+                    connector: "DP-1".to_string(),
+                    physical_px: (1920, 1080),
+                    refresh_mhz: 60_000,
+                    scale: 1.0,
+                    logical_rect: PixelRect {
+                        x: 0,
+                        y: 0,
+                        width: 1920,
+                        height: 1080,
+                    },
+                    aspect_profile: AspectProfile::from_dimensions(1920, 1080),
+                    vrr: VrrMode::Off,
+                    allow_tearing: false,
+                },
+                Transform::Normal,
+            ),
+            (
+                ResolvedOutput {
+                    connector: "HDMI-A-1".to_string(),
+                    physical_px: (3840, 2160),
+                    refresh_mhz: 60_000,
+                    scale: 2.0,
+                    logical_rect: PixelRect {
+                        x: 1920,
+                        y: 0,
+                        width: 1080,
+                        height: 1920,
+                    },
+                    aspect_profile: AspectProfile::from_dimensions(1080, 1920),
+                    vrr: VrrMode::Off,
+                    allow_tearing: false,
+                },
+                Transform::_90,
+            ),
+        ];
+        state.apply_resolved_outputs_with_transforms(&resolved, true);
+
+        let mut locker = ClientHandle::connect(&mut display);
+        locker.roundtrip(&mut display, &mut state);
+        locker.roundtrip(&mut display, &mut state);
+
+        let hdmi_output = locker
+            .state
+            .outputs
+            .values()
+            .find(|(_, name)| name.as_deref() == Some("HDMI-A-1"))
+            .map(|(out, _)| out.clone())
+            .expect("HDMI-A-1 wl_output global must be advertised");
+        let lock_manager = locker
+            .state
+            .lock_manager
+            .as_ref()
+            .expect("ext_session_lock_manager_v1 must be advertised")
+            .clone();
+        let fractional_scale_manager = locker
+            .state
+            .fractional_scale_manager
+            .as_ref()
+            .expect("wp_fractional_scale_manager_v1 must be advertised")
+            .clone();
+        let compositor = locker
+            .state
+            .compositor
+            .as_ref()
+            .expect("wl_compositor must be advertised")
+            .clone();
+
+        let qh = locker.queue.handle();
+        let lock = lock_manager.lock(&qh, ());
+        locker.roundtrip(&mut display, &mut state);
+        assert!(
+            state.confirm_pending_session_lock(),
+            "confirm_pending_session_lock must succeed"
+        );
+        locker.roundtrip(&mut display, &mut state);
+
+        let lock_wl_surface = compositor.create_surface(&qh, ());
+        let _fractional_scale =
+            fractional_scale_manager.get_fractional_scale(&lock_wl_surface, &qh, ());
+        let _lock_surface = lock.get_lock_surface(&lock_wl_surface, &hdmi_output, &qh, ());
+        locker.roundtrip(&mut display, &mut state);
+
+        assert_eq!(
+            locker.state.lock_surface_configures.last().copied(),
+            Some((1080, 1920)),
+            "secondary rotated LockSurface must receive configure(1080, 1920), got {:?}",
+            locker.state.lock_surface_configures
+        );
+        assert!(
+            locker.state.preferred_scales.contains(&240),
+            "secondary LockSurface must receive wp_fractional_scale_v1::Event::PreferredScale(240), got {:?}",
+            locker.state.preferred_scales
+        );
+        assert_eq!(
+            locker.state.preferred_scales.last().copied(),
+            Some(240),
+            "last preferred scale for secondary LockSurface must be 240, got {:?}",
+            locker.state.preferred_scales
+        );
+
+        lock.unlock_and_destroy();
+        locker.roundtrip(&mut display, &mut state);
     }
 }
