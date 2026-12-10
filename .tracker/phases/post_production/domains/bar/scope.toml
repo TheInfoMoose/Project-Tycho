@@ -14,20 +14,27 @@ features = []
 [[items.bugs]]
 id = "BUG-0164"
 title = "bar: SwitchWorkspace IPC expects Ack while tycho-compositor returns GeometryCommits (masked by mock test)"
-status = "open"
+status = "closed"
 severity = "critical"
 created_at = "2026-12-09T22:04:32Z"
 
 [[items.bugs]]
 id = "BUG-0165"
 title = "bar: SNI tray protocol gaps, single-monitor windowing, and 100ms/2s polling overhead"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T22:04:59Z"
+
+[[items.bugs]]
+id = "BUG-0214"
+title = "bar: multi-monitor tycho-bar quits entire main_loop if Wayland closes one output before GDK items-changed"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T19:01:58Z"
 
 [[items.tasks]]
 id = "TASK-0163"
 title = "bar: Add systemd user unit (tycho-bar.service), default /etc/tycho/bar.toml, and config auto-load"
-status = "open"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T22:04:59Z"

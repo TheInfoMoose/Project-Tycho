@@ -38,14 +38,14 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0164"
 title = "bar: SwitchWorkspace IPC expects Ack while tycho-compositor returns GeometryCommits (masked by mock test)"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0165"
 title = "bar: SNI tray protocol gaps, single-monitor windowing, and 100ms/2s polling overhead"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
-external_id = "TASK-0163"
-title = "bar: Add systemd user unit (tycho-bar.service), default /etc/tycho/bar.toml, and config auto-load"
+external_id = "BUG-0214"
+title = "bar: multi-monitor tycho-bar quits entire main_loop if Wayland closes one output before GDK items-changed"
 status = "pending"

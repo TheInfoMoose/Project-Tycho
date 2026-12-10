@@ -47,14 +47,14 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0168"
 title = "session-entry: Incomplete session autostart (target omits shell/plumbing units, tycho.desktop omits --xwayland, missing --outputs-config and startup.toml)"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0169"
 title = "session-entry: Startup profile SwitchWorkspace races async spawn_detached and main.rs lacks SIGTERM/SIGHUP teardown handler"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0170"
 title = "session-entry: Reconcile stale nebulous.component.toml metadata (shell/custom vs Rust crate)"
-status = "pending"
+status = "complete"

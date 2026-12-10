@@ -134,7 +134,7 @@ created_at = "2026-12-10T04:39:32Z"
 [[items.bugs]]
 id = "BUG-0211"
 title = "tycho-compositor: Stale last_render_failed polls DRM loop every 16ms while DPMS-Off and delays DPMS-On wake"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T11:48:24Z"
 

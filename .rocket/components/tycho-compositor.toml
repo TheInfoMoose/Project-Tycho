@@ -39,7 +39,7 @@ external_id = "FEAT-0024"
 
 [[external_tasks]]
 external_id = "STEPS-tycho-compositor"
-title = "Completed 12 implementation steps"
+title = "Completed 13 implementation steps"
 status = "complete"
 
 [[external_tasks]]
@@ -140,7 +140,7 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0211"
 title = "tycho-compositor: Stale last_render_failed polls DRM loop every 16ms while DPMS-Off and delays DPMS-On wake"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0065"

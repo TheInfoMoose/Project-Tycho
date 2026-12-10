@@ -44,4 +44,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0166"
 title = "tui-suite: /etc/tycho/slots.toml omits launcher and 8 other default slots (breaks bar Apps with exit 2) and hardcodes -e for --in-terminal"
-status = "pending"
+status = "complete"

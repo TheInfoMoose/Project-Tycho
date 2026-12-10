@@ -15,20 +15,20 @@ features = []
 [[items.bugs]]
 id = "BUG-0168"
 title = "session-entry: Incomplete session autostart (target omits shell/plumbing units, tycho.desktop omits --xwayland, missing --outputs-config and startup.toml)"
-status = "open"
+status = "closed"
 severity = "critical"
 created_at = "2026-12-09T22:04:59Z"
 
 [[items.bugs]]
 id = "BUG-0169"
 title = "session-entry: Startup profile SwitchWorkspace races async spawn_detached and main.rs lacks SIGTERM/SIGHUP teardown handler"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T22:04:59Z"
 
 [[items.bugs]]
 id = "BUG-0170"
 title = "session-entry: Reconcile stale nebulous.component.toml metadata (shell/custom vs Rust crate)"
-status = "open"
+status = "closed"
 severity = "low"
 created_at = "2026-12-09T22:04:59Z"
