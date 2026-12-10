@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0200"
 type = "task"
 title = "Fix launcher capture-phase arrow trap, add visible launch error banner & empty-state UI, reuse ListBoxRow widgets incrementally, switch to Layer::Overlay, defer .desktop scan past toggle check, and wire --dmenu CLI + GTK 4 picker (BUG-0176, TASK-0168)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-10T12:22:39Z"
-updated_at = "2026-12-10T16:16:03Z"
+updated_at = "2026-12-10T16:45:35Z"
 source_ref = "STEP 5AO"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0200@2026-12-10T16:38:47Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "05bc4d4"
+summary = "STEP 5AO: Harden `launcher` GTK 4 UI, Add `--dmenu` Picker, Incremental Rows, `Layer::Overlay` & Deferred Scan (`BUG-0176`, `TASK-0168`) (phased check PASS)"
