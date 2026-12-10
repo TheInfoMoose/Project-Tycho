@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0191"
 type = "task"
 title = "Implement zwlr_output_manager_v1 v4 (wlr-output-management head/mode advertisement, test/apply configuration validation, live DRM/state reconfiguration) and update tycho-compositor/README.md (TASK-0166)"
-status = "open"
+status = "pending"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T02:38:41Z"
+updated_at = "2026-12-10T03:54:08Z"
 source_ref = "STEP 5AF"
 
 [effort]
