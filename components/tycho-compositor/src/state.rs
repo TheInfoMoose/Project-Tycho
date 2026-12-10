@@ -76,6 +76,9 @@ use crate::output_power::{OutputPowerManagerState, OutputPowerMode};
 use crate::session::SessionLockStatus;
 use crate::tearing::{TearingControlManagerState, TearingHint};
 use crate::virtual_input::VirtualInputState;
+use crate::wlr_output_management::{
+    WlrOutputHeadDescriptor, WlrOutputManagerState, WlrOutputReconfigure,
+};
 #[cfg(feature = "xwayland")]
 use crate::xwayland_bridge::XWaylandRuntime;
 
@@ -341,6 +344,8 @@ pub struct TychoCompositorState {
     pub screencopy_state: ScreencopyManagerState,
     pub tearing_control_state: TearingControlManagerState,
     pub output_power_state: OutputPowerManagerState,
+    pub wlr_output_manager_state: WlrOutputManagerState,
+    pending_wlr_output_reconfigure: Option<WlrOutputReconfigure>,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
     managed_outputs: Vec<ManagedOutput>,
@@ -453,6 +458,7 @@ impl TychoCompositorState {
         let screencopy_state = ScreencopyManagerState::new(&display_handle);
         let tearing_control_state = TearingControlManagerState::new(&display_handle);
         let output_power_state = OutputPowerManagerState::new(&display_handle);
+        let mut wlr_output_manager_state = WlrOutputManagerState::new(&display_handle);
 
         let output = Output::new(
             "tycho-0".to_string(),
@@ -490,6 +496,27 @@ impl TychoCompositorState {
             height: height.max(1),
         };
         let initial_display = OutputDisplayState::default();
+        let initial_head = WlrOutputHeadDescriptor {
+            name: output.name(),
+            description: format!("Project-Tycho {}", output.name()),
+            make: "Project-Tycho".to_string(),
+            model: "Virtual Output".to_string(),
+            serial_number: String::new(),
+            physical_size_mm: (0, 0),
+            modes: vec![(
+                (width.max(1), height.max(1)),
+                DEFAULT_REFRESH_MHZ as u32,
+                true,
+            )],
+            enabled: true,
+            current_mode: ((width.max(1), height.max(1)), DEFAULT_REFRESH_MHZ as u32),
+            position: (0, 0),
+            transform: smithay::reexports::wayland_server::protocol::wl_output::Transform::Normal,
+            scale: 1.0,
+            adaptive_sync_enabled: false,
+            vrr_supported: false,
+        };
+        wlr_output_manager_state.set_heads(&display_handle, vec![initial_head]);
         let managed_outputs = vec![ManagedOutput {
             name: output.name(),
             output: output.clone(),
@@ -546,6 +573,8 @@ impl TychoCompositorState {
             screencopy_state,
             tearing_control_state,
             output_power_state,
+            wlr_output_manager_state,
+            pending_wlr_output_reconfigure: None,
             damage_tracker,
             output,
             managed_outputs,
@@ -829,14 +858,25 @@ impl TychoCompositorState {
         let tearing_supported = self.managed_outputs[idx].display.tearing_supported;
         let tearing_active = self.should_tear_next_frame(allow_tearing, tearing_supported);
         let prev = self.managed_outputs[idx].display.clone();
+        let head_name = self.managed_outputs[idx].name.clone();
         let display = &mut self.managed_outputs[idx].display;
         display.vrr_mode = vrr_mode;
         display.allow_tearing = allow_tearing;
         display.tearing_active = tearing_active;
+        let vrr_supported = display.vrr_support != VrrSupportState::NotSupported;
+        let adaptive_sync_enabled =
+            vrr_supported && (display.vrr_enabled || vrr_mode != VrrMode::Off);
         let changed = *display != prev;
         if idx == 0 {
             self.output_display = self.managed_outputs[0].display.clone();
         }
+        let dhandle = self.display_handle.clone();
+        self.wlr_output_manager_state.update_head_vrr(
+            &dhandle,
+            &head_name,
+            adaptive_sync_enabled,
+            vrr_supported,
+        );
         self.sync_ipc_outputs_snapshot();
         if changed {
             self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
@@ -864,15 +904,26 @@ impl TychoCompositorState {
         let allow_tearing = self.managed_outputs[idx].display.allow_tearing;
         let tearing_active = self.should_tear_next_frame(allow_tearing, tearing_supported);
         let prev = self.managed_outputs[idx].display.clone();
+        let head_name = self.managed_outputs[idx].name.clone();
         let display = &mut self.managed_outputs[idx].display;
         display.vrr_support = vrr_support;
         display.vrr_enabled = vrr_enabled;
         display.tearing_supported = tearing_supported;
         display.tearing_active = tearing_active;
+        let vrr_supported = vrr_support != VrrSupportState::NotSupported;
+        let adaptive_sync_enabled =
+            vrr_supported && (vrr_enabled || display.vrr_mode != VrrMode::Off);
         let changed = *display != prev;
         if idx == 0 {
             self.output_display = self.managed_outputs[0].display.clone();
         }
+        let dhandle = self.display_handle.clone();
+        self.wlr_output_manager_state.update_head_vrr(
+            &dhandle,
+            &head_name,
+            adaptive_sync_enabled,
+            vrr_supported,
+        );
         self.sync_ipc_outputs_snapshot();
         if changed {
             self.broadcast_ipc_event(&IpcEvent::OutputsChanged);
@@ -910,11 +961,49 @@ impl TychoCompositorState {
         }
     }
 
+    /// Returns and clears any pending DRM reconfiguration queued by
+    /// `zwlr_output_configuration_v1.apply`.
+    pub fn take_pending_wlr_output_reconfigure(&mut self) -> Option<WlrOutputReconfigure> {
+        self.pending_wlr_output_reconfigure.take()
+    }
+
+    pub(crate) fn queue_wlr_output_reconfigure(&mut self, reconfig: WlrOutputReconfigure) {
+        self.pending_wlr_output_reconfigure = Some(reconfig);
+    }
+
+    /// Replaces the full `zwlr_output_manager_v1` connected head list (including
+    /// hardware mode lists and client-disabled connectors).
+    pub fn sync_wlr_output_heads(&mut self, heads: Vec<WlrOutputHeadDescriptor>) {
+        let dhandle = self.display_handle.clone();
+        self.wlr_output_manager_state.set_heads(&dhandle, heads);
+    }
+
     /// Reconciles the compositor's active multi-output registry against `resolved`,
     /// reusing existing `Output` + `wl_output` globals for still-connected connectors,
     /// creating globals for newly connected outputs, and unmapping/removing globals for
     /// disconnected outputs.
     pub fn apply_resolved_outputs(&mut self, resolved: &[ResolvedOutput]) {
+        let items: Vec<(ResolvedOutput, Transform)> = resolved
+            .iter()
+            .cloned()
+            .map(|item| {
+                let transform = self
+                    .managed_outputs
+                    .iter()
+                    .find(|m| m.name == item.connector)
+                    .map(|m| m.output.current_transform())
+                    .unwrap_or(Transform::Normal);
+                (item, transform)
+            })
+            .collect();
+        self.apply_resolved_outputs_with_transforms(&items, true);
+    }
+
+    pub(crate) fn apply_resolved_outputs_with_transforms(
+        &mut self,
+        resolved: &[(ResolvedOutput, Transform)],
+        sync_wlr_heads: bool,
+    ) {
         let prev_infos = self.build_output_infos();
 
         let mut existing: HashMap<String, ManagedOutput> = self
@@ -924,7 +1013,7 @@ impl TychoCompositorState {
             .collect();
         let mut next_managed = Vec::with_capacity(resolved.len());
 
-        for item in resolved {
+        for (item, transform) in resolved {
             let phys_w = item.physical_px.0.max(1);
             let phys_h = item.physical_px.1.max(1);
             let refresh = i32::try_from(item.refresh_mhz)
@@ -945,7 +1034,7 @@ impl TychoCompositorState {
             if let Some(mut reused) = existing.remove(&item.connector) {
                 reused.output.change_current_state(
                     Some(mode),
-                    Some(Transform::Normal),
+                    Some(*transform),
                     Some(scale),
                     Some(origin.into()),
                 );
@@ -974,7 +1063,7 @@ impl TychoCompositorState {
                 );
                 output.change_current_state(
                     Some(mode),
-                    Some(Transform::Normal),
+                    Some(*transform),
                     Some(scale),
                     Some(origin.into()),
                 );
@@ -1014,6 +1103,32 @@ impl TychoCompositorState {
         }
 
         self.managed_outputs = next_managed;
+
+        if sync_wlr_heads {
+            let sync_entries: Vec<(ResolvedOutput, Transform, bool, bool)> = resolved
+                .iter()
+                .zip(self.managed_outputs.iter())
+                .map(|((item, transform), managed)| {
+                    let vrr_supported =
+                        managed.display.vrr_support != VrrSupportState::NotSupported;
+                    let adaptive_sync_enabled = vrr_supported
+                        && (managed.display.vrr_enabled
+                            || managed.display.vrr_mode != VrrMode::Off);
+                    (
+                        item.clone(),
+                        *transform,
+                        adaptive_sync_enabled,
+                        vrr_supported,
+                    )
+                })
+                .collect();
+            let dhandle = self.display_handle.clone();
+            self.wlr_output_manager_state.sync_from_resolved_outputs(
+                &dhandle,
+                &sync_entries,
+                false,
+            );
+        }
 
         if !self.managed_outputs.is_empty() {
             self.output = self.managed_outputs[0].output.clone();
@@ -2815,6 +2930,15 @@ impl TychoCompositorState {
             primary.logical_rect.width = logical_w;
             primary.logical_rect.height = logical_h;
             primary.damage_tracker = OutputDamageTracker::from_output(&self.output);
+            let head_name = primary.name.clone();
+            let dhandle = self.display_handle.clone();
+            self.wlr_output_manager_state.update_head_mode_and_scale(
+                &dhandle,
+                &head_name,
+                (clamped_w, clamped_h),
+                DEFAULT_REFRESH_MHZ as u32,
+                effective_scale,
+            );
         }
 
         let dim_commits = self.workspaces.set_output_dimensions(logical_w, logical_h);

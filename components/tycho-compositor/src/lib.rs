@@ -15,6 +15,7 @@ pub mod shell;
 pub mod state;
 pub mod tearing;
 pub mod virtual_input;
+pub mod wlr_output_management;
 pub mod xwayland_bridge;
 
 pub use capture::ScreencopyManagerState;
@@ -54,6 +55,9 @@ pub use tearing::{
     evaluate_tearing_active, surface_tearing_hint, TearingControlManagerState, TearingHint,
 };
 pub use virtual_input::VirtualInputState;
+pub use wlr_output_management::{
+    WlrOutputHeadDescriptor, WlrOutputManagerState, WlrOutputReconfigure,
+};
 pub use xwayland_bridge::xft_dpi_for_scale;
 
 #[cfg(test)]

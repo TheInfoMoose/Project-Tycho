@@ -10,6 +10,8 @@ use crate::output_config::{
 #[cfg(feature = "drm-kms")]
 use crate::output_power::OutputPowerMode;
 use crate::state::CompositorInitError;
+#[cfg(feature = "drm-kms")]
+use crate::wlr_output_management::{WlrOutputHeadDescriptor, WlrOutputReconfigure};
 
 /// Resolves whether Adaptive Sync (VRR) should be enabled on a DRM output given the
 /// configured [`VrrMode`], hardware [`VrrSupportState`], session lock status, and whether
@@ -1029,6 +1031,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     use smithay::utils::{DeviceFd, Logical, Physical, Rectangle, Size, Transform};
 
     use std::cell::RefCell;
+    use std::collections::HashSet;
     use std::rc::Rc;
 
     use crate::state::{init_headless_compositor, HeadlessBootstrap};
@@ -1143,10 +1146,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         )
     }
 
+    struct ConnectedDrmLayout {
+        selected: Vec<SelectedDrmOutput>,
+        all_connected_heads: Vec<WlrOutputHeadDescriptor>,
+        connected_names: HashSet<String>,
+    }
+
     fn select_connected_drm_outputs(
         drm: &DrmDevice,
         profiles: &[OutputProfileConfig],
-    ) -> Result<Vec<SelectedDrmOutput>, DrmBackendError> {
+        disabled_connectors: &HashSet<String>,
+    ) -> Result<ConnectedDrmLayout, DrmBackendError> {
         let res_handles = drm
             .resource_handles()
             .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
@@ -1167,13 +1177,72 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             crtc: crtc::Handle,
             hw_modes: Vec<DrmControlMode>,
             candidates: Vec<DrmModeCandidate>,
+            physical_size_mm: (i32, i32),
         }
 
         let mut assigned_crtcs: Vec<crtc::Handle> = Vec::new();
         let mut eligible: Vec<EligibleConnector> = Vec::new();
+        let mut disabled_heads: Vec<WlrOutputHeadDescriptor> = Vec::new();
+        let mut connected_names: HashSet<String> = HashSet::new();
 
         for (connector_handle, conn_info) in &connector_infos {
             if conn_info.state() != connector::State::Connected || conn_info.modes().is_empty() {
+                continue;
+            }
+
+            let conn_name = format!(
+                "{}-{}",
+                conn_info.interface().as_str(),
+                conn_info.interface_id()
+            );
+            connected_names.insert(conn_name.clone());
+
+            let (phys_w_mm, phys_h_mm) = conn_info.size().unwrap_or((0, 0));
+            let physical_size_mm = (phys_w_mm as i32, phys_h_mm as i32);
+
+            let hw_modes = conn_info.modes().to_vec();
+            let candidates: Vec<DrmModeCandidate> = hw_modes
+                .iter()
+                .map(|mode| {
+                    let (w, h) = mode.size();
+                    let refresh_mhz = SmithayOutputMode::from(*mode).refresh.max(0) as u32;
+                    let preferred = mode.mode_type().contains(ModeTypeFlags::PREFERRED);
+                    DrmModeCandidate {
+                        size_px: (u32::from(w), u32::from(h)),
+                        refresh_mhz,
+                        preferred,
+                    }
+                })
+                .collect();
+
+            if disabled_connectors.contains(&conn_name) {
+                let modes: Vec<((u32, u32), u32, bool)> = candidates
+                    .iter()
+                    .map(|c| (c.size_px, c.refresh_mhz, c.preferred))
+                    .collect();
+                let current_mode = candidates
+                    .iter()
+                    .find(|c| c.preferred)
+                    .or_else(|| candidates.first())
+                    .map(|c| (c.size_px, c.refresh_mhz))
+                    .unwrap_or(((1920, 1080), 60_000));
+                disabled_heads.push(WlrOutputHeadDescriptor {
+                    name: conn_name.clone(),
+                    description: format!("Project-Tycho {conn_name}"),
+                    make: "Project-Tycho".to_string(),
+                    model: conn_name,
+                    serial_number: String::new(),
+                    physical_size_mm,
+                    modes,
+                    enabled: false,
+                    current_mode,
+                    position: (0, 0),
+                    transform:
+                        smithay::reexports::wayland_server::protocol::wl_output::Transform::Normal,
+                    scale: 1.0,
+                    adaptive_sync_enabled: false,
+                    vrr_supported: false,
+                });
                 continue;
             }
 
@@ -1195,11 +1264,6 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 }
             }
 
-            let conn_name = format!(
-                "{}-{}",
-                conn_info.interface().as_str(),
-                conn_info.interface_id()
-            );
             let Some(crtc) =
                 resolve_connector_crtc(drm, &res_handles, conn_info, &assigned_crtcs, &busy_crtcs)
             else {
@@ -1211,32 +1275,22 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             };
             assigned_crtcs.push(crtc);
 
-            let hw_modes = conn_info.modes().to_vec();
-            let candidates: Vec<DrmModeCandidate> = hw_modes
-                .iter()
-                .map(|mode| {
-                    let (w, h) = mode.size();
-                    let refresh_mhz = SmithayOutputMode::from(*mode).refresh.max(0) as u32;
-                    let preferred = mode.mode_type().contains(ModeTypeFlags::PREFERRED);
-                    DrmModeCandidate {
-                        size_px: (u32::from(w), u32::from(h)),
-                        refresh_mhz,
-                        preferred,
-                    }
-                })
-                .collect();
-
             eligible.push(EligibleConnector {
                 connector: *connector_handle,
                 connector_name: conn_name,
                 crtc,
                 hw_modes,
                 candidates,
+                physical_size_mm,
             });
         }
 
         if eligible.is_empty() {
-            return Ok(Vec::new());
+            return Ok(ConnectedDrmLayout {
+                selected: Vec::new(),
+                all_connected_heads: disabled_heads,
+                connected_names,
+            });
         }
 
         let connected_pairs: Vec<(String, Vec<DrmModeCandidate>)> = eligible
@@ -1247,12 +1301,35 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
 
         let mut selected = Vec::with_capacity(planned.len());
+        let mut all_connected_heads = Vec::with_capacity(planned.len() + disabled_heads.len());
         for (entry, (resolved, chosen_candidate)) in eligible.into_iter().zip(planned) {
             if let Some(mode_idx) = entry
                 .candidates
                 .iter()
                 .position(|candidate| *candidate == chosen_candidate)
             {
+                let modes: Vec<((u32, u32), u32, bool)> = entry
+                    .candidates
+                    .iter()
+                    .map(|c| (c.size_px, c.refresh_mhz, c.preferred))
+                    .collect();
+                all_connected_heads.push(WlrOutputHeadDescriptor {
+                    name: entry.connector_name.clone(),
+                    description: format!("Project-Tycho {}", entry.connector_name),
+                    make: "Project-Tycho".to_string(),
+                    model: entry.connector_name.clone(),
+                    serial_number: String::new(),
+                    physical_size_mm: entry.physical_size_mm,
+                    modes,
+                    enabled: true,
+                    current_mode: (resolved.physical_px, resolved.refresh_mhz),
+                    position: (resolved.logical_rect.x, resolved.logical_rect.y),
+                    transform:
+                        smithay::reexports::wayland_server::protocol::wl_output::Transform::Normal,
+                    scale: resolved.scale,
+                    adaptive_sync_enabled: resolved.vrr != VrrMode::Off,
+                    vrr_supported: false,
+                });
                 selected.push(SelectedDrmOutput {
                     connector: entry.connector,
                     connector_name: entry.connector_name,
@@ -1262,8 +1339,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 });
             }
         }
+        all_connected_heads.extend(disabled_heads);
 
-        Ok(selected)
+        Ok(ConnectedDrmLayout {
+            selected,
+            all_connected_heads,
+            connected_names,
+        })
     }
 
     fn find_plane_property_handle(
@@ -1797,7 +1879,10 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         })
     }
 
-    let initial_selected = select_connected_drm_outputs(&drm_device, &config.output_profiles)?;
+    let empty_disabled: HashSet<String> = HashSet::new();
+    let initial_layout =
+        select_connected_drm_outputs(&drm_device, &config.output_profiles, &empty_disabled)?;
+    let initial_selected = initial_layout.selected;
     if initial_selected.is_empty() {
         return Err(DrmBackendError::NoConnectedOutput);
     }
@@ -1848,6 +1933,9 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     });
 
     bootstrap.state.apply_resolved_outputs(&initial_resolved);
+    bootstrap
+        .state
+        .sync_wlr_output_heads(initial_layout.all_connected_heads);
     for scanout in &initial_scanouts {
         bootstrap.state.update_named_output_hardware_caps(
             &scanout.connector_name,
@@ -1889,6 +1977,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         libinput_devices: Vec<LibinputDevice>,
         libinput: Libinput,
         output_profiles: Vec<OutputProfileConfig>,
+        disabled_connectors: HashSet<String>,
         session_active: bool,
         pending_hotplug: bool,
     }
@@ -2099,10 +2188,29 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
         }
 
+        fn apply_wlr_output_reconfigure(&mut self, reconfig: WlrOutputReconfigure) {
+            for profile in reconfig.profiles {
+                if let Some(existing) = self
+                    .output_profiles
+                    .iter_mut()
+                    .find(|p| p.connector == profile.connector)
+                {
+                    *existing = profile;
+                } else {
+                    self.output_profiles.push(profile);
+                }
+            }
+            self.disabled_connectors = reconfig.disabled_connectors.into_iter().collect();
+            self.reconfigure_scanout(ReconfigureReason::ActiveHotplug);
+        }
+
         fn reconfigure_scanout(&mut self, reason: ReconfigureReason) {
-            let selected_list = match select_connected_drm_outputs(&self.drm, &self.output_profiles)
-            {
-                Ok(list) => list,
+            let layout = match select_connected_drm_outputs(
+                &self.drm,
+                &self.output_profiles,
+                &self.disabled_connectors,
+            ) {
+                Ok(layout) => layout,
                 Err(err) => {
                     tracing::warn!(
                         error = %err,
@@ -2113,6 +2221,10 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     return;
                 }
             };
+            self.disabled_connectors
+                .retain(|name| layout.connected_names.contains(name));
+            let selected_list = layout.selected;
+            let mut all_connected_heads = layout.all_connected_heads;
 
             if selected_list.is_empty() {
                 tracing::warn!(
@@ -2120,6 +2232,9 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 );
                 self.drop_all_scanouts_and_drain_events();
                 self.bootstrap.state.apply_resolved_outputs(&[]);
+                self.bootstrap
+                    .state
+                    .sync_wlr_output_heads(all_connected_heads);
                 return;
             }
 
@@ -2243,6 +2358,27 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
             self.scanouts = next_scanouts;
             self.bootstrap.state.apply_resolved_outputs(&next_resolved);
+            for head in &mut all_connected_heads {
+                if let Some(scanout) = self.scanouts.iter().find(|s| s.connector_name == head.name)
+                {
+                    head.vrr_supported = scanout.vrr_support != VrrSupportState::NotSupported;
+                    head.adaptive_sync_enabled = scanout.gbm_surface.vrr_enabled();
+                }
+                if let Some(out) = self
+                    .bootstrap
+                    .state
+                    .active_outputs()
+                    .into_iter()
+                    .find(|o| o.name() == head.name)
+                {
+                    head.transform = crate::wlr_output_management::smithay_transform_to_wl(
+                        out.current_transform(),
+                    );
+                }
+            }
+            self.bootstrap
+                .state
+                .sync_wlr_output_heads(all_connected_heads);
             self.sync_output_power();
             self.sync_vrr_and_tearing();
             self.bootstrap.state.request_redraw();
@@ -2735,6 +2871,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         libinput_devices: Vec::new(),
         libinput: libinput_context,
         output_profiles: config.output_profiles,
+        disabled_connectors: HashSet::new(),
         session_active: true,
         pending_hotplug: false,
     };
@@ -2757,6 +2894,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             for device in &mut runtime.libinput_devices {
                 apply_libinput_device_config(device, &input_cfg);
             }
+        }
+        if let Some(reconfig) = runtime
+            .bootstrap
+            .state
+            .take_pending_wlr_output_reconfigure()
+        {
+            runtime.apply_wlr_output_reconfigure(reconfig);
         }
         runtime.bootstrap.state.cleanup_dead_lock_surfaces();
         runtime.sync_output_power();
