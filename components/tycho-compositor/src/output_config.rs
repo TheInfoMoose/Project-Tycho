@@ -1,11 +1,20 @@
 use std::collections::HashSet;
+use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tycho_tiler::{AspectProfile, PixelRect};
+
+/// Default system-wide output profile configuration file loaded when `--outputs-config`
+/// is omitted and no environment or user-level override exists.
+pub const SYSTEM_OUTPUTS_CONFIG_PATH: &str = "/etc/tycho/outputs.toml";
+
+/// Environment variable overriding the default `outputs.toml` search path when
+/// `--outputs-config` is omitted.
+pub const OUTPUTS_CONFIG_ENV: &str = "TYCHO_OUTPUT_PROFILES_FILE";
 
 /// Minimum permitted refresh rate (in millihertz, `1 Hz`) used by [`FramePacer`].
 pub const MIN_REFRESH_MHZ: u32 = 1_000;
@@ -120,6 +129,64 @@ pub fn load_output_profiles_file(
     let contents =
         fs::read_to_string(path).map_err(|err| OutputConfigError::Io(err.to_string()))?;
     load_output_profiles_from_str(&contents)
+}
+
+/// Resolves the effective `outputs.toml` profiles using explicit/env/user/system path
+/// precedence:
+///
+/// 1. When `explicit_path` (`--outputs-config <PATH>`) is `Some(path)`, loads it strictly
+///    via [`load_output_profiles_file`] (returning `Err` if missing or invalid).
+/// 2. Otherwise checks in order: `env_path` (`$TYCHO_OUTPUT_PROFILES_FILE`), `user_path`
+///    (`${XDG_CONFIG_HOME:-$HOME/.config}/tycho/outputs.toml`), and `system_path`
+///    (`/etc/tycho/outputs.toml`). The first candidate that exists on disk is loaded and
+///    validated (returning `Err` if unreadable, invalid TOML, or invalid arrangement).
+/// 3. If no candidate exists on disk, returns `Ok(Vec::new())`.
+pub fn resolve_effective_output_profiles_with_paths(
+    explicit_path: Option<&Path>,
+    env_path: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Result<Vec<OutputProfileConfig>, OutputConfigError> {
+    if let Some(path) = explicit_path {
+        return load_output_profiles_file(path);
+    }
+
+    for candidate in [env_path, user_path, Some(system_path)]
+        .into_iter()
+        .flatten()
+    {
+        if !candidate.as_os_str().is_empty() && candidate.exists() {
+            return load_output_profiles_file(candidate);
+        }
+    }
+
+    Ok(Vec::new())
+}
+
+/// Resolves effective output profiles from `--outputs-config`, `$TYCHO_OUTPUT_PROFILES_FILE`,
+/// `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/outputs.toml`, or `/etc/tycho/outputs.toml`.
+pub fn resolve_effective_output_profiles(
+    explicit_path: Option<&Path>,
+) -> Result<Vec<OutputProfileConfig>, OutputConfigError> {
+    let env_path = env::var_os(OUTPUTS_CONFIG_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let user_path = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+        .map(|base| base.join("tycho").join("outputs.toml"));
+
+    resolve_effective_output_profiles_with_paths(
+        explicit_path,
+        env_path.as_deref(),
+        user_path.as_deref(),
+        Path::new(SYSTEM_OUTPUTS_CONFIG_PATH),
+    )
 }
 
 impl OutputProfileConfig {
@@ -594,5 +661,114 @@ position = [2000, 0]
             load_output_profiles_from_str(overlapping_toml),
             Err(OutputConfigError::OverlappingExplicitOutputs { .. })
         ));
+    }
+
+    #[test]
+    fn resolve_effective_output_profiles_precedence_and_missing_system_fallback() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-outputs-precedence-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("failed to create temp test directory");
+
+        let system_path = temp_dir.join("system-outputs.toml");
+        let user_path = temp_dir.join("user-outputs.toml");
+        let env_path = temp_dir.join("env-outputs.toml");
+        let explicit_path = temp_dir.join("explicit-outputs.toml");
+        let missing_explicit = temp_dir.join("missing-explicit.toml");
+
+        let make_profile_toml = |connector: &str| {
+            format!(
+                r#"
+[[outputs]]
+connector = "{connector}"
+physical_px = [1920, 1080]
+refresh_mhz = 60000
+scale = 1.0
+"#
+            )
+        };
+
+        // 1. No files exist -> Ok(vec![])
+        let none_loaded = resolve_effective_output_profiles_with_paths(
+            None,
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("missing candidate files must return empty vec");
+        assert!(none_loaded.is_empty());
+
+        // 2. Only system_path exists -> loads system_path
+        fs::write(&system_path, make_profile_toml("DP-SYSTEM"))
+            .expect("failed to write system_path");
+        let sys_loaded = resolve_effective_output_profiles_with_paths(
+            None,
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("system_path must load when only system exists");
+        assert_eq!(sys_loaded.len(), 1);
+        assert_eq!(sys_loaded[0].connector, "DP-SYSTEM");
+
+        // 3. user_path preferred over system_path; non-existent env_path falls through to user_path
+        fs::write(&user_path, make_profile_toml("DP-USER")).expect("failed to write user_path");
+        let user_loaded = resolve_effective_output_profiles_with_paths(
+            None,
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("user_path must override system_path and env_path must fall through when missing");
+        assert_eq!(user_loaded.len(), 1);
+        assert_eq!(user_loaded[0].connector, "DP-USER");
+
+        // 4. env_path preferred over user_path when env_path exists
+        fs::write(&env_path, make_profile_toml("DP-ENV")).expect("failed to write env_path");
+        let env_loaded = resolve_effective_output_profiles_with_paths(
+            None,
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("existing env_path must override user_path");
+        assert_eq!(env_loaded.len(), 1);
+        assert_eq!(env_loaded[0].connector, "DP-ENV");
+
+        // 5. explicit_path preferred over all others; missing explicit_path returns Err
+        fs::write(&explicit_path, make_profile_toml("DP-EXPLICIT"))
+            .expect("failed to write explicit_path");
+        let explicit_loaded = resolve_effective_output_profiles_with_paths(
+            Some(&explicit_path),
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("explicit_path must override all other candidates");
+        assert_eq!(explicit_loaded.len(), 1);
+        assert_eq!(explicit_loaded[0].connector, "DP-EXPLICIT");
+
+        let missing_err = resolve_effective_output_profiles_with_paths(
+            Some(&missing_explicit),
+            Some(&env_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect_err("missing explicit_path must return Err");
+        assert!(matches!(missing_err, OutputConfigError::Io(_)));
+
+        // 6. Existing system_path with invalid TOML returns Err
+        fs::write(&system_path, "[[outputs]\ninvalid = [").expect("failed to write invalid TOML");
+        let invalid_err =
+            resolve_effective_output_profiles_with_paths(None, None, None, &system_path)
+                .expect_err("invalid TOML in existing system_path must return Err");
+        assert!(matches!(invalid_err, OutputConfigError::TomlParse(_)));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

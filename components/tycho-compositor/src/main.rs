@@ -9,7 +9,9 @@ use smithay::input::pointer::CursorImageStatus;
 use tracing::{error, info};
 use tycho_compositor::drm_backend::{run_drm_compositor, DrmBackendConfig};
 use tycho_compositor::layout_bridge::{DEFAULT_OUTPUT_HEIGHT, DEFAULT_OUTPUT_WIDTH};
-use tycho_compositor::output_config::{load_output_profiles_file, OutputProfileConfig};
+use tycho_compositor::output_config::{
+    arrange_outputs, resolve_effective_output_profiles, OutputProfileConfig,
+};
 use tycho_compositor::state::{check_init_headless, init_headless_compositor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,12 +155,9 @@ fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Resu
     let mut bootstrap = init_headless_compositor(args.width, args.height, args.socket.clone())
         .map_err(|err| err.to_string())?;
 
-    if let Some(profile) = output_profiles.first() {
-        bootstrap.state.set_output_display_policy(
-            Some(profile.connector.clone()),
-            profile.vrr,
-            profile.allow_tearing,
-        );
+    if !output_profiles.is_empty() {
+        let resolved = arrange_outputs(output_profiles).map_err(|err| err.to_string())?;
+        bootstrap.state.apply_resolved_outputs(&resolved);
     }
 
     if args.enable_xwayland {
@@ -204,41 +203,48 @@ fn run_headless(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Resu
             .fulfill_pending_screencopies_software(damaged);
         let _ = bootstrap.state.confirm_pending_session_lock();
         let elapsed = bootstrap.state.start_time.elapsed();
-        let output = bootstrap.state.output.clone();
+        let active_outputs = bootstrap.state.active_outputs();
         if bootstrap.state.is_session_locked() {
-            if let Some(lock_surface) = bootstrap.state.active_lock_surface() {
+            for output in &active_outputs {
+                if let Some(lock_surface) = bootstrap.state.lock_surface_for_output(&output.name())
+                {
+                    send_frames_surface_tree(
+                        lock_surface.wl_surface(),
+                        output,
+                        elapsed,
+                        Some(Duration::ZERO),
+                        |_, _| Some(output.clone()),
+                    );
+                }
+            }
+        } else {
+            for output in &active_outputs {
+                for window in bootstrap.state.space.elements() {
+                    window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| {
+                        Some(output.clone())
+                    });
+                }
+                {
+                    let mut layer_map = layer_map_for_output(output);
+                    for layer in layer_map.layers() {
+                        layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| {
+                            Some(output.clone())
+                        });
+                    }
+                    layer_map.cleanup();
+                }
+            }
+        }
+        if let CursorImageStatus::Surface(cursor_surface) = bootstrap.state.cursor_status() {
+            for output in &active_outputs {
                 send_frames_surface_tree(
-                    lock_surface.wl_surface(),
-                    &output,
+                    &cursor_surface,
+                    output,
                     elapsed,
                     Some(Duration::ZERO),
                     |_, _| Some(output.clone()),
                 );
             }
-        } else {
-            for window in bootstrap.state.space.elements() {
-                window.send_frame(&output, elapsed, Some(Duration::ZERO), |_, _| {
-                    Some(output.clone())
-                });
-            }
-            {
-                let mut layer_map = layer_map_for_output(&output);
-                for layer in layer_map.layers() {
-                    layer.send_frame(&output, elapsed, Some(Duration::ZERO), |_, _| {
-                        Some(output.clone())
-                    });
-                }
-                layer_map.cleanup();
-            }
-        }
-        if let CursorImageStatus::Surface(cursor_surface) = bootstrap.state.cursor_status() {
-            send_frames_surface_tree(
-                &cursor_surface,
-                &output,
-                elapsed,
-                Some(Duration::ZERO),
-                |_, _| Some(output.clone()),
-            );
         }
         let _ = bootstrap.state.display_handle.flush_clients();
     }
@@ -293,7 +299,11 @@ fn run_winit(args: &CliArgs, output_profiles: &[OutputProfileConfig]) -> Result<
     let ipc_server = IpcServer::bind(&args.socket).map_err(|err| err.to_string())?;
     let mut state =
         TychoCompositorState::new(display_handle, initial_w, initial_h, Some(ipc_server));
-    if let Some(profile) = output_profiles.first() {
+    let winit_profile = output_profiles
+        .iter()
+        .find(|profile| profile.connector == "tycho-0")
+        .or_else(|| (output_profiles.len() == 1).then(|| &output_profiles[0]));
+    if let Some(profile) = winit_profile {
         state.set_output_display_policy(
             Some(profile.connector.clone()),
             profile.vrr,
@@ -574,19 +584,16 @@ fn main() -> ExitCode {
         }
     };
 
-    let output_profiles = match args.outputs_config.as_deref() {
-        Some(path) => match load_output_profiles_file(path) {
-            Ok(profiles) => profiles,
-            Err(err) => {
-                error!(
-                    path = %path.display(),
-                    error = %err,
-                    "failed to load --outputs-config"
-                );
-                return ExitCode::FAILURE;
-            }
-        },
-        None => Vec::new(),
+    let output_profiles = match resolve_effective_output_profiles(args.outputs_config.as_deref()) {
+        Ok(profiles) => profiles,
+        Err(err) => {
+            error!(
+                path = ?args.outputs_config,
+                error = %err,
+                "failed to load output profiles"
+            );
+            return ExitCode::FAILURE;
+        }
     };
 
     if args.check_init {

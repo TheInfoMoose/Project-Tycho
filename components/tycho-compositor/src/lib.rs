@@ -17,7 +17,8 @@ pub mod xwayland_bridge;
 
 pub use capture::ScreencopyManagerState;
 pub use drm_backend::{
-    run_drm_compositor, select_best_drm_mode, DrmBackendConfig, DrmBackendError, DrmModeCandidate,
+    plan_drm_outputs_for_connectors, run_drm_compositor, select_best_drm_mode, DrmBackendConfig,
+    DrmBackendError, DrmModeCandidate,
 };
 pub use input::{
     load_effective_keybinds, load_keybinds_file, load_keybinds_from_str,
@@ -35,9 +36,10 @@ pub use layout_bridge::{
     DEFAULT_OUTPUT_WIDTH,
 };
 pub use output_config::{
-    arrange_outputs, load_output_profiles_file, load_output_profiles_from_str, CommitDecision,
-    FramePacer, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode, VrrSupportState,
-    MIN_REFRESH_MHZ,
+    arrange_outputs, load_output_profiles_file, load_output_profiles_from_str,
+    resolve_effective_output_profiles, resolve_effective_output_profiles_with_paths,
+    CommitDecision, FramePacer, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode,
+    VrrSupportState, MIN_REFRESH_MHZ, OUTPUTS_CONFIG_ENV, SYSTEM_OUTPUTS_CONFIG_PATH,
 };
 pub use session::SessionLockStatus;
 pub use state::{
