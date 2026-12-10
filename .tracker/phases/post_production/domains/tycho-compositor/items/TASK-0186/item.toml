@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0186"
 type = "task"
 title = "Close Phase 5C review findings: session-lock XdgShellHandler::grab guard & popup keyboard-grab teardown (BUG-0198), non-Meta W/A/S/D keybind fallthrough (BUG-0199), buffered pipelined IPC drain on WouldBlock (BUG-0200), and transient DRM async-flip EBUSY/EACCES classification (BUG-0201)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T02:38:41Z"
+updated_at = "2026-12-10T02:49:49Z"
 source_ref = "STEP 5AA"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 8
 iteration_count = 1
+last_timer_session = "TASK-0186@2026-12-10T02:41:23Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "fd9b75f"
+summary = "STEP 5AA: Close Phase 5C Review Findings (`BUG-0198`, `BUG-0199`, `BUG-0200`, `BUG-0201`) (phased check PASS)"

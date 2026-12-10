@@ -127,7 +127,7 @@ created_at = "2026-12-09T23:48:22Z"
 [[items.tasks]]
 id = "TASK-0186"
 title = "Close Phase 5C review findings: session-lock XdgShellHandler::grab guard & popup keyboard-grab teardown (BUG-0198), non-Meta W/A/S/D keybind fallthrough (BUG-0199), buffered pipelined IPC drain on WouldBlock (BUG-0200), and transient DRM async-flip EBUSY/EACCES classification (BUG-0201)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"
 
