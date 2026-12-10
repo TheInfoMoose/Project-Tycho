@@ -34,18 +34,18 @@
 - **D17:** Set a default PipeWire/WirePlumber idle-suspend timeout (`5s`, `node.pause-on-idle = true`) in base `wireplumber-tycho.conf` for laptop power saving, with an opt-in no-suspend (`0`) gaming/Performance override (`TASK-0175`).
 - **D18:** Run `Carbon` phases (`Phase 5C` and `Phase 5D`) as dedicated whole-phase `Carbon` or standalone `Carbon` sessions (never mixing `Neon` and `Carbon` implementation agents inside the same Orrery phase, since Orrery does not swap implementation agents mid-phase).
 
-**Phase goal (Phase 5C — Compositor Core Usability, Input & DRM/KMS Hardening):** Eliminate all critical/high single-seat compositor and tiler usability defects in `post_production` — 16:9 `6x6` zone presets, directional/cycle focus primitives, `unbond` & `Slid`-only settle alignment (`BUG-0167`, `TASK-0164`, paired `BUG-0018`), physical pointer scrolling + `winit` relative motion + DRM/KMS software cursor tracking & rendering (`BUG-0171`, `BUG-0172`), full tiling-WM keyboard actions + user keybind config parser (`TASK-0165`), `input-config` repeat/XKB/`libinput` runtime wiring (`BUG-0173`), real DRM async pageflip tearing for `wp-tearing-control-v1` (`BUG-0174`), compositor protocol/state gaps (`BUG-0175`), and event-driven `calloop` FD IPC + hoisted z-order recomputation (`TASK-0167`).
+**Phase goal (Phase 5D — Compositor Multi-Output Runtime, DPMS, IME & Output Management):** Close all 4 Phase 5C review findings (`BUG-0198`–`BUG-0201`), upgrade `tycho-compositor` from single-output `"tycho-0"` to full multi-output runtime management with `/etc/tycho/outputs.toml` auto-load and strict per-connector hotplug/disconnect profile semantics (`TASK-0166`, `BUG-0082`), and implement the Wayland DPMS (`zwlr_output_power_management_v1`), IME (`zwp_text_input_v3` + `zwp_input_method_v2`), and output-management (`zwlr_output_manager_v1`) protocols required by `lock-idle`, `input-config`, and `display-wallpaper`.
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5U** | `/boost` | Fix `tycho-tiler` `6x6` `Standard16x9` `ZonePreset::rects_for_profile`, add `focus_direction`/`focus_next` + `unbond`, and restrict `settle_moved` to `Slid` victims (`BUG-0167`, `TASK-0164`) | `components/tycho-tiler/src/{lib,grid,slippery,sticky}.rs` | — |
-| 2 | **STEP 5V** | `/boost` | Wire physical `PointerAxis` scrolling on DRM/KMS & `winit` + relative `PointerMotion` on `winit`, and add DRM/KMS pointer cursor tracking & `GlowRenderer` compositing (`BUG-0171`, `BUG-0172`) | `components/tycho-compositor/src/{shell,state,capture,drm_backend,main}.rs` | — |
-| 3 | **STEP 5W** | `/boost` | Add tiling-WM actions (focus nav, `CloseActive`, `MoveToWorkspace`, `ApplyZonePreset`, slot/media hotkeys), fullscreen tiled-action guards, and `keybinds.toml` parser (`TASK-0165`, `BUG-0018`, `BUG-0167`) | `components/tycho-compositor/src/{lib,layout_bridge,input,ipc,state}.rs` | `STEP 5U`, `STEP 5V` |
-| 4 | **STEP 5X** | `/boost` | Wire `input-config` (`TYCHO_KB_*` repeat info, XKB reload, `libinput` pointer/touchpad config, and `IpcCommand::ReloadInputConfig`) in `tycho-compositor` (`BUG-0173`) | `components/tycho-compositor/src/{lib,input,ipc,state,drm_backend}.rs` | `STEP 5W` |
-| 5 | **STEP 5Y** | `/boost` | Implement real DRM async pageflip path (`PAGE_FLIP_ASYNC` / `PageFlipFlags::ASYNC` with `FramePacer` bypass & sync fallback) for `wp-tearing-control-v1` (`BUG-0174`) | `components/tycho-compositor/src/{output_config,drm_backend}.rs`, `components/tycho-compositor/README.md` | `STEP 5X` |
-| 6 | **STEP 5Z** | `/boost` | Fix compositor protocol/state gaps (stale `floating_drag`, live `EdgeBond` resize, `XdgShellHandler::grab`, headless frames, `import_dmabuf`, XWayland sandbox guard) and replace 62.5 Hz IPC polling with `calloop` FD source + hoisted z-order (`BUG-0175`, `TASK-0167`) | `components/tycho-compositor/src/{ipc,state,shell,capture,xwayland_bridge,drm_backend,main}.rs` | `STEP 5Y` |
+| 1 | **STEP 5AA** | `/boost` | Close Phase 5C review findings: session-lock `XdgShellHandler::grab` guard & popup keyboard-grab teardown (`BUG-0198`), non-Meta `W`/`A`/`S`/`D` keybind fallthrough (`BUG-0199`), buffered pipelined IPC drain on `WouldBlock` (`BUG-0200`), and transient DRM async-flip `EBUSY`/`EACCES` classification (`BUG-0201`) | `components/tycho-compositor/src/shell.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/input.rs`, `components/tycho-compositor/src/ipc.rs`, `components/tycho-compositor/src/drm_backend.rs` | — |
+| 2 | **STEP 5AB** | `/boost` | Add multi-output `ManagedOutput` registry on `TychoCompositorState`, per-output `IpcServer` `GetOutputs`/`SetOutputVrr`/`SetOutputTearing`, multi-output layer-shell routing, and per-output `zwlr_screencopy_manager_v1` & `GlowRenderer` compositing (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/ipc.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/shell.rs`, `components/tycho-compositor/src/capture.rs` | `STEP 5AA` |
+| 3 | **STEP 5AC** | `/boost` | Auto-load `/etc/tycho/outputs.toml` (`resolve_effective_output_profiles`) and upgrade `drm_backend` + `main` to multi-output CRTC/connector scanout honoring `arrange_outputs()`, strict per-connector hotplug matching, and disconnect telemetry clear (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/output_config.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/src/main.rs` | `STEP 5AB` |
+| 4 | **STEP 5AD** | `/boost` | Implement `zwlr_output_power_management_v1` (`OutputPowerManagerState`, exclusive per-output controller semantics, and DRM/KMS CRTC `DrmSurface::clear` DPMS off/restore) (`TASK-0166`) | `components/tycho-compositor/src/output_power.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/drm_backend.rs` | `STEP 5AC` |
+| 5 | **STEP 5AE** | `/boost` | Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME bridge (`TychoImeState`, `PopupKind::InputMethod`, session-lock isolation, and `zwp_virtual_keyboard_v1` IME grab pass-through) (`TASK-0166`) | `components/tycho-compositor/src/ime.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/virtual_input.rs` | `STEP 5AD` |
+| 6 | **STEP 5AF** | `/boost` | Implement `zwlr_output_manager_v1` v4 (`wlr-output-management` head/mode advertisement, `test`/`apply` configuration validation, live DRM/state reconfiguration) and update `tycho-compositor/README.md` (`TASK-0166`) | `components/tycho-compositor/src/wlr_output_management.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/README.md` | `STEP 5AE` |
 
 ### Completed
 
@@ -171,28 +171,14 @@
 | 118 | **[USER] 5R** | `COMPLETED (PARTIAL, 2026-12-09)` | Verified `(cd components/tycho-compositor && cargo test --all-features)` and `(cd components/osd && cargo test --all-features)`; `--check-scripts` blocked on pre-existing `tycho-greeter-verify.sh` race (`BUG-0163`), so final release gate & `v1.0.0-rc1` tag carried to `[USER] 5T` after `STEP 5S` | `packaging/novos-manifest.toml`, `.tracker/` |
 | 119 | **STEP 5S** | `COMPLETED (2026-12-09)` | Fix `BUG-0163`: eliminate `mock_cli_comp` startup/`SIGTERM` PID-recording race in `components/greeter/bin/tycho-greeter-verify.sh` test 5a via atomic PID write and bounded poll loop | `components/greeter/bin/tycho-greeter-verify.sh` |
 | 120 | **[USER] 5T** | `COMPLETED (2026-12-09)` | Cut `v1.0.0-rc1` tag (`aab0a13`) and closed Phase 5B.2 (`BUG-0163`, `FEAT-0006`, `TASK-0003`); subsequent pre-release audit filed 50 confirmed findings (`BUG-0164`–`BUG-0197`, `TASK-0163`–`TASK-0178`) driving Phases 5C–5I toward `v1.0.0-rc2` | `packaging/novos-manifest.toml`, `.tracker/` |
+| 121 | **STEP 5U** | `COMPLETED (2026-12-09)` | Fix `tycho-tiler` `6x6` `Standard16x9` `ZonePreset::rects_for_profile`, add `focus_direction`/`focus_next` + `unbond`, and restrict `settle_moved` to `Slid` victims (`BUG-0167`, `TASK-0164`) | `components/tycho-tiler/src/{lib,grid,slippery,sticky}.rs` |
+| 122 | **STEP 5V** | `COMPLETED (2026-12-09)` | Wire physical `PointerAxis` scrolling on DRM/KMS & `winit` + relative `PointerMotion` on `winit`, and add DRM/KMS pointer cursor tracking & `GlowRenderer` compositing (`BUG-0171`, `BUG-0172`) | `components/tycho-compositor/src/{shell,state,capture,drm_backend,main}.rs` |
+| 123 | **STEP 5W** | `COMPLETED (2026-12-09)` | Add tiling-WM actions (focus nav, `CloseActive`, `MoveToWorkspace`, `ApplyZonePreset`, slot/media hotkeys), fullscreen tiled-action guards, and `keybinds.toml` parser (`TASK-0165`, `BUG-0018`, `BUG-0167`) | `components/tycho-compositor/src/{lib,layout_bridge,input,ipc,state}.rs` |
+| 124 | **STEP 5X** | `COMPLETED (2026-12-09)` | Wire `input-config` (`TYCHO_KB_*` repeat info, XKB reload, `libinput` pointer/touchpad config, and `IpcCommand::ReloadInputConfig`) in `tycho-compositor` (`BUG-0173`) | `components/tycho-compositor/src/{lib,input,ipc,state,drm_backend}.rs` |
+| 125 | **STEP 5Y** | `COMPLETED (2026-12-09)` | Implement real DRM async pageflip path (`PAGE_FLIP_ASYNC` / `PageFlipFlags::ASYNC` with `FramePacer` bypass & sync fallback) for `wp-tearing-control-v1` (`BUG-0174`) | `components/tycho-compositor/src/{output_config,drm_backend}.rs`, `components/tycho-compositor/README.md` |
+| 126 | **STEP 5Z** | `COMPLETED (2026-12-09)` | Fix compositor protocol/state gaps (stale `floating_drag`, live `EdgeBond` resize, `XdgShellHandler::grab`, headless frames, `import_dmabuf`, XWayland sandbox guard) and replace 62.5 Hz IPC polling with `calloop` FD source + hoisted z-order (`BUG-0175`, `TASK-0167`) | `components/tycho-compositor/src/{ipc,layout_bridge,state,shell,capture,xwayland_bridge,drm_backend,main}.rs` |
 
 ### Future phases
-
-- **Phase 5C — Compositor Core Usability, Input & DRM/KMS Hardening (`Carbon` dedicated phase / standalone execution — no mid-phase Orrery agent swap per D18; Nebulous stage: `post_production`):**
-  - **Goal:** Eliminate all critical/high single-seat compositor and tiler usability defects — 16:9 zone presets, focus primitives, physical pointer scroll and DRM cursor visibility, full tiling-WM keyboard actions + keybind config, `input-config` runtime wiring, real DRM async pageflip tearing, compositor protocol/state gaps, and 62.5 Hz IPC idle polling (`BUG-0167`, `TASK-0164`, `BUG-0171`, `BUG-0172`, `TASK-0165`, `BUG-0173`, `BUG-0174`, `BUG-0175`, `TASK-0167`; pairs with backlog `BUG-0018`).
-  - **Done looks like:** `tycho-compositor` renders a live cursor on DRM/KMS, scrolls on physical mice/touchpads, executes full keyboard WM workflows from user-configurable keybinds, applies `input-config` keyboard/libinput settings live, issues real DRM async pageflips when tearing is active, tiles 16:9 zone presets cleanly, and sleeps idle via `calloop` FD IPC without 62.5 Hz wakeups.
-  - **Step titles:**
-    1. Fix `tycho-tiler` `6x6` `Standard16x9` `ZonePreset::rects()` (`BUG-0167`, pairs with `BUG-0018`) and add directional/cycle focus primitives (`focus_direction`, `focus_next`), `unbond`, and `Slid`-only settle alignment (`TASK-0164`)
-    2. Wire physical `PointerAxis` scrolling on DRM/KMS & `winit` + relative `PointerMotion` on `winit` (`BUG-0171`) and implement DRM/KMS pointer cursor tracking & rendering (`BUG-0172`)
-    3. Add core tiling-WM keyboard actions (focus cycle/directional, `send_close` + IPC, move-to-workspace, `ApplyZonePreset`, app/launcher/lock/screenshot/media hotkeys) and user keybind config parser (`TASK-0165`)
-    4. Wire `input-config` (`TYCHO_KB_*` repeat delay/rate, `libinput` `TYCHO_POINTER_*`/`TYCHO_TOUCHPAD_*` device config, and runtime IPC reload) in `tycho-compositor` (`BUG-0173`)
-    5. Implement real DRM async pageflip path for `wp-tearing-control-v1` instead of telemetry-only synchronous flips (`BUG-0174`)
-    6. Fix compositor protocol/state gaps (stale `floating_drag`, `EdgeBond` resize wiring, `XdgShellHandler::grab`, headless frame callbacks, `dmabuf_imported` validation, XWayland sandbox test guard) (`BUG-0175`) and replace 62.5 Hz `IpcServer` polling with a `calloop` FD source + hoisted z-order recomputation (`TASK-0167`)
-
-- **Phase 5D — Compositor Multi-Output Runtime, DPMS, IME & Output Management (`Carbon` dedicated phase / standalone execution — no mid-phase Orrery agent swap per D18; Nebulous stage: `post_production`):**
-  - **Goal:** Upgrade `tycho-compositor` from single-output `"tycho-0"` to full multi-output DRM/runtime management with `/etc/tycho/outputs.toml` auto-load, and implement the DPMS, IME, and output-management Wayland protocols required by `lock-idle`, `input-config`, and `display-wallpaper` (`TASK-0166`; pairs with backlog `BUG-0082`).
-  - **Done looks like:** Multiple physical monitors arrange and hotplug cleanly from auto-loaded `/etc/tycho/outputs.toml`, `zwlr_output_power_management_v1` toggles display power for `lock-idle`, `zwp_text_input_v3` bridges IME clients, and `zwlr_output_manager_v1` exposes runtime output configuration.
-  - **Step titles:**
-    1. Auto-load `/etc/tycho/outputs.toml` and wire multi-output DRM/KMS + `Space` runtime honoring `arrange_outputs()` and per-connector hotplug/disconnect profiles (`TASK-0166`, pairs with `BUG-0082`)
-    2. Implement `zwlr_output_power_management_v1` (DPMS) in `tycho-compositor` (`TASK-0166`)
-    3. Implement `zwp_text_input_v3` (Wayland IME) in `tycho-compositor` (`TASK-0166`)
-    4. Implement `zwlr_output_manager_v1` (`wlr-output-management`) in `tycho-compositor` (`TASK-0166`)
 
 - **Phase 5E — Session Autostart, Slot Parity & Shell Chrome Part 1 (`tui-suite`, `bar`, `launcher`, `session-entry`) (`Neon High` / `Neon Medium`; Nebulous stage: `post_production`):**
   - **Goal:** Fix live wire/autostart/slot failures in `tui-suite`, `bar`, `launcher`, and `session-entry` so a freshly booted session starts all shell & plumbing services, switches workspaces cleanly, launches every default slot, and provides `--dmenu` for `clipboard` (`BUG-0164`, `BUG-0165`, `TASK-0163`, `BUG-0166`, `BUG-0168`, `BUG-0169`, `BUG-0170`, `BUG-0176`, `TASK-0168`; pairs with backlog `BUG-0116`, `BUG-0129`, `BUG-0130`, `BUG-0137`, `BUG-0140`).
@@ -8700,6 +8686,401 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'grab_popup' components/tycho-compositor/src/shell.rs && grep -qE 'fn toggle_floating_clears_stale_floating_drag_and_wasd_resizes_bonded_floating_seam' components/tycho-compositor/src/state.rs && grep -qE 'fn xdg_popup_grab_and_event_driven_ipc_wakeup_without_polling' components/tycho-compositor/src/state.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 5AA: Close Phase 5C Review Findings (`BUG-0198`, `BUG-0199`, `BUG-0200`, `BUG-0201`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AA: Guard `XdgShellHandler::grab` against `ext-session-lock-v1` and dismiss/unset active popup keyboard grabs on lock (`BUG-0198`), stop shadowing non-Meta `W`/`A`/`S`/`D` user keybinds (`BUG-0199`), drain buffered pipelined IPC commands on `WouldBlock` after deferred `ReloadInputConfig` (`BUG-0200`), and preserve DRM async tearing capability across transient `EBUSY` and VT-pause `EACCES`/`EPERM` errors (`BUG-0201`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/shell.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/input.rs
+  - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/session.rs:48-104 (SessionLockHandler lock/unlock/new_surface)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Close all 4 Phase 5C review defects (`BUG-0198`–`BUG-0201`) so background clients cannot hijack lock-screen focus via `xdg_popup.grab`, valid non-Meta `W`/`A`/`S`/`D` user keybinds fire when `wasd_resize_chords = true`, pipelined IPC commands trailing `ReloadInputConfig` never stall or spin the event loop, and transient DRM async-flip `EBUSY`/`EACCES`/`EPERM` errors never permanently disable tearing.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/shell.rs` and `src/state.rs` (`BUG-0198` session-lock popup grab isolation):
+     - In `XdgShellHandler::grab` (`shell.rs:225-262`), return immediately before calling `self.popups.grab_popup` when `self.is_session_locked()` is `true`.
+     - After `self.popups.grab_popup` succeeds, validate **both** keyboard grab serial compatibility (if `self.seat.get_keyboard()` exists and `keyboard.is_grabbed()`, require `keyboard.has_grab(serial) || keyboard.has_grab(prev_serial)`) **and** pointer grab serial compatibility (if `self.seat.get_pointer()` exists and `pointer.is_grabbed()`, require `pointer.has_grab(serial) || pointer.has_grab(prev_serial)`) **before** mutating keyboard focus or installing either `PopupKeyboardGrab` or `PopupPointerGrab`; if either check fails, call `grab.ungrab(PopupUngrabStrategy::All)` and return without altering existing keyboard focus.
+     - In `TychoCompositorState::clear_session_lock_interrupted_state` (`state.rs:766-791`), dismiss all tracked active popups across every mapped window root surface (`self.tile_to_window.values()`) and every mapped layer-shell surface (`layer_map_for_output(&self.output).layers()`, plus any active `self.space.outputs()`) via `PopupManager::popups_for_surface` + `PopupManager::dismiss_popup`, and call `keyboard.unset_grab(self)` on `self.seat.get_keyboard()` before unsetting pointer/touch grabs so pre-existing `PopupKeyboardGrab` instances end cleanly and never block `LockSurface` focus assignment.
+  2. `components/tycho-compositor/src/input.rs` (`BUG-0199` non-Meta `W`/`A`/`S`/`D` fallthrough):
+     - In `InputRouter::handle_key_with_raw` (`input.rs:930-955`), when `self.keybinds.wasd_resize_chords` is `true` and `keysym_to_edge_mod` matches `W`/`A`/`S`/`D`:
+       - On `pressed == true`: only intercept and early-return `InputOutcome { action: None, ipc_event, consumed: true }` when `self.modifiers.logo && !self.modifiers.ctrl && !self.modifiers.alt` (updating `held_edges` and `consumed_edge_keys`). When `!(self.modifiers.logo && !self.modifiers.ctrl && !self.modifiers.alt)`, fall through to `self.active_edge()` and `self.keybinds.lookup(keysym, raw_keysym, self.modifiers)` so configured bindings like `Ctrl+W`, `Alt+D`, `Meta+Ctrl+S`, and `Meta+Alt+A` execute normally.
+       - On `pressed == false`: retain existing `held_edges` / `consumed_edge_keys` cleanup, returning early only when `was_consumed || self.held_edges.len() < prev_len` (or returning `consumed: false` on key release since key releases do not trigger `keybinds.lookup`).
+  3. `components/tycho-compositor/src/ipc.rs` (`BUG-0200` buffered pipelined IPC drain):
+     - In `IpcServer::poll_once_inner` (`ipc.rs:507-583`), drain complete `\n`-delimited lines already buffered in `client.buf` **before** (or outside the `Ok(n)` arm of) `client.stream.read(&mut chunk)`, respecting `MAX_IPC_LINE_BYTES`, `promote_subscriber`, and `deferred_reload` break conditions, so trailing commands pipelined in the same write after `IpcCommand::ReloadInputConfig` are parsed and answered on the next poll even when `client.stream.read()` returns `ErrorKind::WouldBlock`, leaving `client.buf` empty and `has_active_clients() == false`.
+  4. `components/tycho-compositor/src/drm_backend.rs` (`BUG-0201` transient async-flip error classification):
+     - Extend `FlipSubmitter` (`is_async_transient_busy(&self, err: &Self::Error) -> bool` with default `false`, or equivalent classification method) and `DrmFlipSubmitter` / `AsyncFlipBufferLifecycle::submit_next_buffer`:
+       - `is_device_inactive`: return `true` for both `SubmitIoOrDrmError::SyncDrm(DrmError::DeviceInactive)` and `SubmitIoOrDrmError::AsyncIo(io_err)` when `io_err.kind() == std::io::ErrorKind::PermissionDenied` or `io_err.raw_os_error()` is `Some(13)` (`EACCES`) or `Some(1)` (`EPERM`), preserving `self.next_fb = Some(slot)` and returning `Err(FlipSubmitError::DeviceInactive)` without latching `async_flip_rejected_for_config`.
+       - `is_async_transient_busy`: return `true` for `SubmitIoOrDrmError::AsyncIo(io_err)` when `io_err.raw_os_error() == Some(16)` (`EBUSY`); in `AsyncFlipBufferLifecycle::submit_next_buffer`, fall back to `submitter.submit_sync(&slot)` for that frame **without** calling `on_async_rejected`, **without** setting `self.async_flip_rejected_for_config = true`, and returning `FlipSubmissionOutcome { mode_used: FlipMode::Sync, fell_back_to_sync: false }` so `effective_tearing_supported()` and `OutputInfo.tearing_supported` remain `true` on subsequent frames.
+       - Permanent capability/config errors (`EINVAL`, `EOPNOTSUPP`/`ENOTSUP`, `ENOSYS`, `ErrorKind::Unsupported`, etc.): continue calling `on_async_rejected`, latching `self.async_flip_rejected_for_config = true`, falling back to `submit_sync(&slot)`, and returning `fell_back_to_sync: true`.
+
+Must still work:
+  - Normal unlocked `xdg_popup.grab` dismissal, `Meta + W/A/S/D + Arrow` edge resize chords and orphan-release suppression, single-command and pipelined IPC framing, and permanent async-flip driver rejection fallback.
+
+Drops: none
+
+Tests:
+  - `xdg_popup_grab_rejected_while_locked_and_existing_popup_grab_cleared_on_lock`: in `state.rs`, have an unlocked client map a toplevel and take an `xdg_popup.grab` (verifying keyboard grab is active), then lock via `ext-session-lock-v1` with a `LockSurface` -> active popup is dismissed (`popup_done`), `keyboard.is_grabbed()` becomes `false`, and `LockSurface` receives keyboard focus; while locked, have the background client create a new `xdg_popup` and request `grab` -> grab is ignored and `LockSurface` retains keyboard focus and key events.
+  - `non_meta_wasd_keybinds_fire_when_wasd_resize_chords_enabled`: in `input.rs`, overlay `"Ctrl+W" = "close_active"` and `"Alt+D" = "toggle_floating"` with `wasd_resize_chords = true` -> pressing `Ctrl+W` emits `Some(CompositorAction::CloseActive)` (`consumed: true`), pressing `Alt+D` emits `Some(CompositorAction::ToggleFloating)`, while `Meta+W` + `Right` continues emitting `CompositorAction::ResizeEdge(Edge::Top, Direction::Right)`.
+  - `pipelined_command_after_deferred_reload_drains_on_would_block`: in `ipc.rs`, send `"{\"version\":1,\"command\":{\"ReloadInputConfig\":{\"path\":null}}}\n{\"version\":1,\"command\":\"Ping\"}\n"` in a single socket write, call `poll_once_deferred_reload` + `complete_deferred_response`, then call `poll_once_deferred_reload` again with zero additional client writes -> client receives both `Ack` and `Pong` in order and `server.has_active_clients()` returns `false`.
+  - `async_flip_transient_ebusy_and_eacces_do_not_latch_tearing_off`: in `drm_backend.rs`, verify `submit_next_buffer` on `EBUSY` (`raw_os_error 16`) retries `submit_sync` for that frame with `fell_back_to_sync == false` and succeeds with `FlipMode::Async` on the next frame, `EACCES` (`13`) returns `FlipSubmitError::DeviceInactive` preserving `next_fb` and `effective_tearing_supported() == true`, and `EINVAL` (`22`) latches `async_flip_rejected_for_config == true` (`fell_back_to_sync == true`).
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'fn xdg_popup_grab_rejected_while_locked_and_existing_popup_grab_cleared_on_lock' components/tycho-compositor/src/state.rs && grep -qE 'fn non_meta_wasd_keybinds_fire_when_wasd_resize_chords_enabled' components/tycho-compositor/src/input.rs && grep -qE 'fn pipelined_command_after_deferred_reload_drains_on_would_block' components/tycho-compositor/src/ipc.rs && grep -qE 'fn async_flip_transient_ebusy_and_eacces_do_not_latch_tearing_off' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AB: Add Multi-Output Compositor State, Layer-Shell, IPC & Screencopy Registry (`TASK-0166`, `BUG-0082`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AB: Upgrade `TychoCompositorState`, `IpcServer`, `shell`, and `capture` from single-output `"tycho-0"` assumptions to an ordered multi-output `ManagedOutput` registry with per-output `wl_output` globals, layer-shell routing, pointer layout clamping, IPC `GetOutputs`/`SetOutputVrr`/`SetOutputTearing`, and per-output `zwlr_screencopy_manager_v1` & `GlowRenderer` compositing (`TASK-0166`, `BUG-0082`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/ipc.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/shell.rs
+  - components/tycho-compositor/src/capture.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_config.rs:36-65 (OutputProfileConfig, ResolvedOutput)
+  - components/tycho-compositor/src/session.rs:68-104 (SessionLockHandler::new_surface per-output lock_surfaces)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'fn xdg_popup_grab_rejected_while_locked_and_existing_popup_grab_cleared_on_lock' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Enable `TychoCompositorState` to host 0, 1, or N arranged `Output`s simultaneously in global logical `Space` coordinates with accurate per-output IPC telemetry/policy control, secondary-output `zwlr_layer_shell_v1` lifecycle, multi-monitor pointer movement, and per-output `zwlr_screencopy_manager_v1` + `GlowRenderer` rendering while keeping all single-output callers backward-compatible.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/ipc.rs` (multi-output `IpcServer` table):
+     - Add `pub fn sync_outputs_snapshot(&mut self, outputs: Vec<OutputInfo>)` on `IpcServer` plus per-output pending policy updates `take_pending_output_policy_updates(&mut self) -> Vec<(String, VrrMode, bool)>`.
+     - When `sync_outputs_snapshot` has been called:
+       - `IpcCommand::GetOutputs` returns the synced `Vec<OutputInfo>` verbatim (including an empty `Vec` when all outputs are disconnected).
+       - `IpcCommand::SetOutputVrr { output, mode }` and `IpcCommand::SetOutputTearing { output, allow_tearing }` resolve `output: None` or `Some("primary")` to the first active output in `outputs`, and `Some(name)` to the matching entry `o.name == name` (returning `IpcResponse::Error { code: "output_not_found", ... }` when `outputs` is empty or no entry matches), updating that entry's `vrr_mode` / `allow_tearing`, recording a pending policy update for `TychoCompositorState::poll_ipc`, syncing `self.output_display` when the primary output changed, and emitting `IpcEvent::OutputsChanged` on change.
+     - When `sync_outputs_snapshot` has **not** been called (standalone `IpcServer` unit tests), preserve existing 1-output synthesis from `workspaces` + `self.output_display` unchanged.
+  2. `components/tycho-compositor/src/state.rs` (`ManagedOutput` registry & multi-output layout/focus/pointer):
+     - Track an ordered list of active managed outputs on `TychoCompositorState` (initialized in `TychoCompositorState::new` with the single `"tycho-0"` output and its `GlobalId`), keeping `pub output: Output`, `pub damage_tracker: OutputDamageTracker`, and `output_display` synchronized with the primary (first active) output.
+     - Expose `pub fn apply_resolved_outputs(&mut self, resolved: &[ResolvedOutput])`:
+       - Reuses existing `Output` + `GlobalId` for connectors already active (preserving client `wl_output` bindings), updating `OutputMode` (`physical_px`, `refresh_mhz`), `Scale::Fractional(scale)`, logical origin `(logical_rect.x, logical_rect.y)`, `self.space.map_output(&output, (x, y))`, `OutputDamageTracker::from_output(&output)`, and `vrr_mode` / `allow_tearing`.
+       - Creates new `Output` + `create_global::<Self>(&self.display_handle)` + `space.map_output` for newly connected outputs.
+       - Unmaps removed outputs from `self.space`, destroys their `wl_output` global via `self.display_handle.remove_global::<Self>(global_id)`, and removes any matching `self.lock_surfaces` entry.
+       - When `resolved` is non-empty: syncs primary output (`resolved[0]`) to `self.output`, `self.damage_tracker`, `self.output_display`, and `self.workspaces.set_output_dimensions(primary.logical_rect.width, primary.logical_rect.height)`; arranges layer surfaces across all active outputs; reconfigures any live `lock_surfaces` to their respective output's logical size; refreshes fractional scales and XWayland scale; syncs `IpcServer::sync_outputs_snapshot`; requests redraw; and broadcasts `IpcEvent::OutputsChanged` when the observable `Vec<OutputInfo>` changed.
+       - When `resolved` is empty (all physical outputs disconnected, `BUG-0082`): unmaps/removes active output globals, resets `self.output_display` hardware telemetry (`vrr_support = VrrSupportState::NotSupported`, `vrr_enabled = false`, `tearing_supported = false`, `tearing_active = false`), syncs `Vec::new()` via `IpcServer::sync_outputs_snapshot`, and broadcasts `IpcEvent::OutputsChanged` when changed.
+     - Expose `pub fn active_outputs(&self) -> Vec<Output>`, `pub fn output_logical_rect(&self, name: &str) -> Option<PixelRect>`, `pub fn output_display_state_for(&self, name: &str) -> Option<&OutputDisplayState>`, `pub fn set_named_output_display_policy(&mut self, name: &str, vrr_mode: VrrMode, allow_tearing: bool) -> bool`, `pub fn update_named_output_hardware_caps(&mut self, name: &str, vrr_support: VrrSupportState, vrr_enabled: bool, tearing_supported: bool)`, `pub fn lock_surface_for_output(&self, name: &str) -> Option<&LockSurface>`, and `pub fn damage_tracker_for_output_mut(&mut self, name: &str) -> Option<&mut OutputDamageTracker>` (keeping existing single-output `resize_output`, `set_output_display_policy`, `update_output_hardware_caps`, and `active_lock_surface` updating/reading the primary output and syncing `IpcServer`).
+     - In `poll_ipc`, apply per-output policy updates from `ipc.take_pending_output_policy_updates()` across all matching managed outputs and recalculate per-output `tearing_active` before syncing `IpcServer::sync_outputs_snapshot`.
+     - Update `arrange_layers_and_collect_commits(&mut self, output: &Output)` so it always arranges `layer_map_for_output(output)` and updates that managed output's `usable_area` (offset by the output's logical origin `(logical_rect.x + zone.loc.x, logical_rect.y + zone.loc.y, usable_w, usable_h)`), while mutating `self.workspaces.set_usable_area(...)` **only** when `output.name() == self.output.name()`.
+     - Update `exclusive_layer_surface`, `refresh_keyboard_focus` (`on_demand_layer_focus` check), `layer_surface_under_in_layers`, `surface_under` (including per-output `LockSurface` hit-testing at `pos - out_origin`), and `sync_all_fractional_scales` to iterate all active managed outputs using each output's logical origin and fractional scale.
+     - Update `handle_pointer_motion_delta` so relative motion `(x + dx, y + dy)` can cross seamlessly between any active `ManagedOutput.logical_rect` regions (keeping `(next_x, next_y)` unchanged when inside any active output's `logical_rect`, otherwise clamping to the nearest point within the active outputs' logical rects, falling back to `(0..output_w, 0..output_h)` when no managed outputs are active).
+  3. `components/tycho-compositor/src/shell.rs` (secondary-output `zwlr_layer_shell_v1` lifecycle):
+     - In `CompositorHandler::commit` and `WlrLayerShellHandler::layer_destroyed`, locate the target output by searching `layer_map_for_output(out)` across `self.active_outputs()` (falling back to `self.output.clone()`) so layer surfaces bound to secondary `wl_output`s receive initial `send_configure()`, arrange their target output without clobbering primary `workspaces` usable area, and unmap cleanly on destroy.
+  4. `components/tycho-compositor/src/capture.rs` (multi-output screencopy & Glow rendering):
+     - Update `start_capture_frame`, `fulfill_pending_screencopies_software_impl`, and `fulfill_pending_screencopies_glow_impl` so `zwlr_screencopy_manager_v1` accepts any live `wl_output` in `state.active_outputs()`, computes `CaptureGeometry` from that output's physical mode, fractional scale, and logical dimensions, and composites window/layer/popup/lock/cursor elements relative to that output's logical origin `(out_x, out_y)`.
+     - Add `pub fn render_named_output_or_lock_glow` (under `#[cfg(any(feature = "winit-backend", feature = "drm-kms"))]`, with `render_output_or_lock_glow` delegating to `&state.output.name()`) rendering the named output's `LockSurface` (or solid black blackout when locked without a surface on that output) or `smithay::desktop::space::render_output` with output-local cursor coordinates `(px - out_x, py - out_y)` and that output's `OutputDamageTracker`.
+
+Must still work:
+  - Single-output `TychoCompositorState::new`, `resize_output`, `set_output_display_policy`, `update_output_hardware_caps`, `render_output_or_lock_glow`, and all existing IPC, layer-shell, session-lock, and screencopy tests.
+
+Drops: none
+
+Tests:
+  - `multi_output_registry_ipc_layer_shell_pointer_and_disconnect_clear`: configure two outputs via `arrange_outputs` + `state.apply_resolved_outputs` (`DP-1` `2560x1440@1.0` at `(0, 0)` with `VrrMode::FullscreenOnly` and `HDMI-A-1` `1920x1080@1.0` at `(2560, 0)` with `VrrMode::Off`) -> `GetOutputs` returns both `OutputInfo` entries, `SetOutputTearing { output: Some("HDMI-A-1"), allow_tearing: true }` updates only `HDMI-A-1`, `handle_pointer_motion_delta((3000.0, 500.0), 1)` moves pointer onto `HDMI-A-1` without clamping at `2560`, a `zwlr_layer_shell_v1` bar on `HDMI-A-1` receives `configure` without shrinking `DP-1`'s `workspaces.usable_area()`, and `apply_resolved_outputs(&[])` removes `wl_output` globals, clears hardware VRR/tearing telemetry, and makes `GetOutputs` return `[]`.
+  - `screencopy_captures_secondary_output_region_in_local_coordinates`: map two outputs (`DP-1` at `(0, 0)` and `HDMI-A-1` at `(1920, 0)`) and place a solid-color SHM window or layer surface on `HDMI-A-1`, then bind `HDMI-A-1`'s `wl_output` and capture via `zwlr_screencopy_manager_v1` -> capture succeeds with `HDMI-A-1`'s physical dimensions and pixels rather than `failed()`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub fn apply_resolved_outputs' components/tycho-compositor/src/state.rs && grep -qE 'pub fn sync_outputs_snapshot' components/tycho-compositor/src/ipc.rs && grep -qE 'pub fn render_named_output_or_lock_glow' components/tycho-compositor/src/capture.rs && grep -qE 'fn multi_output_registry_ipc_layer_shell_pointer_and_disconnect_clear' components/tycho-compositor/src/state.rs && grep -qE 'fn screencopy_captures_secondary_output_region_in_local_coordinates' components/tycho-compositor/src/capture.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AC: Auto-Load `/etc/tycho/outputs.toml` & Wire Multi-Output DRM/KMS + CLI Runtime (`TASK-0166`, `BUG-0082`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AC: Auto-load `/etc/tycho/outputs.toml` (with `$TYCHO_OUTPUT_PROFILES_FILE` and `${XDG_CONFIG_HOME:-~/.config}/tycho/outputs.toml` precedence) when `--outputs-config` is omitted, and upgrade `drm_backend` + `main` to multi-connector DRM/KMS scanout honoring `arrange_outputs()`, strict per-connector hotplug matching, and all-disconnect telemetry reset (`TASK-0166`, `BUG-0082`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/output_config.rs
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/src/main.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:693-770 (apply_resolved_outputs, active_outputs, update_named_output_hardware_caps)
+  - components/tycho-compositor/src/capture.rs:970-1040 (render_named_output_or_lock_glow)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn apply_resolved_outputs' components/tycho-compositor/src/state.rs
+
+[MUTATION_SPEC]
+Goal: Make `tycho-compositor` automatically load `/etc/tycho/outputs.toml` (and user overrides) without requiring `--outputs-config`, drive all connected physical DRM/KMS monitors simultaneously at their arranged logical positions, match VRR/tearing profiles strictly by connector name across hotplugs without `.first()` leakage, and clear stale telemetry when all monitors disconnect (`TASK-0166`, `BUG-0082`).
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/output_config.rs` and `src/lib.rs` (`outputs.toml` auto-load precedence):
+     - Define and re-export `pub const SYSTEM_OUTPUTS_CONFIG_PATH: &str = "/etc/tycho/outputs.toml";`, `pub const OUTPUTS_CONFIG_ENV: &str = "TYCHO_OUTPUT_PROFILES_FILE";`, `pub fn resolve_effective_output_profiles(explicit_path: Option<&Path>) -> Result<Vec<OutputProfileConfig>, OutputConfigError>`, and deterministic path-injected helper `pub fn resolve_effective_output_profiles_with_paths(explicit_path: Option<&Path>, env_path: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<Vec<OutputProfileConfig>, OutputConfigError>`:
+       - When `explicit_path` (`--outputs-config <PATH>`) is `Some(path)`, load via `load_output_profiles_file(path)` (missing or invalid file returns `Err`).
+       - When `explicit_path` is `None`, check in order: (1) `env_path` (`$TYCHO_OUTPUT_PROFILES_FILE` when set and non-empty) if that file exists on disk; (2) `user_path` (`${XDG_CONFIG_HOME:-$HOME/.config}/tycho/outputs.toml`) if that file exists on disk; (3) `system_path` (`/etc/tycho/outputs.toml`) if that file exists on disk; (4) otherwise return `Ok(Vec::new())`. Any candidate file that exists on disk but fails TOML parsing or `arrange_outputs` validation returns `Err(...)`.
+  2. `components/tycho-compositor/src/main.rs` (CLI auto-load & multi-output headless frame loop):
+     - Replace `None => Vec::new()` in `main()` (`main.rs:577-590`) with `resolve_effective_output_profiles(args.outputs_config.as_deref())`, logging parse/IO failures and returning `ExitCode::FAILURE`.
+     - In `run_headless`: when `!output_profiles.is_empty()`, arrange via `arrange_outputs(output_profiles)` and call `bootstrap.state.apply_resolved_outputs(&resolved)`; dispatch `send_frame` / `send_frames_surface_tree` and `layer_map_for_output(&out).cleanup()` across every output in `bootstrap.state.active_outputs()`.
+     - In `run_winit`: apply a matching `"tycho-0"` profile (or single-entry profile when `output_profiles.len() == 1`) without misapplying a multi-monitor hardware connector stanza to the nested window.
+  3. `components/tycho-compositor/src/drm_backend.rs` (multi-output DRM/KMS runtime & `BUG-0082` hotplug/disconnect rules):
+     - Extract a pure, unit-testable connector-planning helper `pub fn plan_drm_outputs_for_connectors(connected: &[(String, Vec<DrmModeCandidate>)], profiles: &[OutputProfileConfig]) -> Result<Vec<(ResolvedOutput, DrmModeCandidate)>, OutputConfigError>` (and re-export or keep accessible to `drm_backend` + tests):
+       - Matches each connected connector **strictly by `profile.connector == connector_name`** (`BUG-0082` — unlisted connectors **never** inherit `profiles.first()`!).
+       - For a listed connector: selects the best hardware mode matching `(Some(profile.physical_px), Some(profile.refresh_mhz))` via `select_drm_mode_index`, keeping the profile's `scale`, `position`, `vrr`, and `allow_tearing`, and setting `physical_px = chosen_candidate.size_px` and `refresh_mhz = chosen_candidate.refresh_mhz`.
+       - For an unlisted connected connector: selects its preferred hardware mode via `select_drm_mode_index(&candidates, None, None)` with `scale = 1.0`, `position = None`, `vrr = VrrMode::Off`, and `allow_tearing = false`.
+       - Arranges all connected connectors via `arrange_outputs` (if an unlisted connector or mode substitution causes an overlap error with an explicit `position`, retry `arrange_outputs` with `position = None` auto-placement so hotplugging an unknown monitor never aborts the running compositor).
+     - Upgrade `DrmRuntime` from `scanout: Option<ActiveScanout>` to multi-output `scanouts: Vec<ActiveScanout>` (each owning its own per-CRTC `DrmScanoutTracker`, `connector`, `connector_name`, `crtc`, `drm_mode`, `gbm_surface`, `buffer_state`, `vrr_support`, `last_attempted_vrr`) and retain `output_profiles: Vec<OutputProfileConfig>` on `DrmRuntime`.
+     - Enumerate all connected DRM connectors with non-empty modes, assigning distinct non-conflicting CRTCs (`busy_crtcs` accumulating each assigned `crtc::Handle` in pass order).
+     - Across hotplugs (`reconfigure_scanout`), preserve existing live `ActiveScanout`s (and any runtime IPC `vrr_mode`/`allow_tearing` overrides) for connectors whose `(connector, crtc, drm_mode)` are unchanged, allocate `ActiveScanout`s and apply matching `OutputProfileConfig` (`Off`/`false` when unlisted) for newly connected or mode-changed connectors, drop disconnected `ActiveScanout`s, and sync `bootstrap.state.apply_resolved_outputs(&resolved)` (calling `apply_resolved_outputs(&[])` when zero connectors remain connected so stale VRR/tearing telemetry clears per `BUG-0082`).
+     - Route `DrmEvent::VBlank(vblank_crtc)` to the matching `ActiveScanout` by `crtc`, run `sync_vrr_and_tearing` (`update_named_output_hardware_caps`) and `render_named_output_or_lock_glow` + `queue_buffer_with_tearing` + per-output frame callbacks independently per active scanout, clean up `layer_map_for_output` across all `active_outputs()`, and scale `PointerMotionAbsolute` / `TouchDown` / `TouchMotion` across the multi-output logical bounding box.
+
+Must still work:
+  - Explicit `--outputs-config <PATH>` error handling on missing/invalid files, `--check-init` headless smoke check without `/etc/tycho/outputs.toml`, single-monitor DRM/KMS VRR + async pageflip tearing, and VT switch `PauseSession`/`ActivateSession` recovery across all active scanouts.
+
+Drops: none
+
+Tests:
+  - `resolve_effective_output_profiles_precedence_and_missing_system_fallback`: in `output_config.rs`, verify `resolve_effective_output_profiles_with_paths` returns `Ok(vec![])` when no files exist, loads `system_path` when only system exists, prefers `user_path` over `system_path`, prefers `env_path` over `user_path` when `env_path` exists (and falls through to `user_path` when `env_path` does not exist), prefers `explicit_path` over all others (returning `Err` when `explicit_path` is missing), and returns `Err` when an existing `system_path` contains invalid TOML.
+  - `plan_drm_outputs_matches_strictly_by_connector_and_defaults_unlisted_to_off`: in `drm_backend.rs`, configure `profiles` with only `DP-1` (`5120x1440@120000`, `vrr = FullscreenOnly`, `allow_tearing = true`), then plan for connected `[("HDMI-A-1", 1920x1080@60000)]` -> `HDMI-A-1` resolves with `vrr == VrrMode::Off` and `allow_tearing == false` (never inheriting `DP-1`'s profile); then plan for `[("DP-1", 5120x1440@120000), ("HDMI-A-1", 1920x1080@60000)]` -> `DP-1` at `(0, 0)` gets `FullscreenOnly`/`true`, `HDMI-A-1` auto-places non-overlapping at `(5120, 0)` with `Off`/`false`; then plan for `[]` -> empty resolved slice.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub fn resolve_effective_output_profiles' components/tycho-compositor/src/output_config.rs && grep -qE 'pub fn plan_drm_outputs_for_connectors' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn resolve_effective_output_profiles_precedence_and_missing_system_fallback' components/tycho-compositor/src/output_config.rs && grep -qE 'fn plan_drm_outputs_matches_strictly_by_connector_and_defaults_unlisted_to_off' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AD: Implement `zwlr_output_power_management_v1` (DPMS) in `tycho-compositor` (`TASK-0166`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AD: Implement `zwlr_output_power_management_v1` (`OutputPowerManagerState` and `OutputPowerMode`) in `tycho-compositor` and wire physical DRM/KMS CRTC DPMS blanking (`DrmSurface::clear`) and synchronous restore for `lock-idle` (`wlopm`) (`TASK-0166`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/output_power.rs (NEW)
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/lock-idle/bin/tycho-idle-daemon:190-200 (wlopm --off / --on DPMS hook contract)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/lock-idle/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn resolve_effective_output_profiles' components/tycho-compositor/src/output_config.rs
+
+[MUTATION_SPEC]
+Goal: Expose `zwlr_output_power_manager_v1` (v1) so `wlopm` and `lock-idle` can query and toggle per-output display power (`On` / `Off`) both unlocked and while `ext-session-lock-v1` is locked, powering down physical DRM/KMS CRTCs when `Off` and restoring scanout cleanly when `On`.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/output_power.rs` `(NEW)` and `src/lib.rs`:
+     - Export `#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)] pub enum OutputPowerMode { #[default] On, Off }` and `pub struct OutputPowerManagerState` registering the `zwlr_output_power_manager_v1` global (version `1`) via `wayland_protocols_wlr::output_power_management::v1::server::{zwlr_output_power_manager_v1, zwlr_output_power_v1}`.
+     - On `zwlr_output_power_manager_v1::Request::GetOutputPower { id, output }`:
+       - Resolve `Output::from_resource(&output)` against active managed outputs on `TychoCompositorState`.
+       - If the `wl_output` does not match an active managed output, **or** another live `ZwlrOutputPowerV1` resource currently holds exclusive control for that output name, initialize `id` as inert and immediately send `zwlr_output_power_v1::Event::Failed` without disturbing the active controller or power state.
+       - Otherwise register `id` as the exclusive controller for that output name and immediately send `zwlr_output_power_v1::Event::Mode { mode }` reflecting the output's current `OutputPowerMode` (`Mode::On` or `Mode::Off`).
+     - On `zwlr_output_power_v1::Request::SetMode { mode }`:
+       - If `mode` is `WEnum::Unknown(_)`, post protocol error `zwlr_output_power_v1::Error::InvalidMode` on the resource and return.
+       - Allow `SetMode` both unlocked and while `ext-session-lock-v1` is locked (`tycho-idle-daemon` runs `wlopm --off *` after `tycho-lock` locks the session and `wlopm --on *` on resume while locked; power toggling never unlocks or reveals desktop content).
+       - If the resource is inert or its target output is no longer active, ignore safely (or emit `Event::Failed` once if newly orphaned). Otherwise update the output's `OutputPowerMode` on `TychoCompositorState`, send `zwlr_output_power_v1::Event::Mode { mode }` when the mode changes (or confirm current mode), and call `state.request_redraw()` when transitioning to `OutputPowerMode::On`.
+     - On `zwlr_output_power_v1::Request::Destroy` or client disconnect (`Dispatch::destroyed`): release exclusive controller ownership for that output **without** reverting the output's `OutputPowerMode` (so one-shot CLI tools like `wlopm --off *` leave the display powered off after exiting until `wlopm --on *` connects).
+  2. `components/tycho-compositor/src/state.rs`:
+     - Store `pub output_power_state: OutputPowerManagerState` on `TychoCompositorState` and track `power_mode: OutputPowerMode` per `ManagedOutput` (defaulting to `OutputPowerMode::On` when a connector is newly added).
+     - Expose `pub fn output_power_mode(&self, name: &str) -> Option<OutputPowerMode>` and `pub fn set_output_power_mode(&mut self, name: &str, mode: OutputPowerMode) -> bool`.
+     - When `apply_resolved_outputs` removes a disconnected output, notify `self.output_power_state` so any live `ZwlrOutputPowerV1` bound to that output immediately receives `zwlr_output_power_v1::Event::Failed` and becomes inert.
+  3. `components/tycho-compositor/src/drm_backend.rs`:
+     - Track `applied_power_mode: OutputPowerMode` (and `needs_dpms_restore_commit: bool`) per `ActiveScanout`.
+     - When an active scanout's target `output_power_mode` transitions to `OutputPowerMode::Off`: call `scanout.gbm_surface.surface().clear()` (disabling CRTC `ACTIVE` / legacy `DPMS`), reset pending flip tracking for that scanout, mark `needs_dpms_restore_commit = true`, and skip rendering/queuing page-flips on that scanout while `OutputPowerMode::Off`.
+     - When an active scanout's target `output_power_mode` transitions back to `OutputPowerMode::On`: force the first frame on that scanout to submit synchronously (`FlipMode::Sync` -> `DrmSurface::commit`) even if tearing is eligible so atomic KMS restores `ACTIVE = true` + plane properties cleanly before resuming normal sync/async page-flips, and request an immediate redraw.
+
+Must still work:
+  - `ext-session-lock-v1` blackout isolation across DPMS `Off -> On` transitions while locked, multi-output `apply_resolved_outputs`, and DRM VBlank/tearing state machines.
+
+Drops: none
+
+Tests:
+  - `wlr_output_power_management_toggles_per_output_enforces_exclusivity_and_disconnect_failed`: connect two Wayland clients to a 2-output headless compositor (`DP-1` and `HDMI-A-1`); Client A creates `zwlr_output_power_v1` for `DP-1` -> receives initial `Mode::On`, sends `set_mode(Mode::Off)` -> receives `Mode::Off` and `state.output_power_mode("DP-1") == Some(OutputPowerMode::Off)` while `HDMI-A-1` stays `On`; while Client A holds `DP-1`, Client B requests `get_output_power` on `DP-1` -> Client B immediately receives `Event::Failed` and its `set_mode(Mode::On)` does not alter `DP-1`; Client A destroys its `zwlr_output_power_v1` (verify `DP-1` stays `OutputPowerMode::Off` across one-shot client exit), Client B re-acquires `DP-1`, verifies initial `Mode::Off`, works while `ext-session-lock-v1` is locked to set `Mode::On`, and removing `DP-1` via `apply_resolved_outputs` emits `Event::Failed` to Client B.
+  - `wlr_output_power_invalid_mode_posts_protocol_error`: send raw `zwlr_output_power_v1.set_mode` with invalid discriminant `99` -> server posts `zwlr_output_power_v1::Error::InvalidMode`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub struct OutputPowerManagerState' components/tycho-compositor/src/output_power.rs && grep -qE 'pub enum OutputPowerMode' components/tycho-compositor/src/output_power.rs && grep -qE 'fn wlr_output_power_management_toggles_per_output_enforces_exclusivity_and_disconnect_failed' components/tycho-compositor/src/output_power.rs && grep -qE 'fn wlr_output_power_invalid_mode_posts_protocol_error' components/tycho-compositor/src/output_power.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AE: Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME Bridge (`TASK-0166`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AE: Implement `zwp_text_input_v3` and `zwp_input_method_v2` (`TychoImeState`, `InputMethodHandler` candidate popups, session-lock IME isolation, and `zwp_virtual_keyboard_v1` IME keyboard-grab pass-through) in `tycho-compositor` for `fcitx5` and GTK 4 / Wayland text clients (`TASK-0166`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/ime.rs (NEW)
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/virtual_input.rs
+READ_ONLY_REFS:
+  - components/input-config/bin/tycho-input-apply:318-355 (fcitx5 -d native Wayland zwp_text_input_v3 contract)
+  - components/tycho-compositor/src/capture.rs:520-532 (PopupManager::popups_for_surface compositing)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/input-config/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub struct OutputPowerManagerState' components/tycho-compositor/src/output_power.rs
+
+[MUTATION_SPEC]
+Goal: Advertise `zwp_text_input_manager_v3` and `zwp_input_method_manager_v2` so native Wayland IME daemons (`fcitx5`) and applications (GTK 4, terminals, launchers) exchange preedit/commit text, candidate popup surfaces, keyboard grabs, and virtual-keyboard pass-through keys without infinite grab loops or `ext-session-lock-v1` leaks.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/ime.rs` `(NEW)` and `src/lib.rs`:
+     - Export `pub struct TychoImeState` owning Smithay's `TextInputManagerState` (`zwp_text_input_manager_v3` v1) and `InputMethodManagerState` (`zwp_input_method_manager_v2` v1), plus `active_ime_client_id: Option<ClientId>`.
+     - Delegate `ZwpTextInputManagerV3` / `ZwpTextInputV3` via `delegate_text_input_manager!(TychoCompositorState)` and delegate `ZwpInputMethodManagerV2`, `ZwpInputMethodKeyboardGrabV2`, and `ZwpInputPopupSurfaceV2` to `InputMethodManagerState`.
+     - Implement a session-lock-guarded `Dispatch<ZwpInputMethodV2, InputMethodUserData<Self>> for TychoCompositorState` (and `Dispatch<ZwpInputMethodManagerV2, ()>` tracking `active_ime_client_id` on `GetInputMethod` and clearing it in `ZwpInputMethodV2::destroyed`):
+       - While `state.is_session_locked()` is `true`:
+         - Drop `CommitString`, `SetPreeditString`, `DeleteSurroundingText`, and `Commit` without forwarding to `TextInputHandle`.
+         - For `GrabKeyboard { keyboard }` (which carries a `New<ZwpInputMethodKeyboardGrabV2>` requiring `DataInit::init`): delegate to `<InputMethodManagerState as Dispatch<ZwpInputMethodV2, InputMethodUserData<Self>, Self>>::request` so `data_init.init` completes safely, then **immediately** call `keyboard_handle.unset_grab(state)` before returning so an IME daemon can never intercept lock-screen password keystrokes.
+         - For `GetInputPopupSurface { id, surface }`: delegate so `data_init.init` completes safely, without tracking or displaying any popup while locked.
+       - While unlocked: forward all `ZwpInputMethodV2` requests normally to `InputMethodManagerState`.
+     - Implement `smithay::wayland::input_method::InputMethodHandler for TychoCompositorState`:
+       - `new_popup(&mut self, surface: input_method::PopupSurface)`: when `!self.is_session_locked()`, track `PopupKind::from(surface)` in `self.popups` and call `self.request_redraw()`.
+       - `dismiss_popup(&mut self, surface: input_method::PopupSurface)`: if `let Some(parent) = surface.get_parent()`, call `let _ = PopupManager::dismiss_popup(&parent.surface, &PopupKind::from(surface));`, and call `self.request_redraw()`.
+       - `popup_repositioned(&mut self, _surface: input_method::PopupSurface)`: call `self.request_redraw()`.
+       - `parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical>`: return `self.space.element_geometry(&window)` when `self.window_for_wl_surface(parent)` matches a mapped `Window`; otherwise search active managed outputs' `layer_map_for_output(out)` for `layer_for_surface(parent, WindowSurfaceType::ALL)` and return its global logical rectangle `(out_origin + layer_geo.loc, layer_geo.size)` (supporting IME inside layer-shell surfaces like `tycho-launcher`); otherwise `Rectangle::default()`.
+  2. `components/tycho-compositor/src/state.rs`:
+     - Initialize `pub ime_state: TychoImeState` in `TychoCompositorState::new(&display_handle)` and expose `pub fn active_ime_client_id(&self) -> Option<ClientId>`.
+     - In `refresh_keyboard_focus()`, inside the `if self.is_session_locked()` branch after `keyboard.set_focus(self, target, ...)`, call `self.seat.input_method().deactivate_input_method(self)`, `self.seat.text_input().leave()`, and `self.seat.text_input().set_focus(None)` so `LockSurface` is never exposed as a `zwp_text_input_v3` target.
+  3. `components/tycho-compositor/src/virtual_input.rs` (IME virtual-keyboard pass-through without grab loop):
+     - In `Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardData> for TychoCompositorState`:
+       - On `Request::Key`: when `!state.is_session_locked()`, `state.seat.input_method().keyboard_grabbed()` is `true`, and `state.active_ime_client_id() == Some(client.id())`, bypass `InputMethodKeyboardGrab` instead of re-entering it — run compositor `InputRouter` hotkey check if needed or deliver unhandled pass-through keys directly to `keyboard.current_focus()` via `KeyboardTarget::key(&focus, &state.seat, state, keycode, key_state, SERIAL_COUNTER.next_serial(), time)` so `fcitx5` synthetic pass-through keys reach the focused client once instead of looping back into `zwp_input_method_keyboard_grab_v2`.
+       - All other virtual keyboard clients (e.g., `wayvnc` or non-IME clients) continue routing through `state.process_seat_key_input(keycode, key_state, time)` unchanged.
+
+Must still work:
+  - Standalone `zwp_virtual_keyboard_v1` keymap, modifier, `NoKeymap` error, and compositor hotkey tests in `virtual_input.rs`, plus `ext-session-lock-v1` keyboard isolation.
+
+Drops: none
+
+Tests:
+  - `text_input_v3_and_input_method_v2_roundtrip_commit_preedit_and_passthrough`: connect an app client (`zwp_text_input_manager_v3` + `xdg_toplevel`) and an IME client (`zwp_input_method_manager_v2` + `zwp_virtual_keyboard_manager_v1`); focus the app toplevel -> app receives `zwp_text_input_v3::Event::Enter`, sends `enable` + `set_cursor_rectangle` + `commit` -> IME receives `zwp_input_method_v2::Event::Activate` + `Done`, sends `set_preedit_string` + `commit_string("tycho")` + `commit` -> app receives `PreeditString`, `CommitString("tycho")`, and `Done`; IME takes `grab_keyboard`, compositor processes a physical key press -> IME grab receives `key` (not the app), and IME forwards a key via its `zwp_virtual_keyboard_v1` while grab is held -> app's `wl_keyboard` receives the pass-through key once without echoing back to the IME grab.
+  - `ime_grab_and_commit_blocked_while_session_locked`: while an IME client is bound, lock the session via `ext-session-lock-v1` with a `LockSurface`, then have the IME client request `grab_keyboard` and `commit_string("leak")` -> `keyboard.is_grabbed()` remains `false`, physical key presses go exclusively to `LockSurface` (zero keys delivered to `ZwpInputMethodKeyboardGrabV2`), and no `CommitString` reaches the background app client.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub struct TychoImeState' components/tycho-compositor/src/ime.rs && grep -qE 'impl InputMethodHandler for TychoCompositorState' components/tycho-compositor/src/ime.rs && grep -qE 'fn text_input_v3_and_input_method_v2_roundtrip_commit_preedit_and_passthrough' components/tycho-compositor/src/ime.rs && grep -qE 'fn ime_grab_and_commit_blocked_while_session_locked' components/tycho-compositor/src/ime.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AF: Implement `zwlr_output_manager_v1` (`wlr-output-management`) & Document Phase 5D Protocols (`TASK-0166`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AF: Implement `zwlr_output_manager_v1` v4 (`WlrOutputManagerState` head/mode advertisement, `test`/`apply` configuration validation, protocol error enforcement, and live compositor/DRM output reconfiguration) and document all Phase 5D multi-output/DPMS/IME/output-management contracts in `components/tycho-compositor/README.md` (`TASK-0166`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/wlr_output_management.rs (NEW)
+  - components/tycho-compositor/src/lib.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/README.md
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_config.rs:36-250 (OutputProfileConfig, ResolvedOutput, arrange_outputs, VrrMode, VrrSupportState)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub struct TychoImeState' components/tycho-compositor/src/ime.rs
+
+[MUTATION_SPEC]
+Goal: Expose `zwlr_output_manager_v1` (version `4`) so standard Wayland output-management tools (`wlr-randr`, `kanshi`, `wdisplays`) can inspect all connected heads and modes (including disabled heads and VRR state) and atomically `test` or `apply` mode, custom-mode, position, transform, scale, enable/disable, and adaptive-sync changes live across `TychoCompositorState` and `drm_backend`.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/wlr_output_management.rs` `(NEW)` and `src/lib.rs`:
+     - Export `pub struct WlrOutputHeadDescriptor` (carrying `name`, `description`, `make`, `model`, `serial_number`, `physical_size_mm: (i32, i32)`, `modes: Vec<((u32, u32), u32, bool)>`, `enabled: bool`, `current_mode: ((u32, u32), u32)`, `position: (i32, i32)`, `transform: wl_output::Transform`, `scale: f64`, `adaptive_sync_enabled: bool`, `vrr_supported: bool`) and `pub struct WlrOutputManagerState` registering `zwlr_output_manager_v1` (version `4`) via `wayland_protocols_wlr::output_management::v1::server::*`.
+     - On `GlobalDispatch::bind` and whenever heads appear, change, or disappear:
+       - Advertise every known connected head (both `enabled == true` and client-disabled `enabled == false` heads) via `zwlr_output_manager_v1::Event::Head`, emitting `name`, `description`, `physical_size` (when width > 0 and height > 0), `make`/`model`/`serial_number` (when version >= 2 and non-empty), `mode` objects (`size`, `refresh`, `preferred`), `enabled`, and (when `enabled`) `current_mode`, `position`, `transform`, `scale`, plus (when version >= 4) `adaptive_sync` (`Enabled` or `Disabled`), followed by `zwlr_output_manager_v1::Event::Done { serial }` with a monotonically incrementing `u32` configuration serial.
+       - When a physical connector disconnects completely, emit `zwlr_output_mode_v1::Event::Finished` and `zwlr_output_head_v1::Event::Finished` on its live protocol objects followed by `zwlr_output_manager_v1::Event::Done { serial }`.
+       - On `zwlr_output_manager_v1::Request::Stop`, emit `zwlr_output_manager_v1::Event::Finished` and remove that manager instance from active broadcast targets.
+     - Enforce all `zwlr_output_configuration_v1` and `zwlr_output_configuration_head_v1` protocol errors and lifecycle rules per `wlr-output-management-unstable-v1.xml`:
+       - Post `zwlr_output_configuration_v1::Error::AlreadyUsed` if any request other than `Destroy` is sent after `Apply` or `Test`.
+       - Post `zwlr_output_configuration_v1::Error::AlreadyConfiguredHead` if `EnableHead` or `DisableHead` is sent more than once for the same head within a configuration.
+       - Post `zwlr_output_configuration_head_v1::Error::AlreadySet` if the same property (`set_mode`/`set_custom_mode` mutually exclusive, `set_position`, `set_transform`, `set_scale`, or `set_adaptive_sync`) is set twice on a configuration head; post `InvalidMode` if `mode` does not belong to that head; `InvalidCustomMode` if `width <= 0 || height <= 0 || refresh < 0`; `InvalidTransform` on `WEnum::Unknown`; `InvalidScale` if `scale.is_nan() || scale <= 0.0`; and `InvalidAdaptiveSyncState` on `WEnum::Unknown`.
+       - On `Test` or `Apply`:
+         - If the configuration's `serial` does not match the current `WlrOutputManagerState` serial, emit `zwlr_output_configuration_v1::Event::Cancelled` without mutating state.
+         - Otherwise, if any currently known connected head was neither enabled nor disabled in the configuration, post protocol error `zwlr_output_configuration_v1::Error::UnconfiguredHead`.
+         - If `state.is_session_locked()`, or all heads would be disabled when at least one head exists and backend rejects headless disable? (Allow disabling secondary heads as long as `>= 1` head remains enabled; if `0` heads would remain enabled, or enabled heads' logical rectangles overlap, or `set_adaptive_sync(Enabled)` is requested on a head with `vrr_supported == false`), emit `zwlr_output_configuration_v1::Event::Failed` without mutating state.
+         - On valid `Test`: emit `zwlr_output_configuration_v1::Event::Succeeded` without mutating compositor state or incrementing `serial`.
+         - On valid `Apply`: update head states (keeping disabled heads tracked in `WlrOutputManagerState` as `enabled = false` while passing enabled heads as `ResolvedOutput`s + transforms into `TychoCompositorState`, updating `VrrMode::On`/`VrrMode::Off` when `set_adaptive_sync` was specified, and queuing a pending DRM reconfiguration when physical mode, transform, enabled set, or VRR changed), emit incremental head property updates + `zwlr_output_manager_v1::Event::Done { serial }` when state changed, and emit `zwlr_output_configuration_v1::Event::Succeeded`.
+  2. `components/tycho-compositor/src/state.rs` and `src/drm_backend.rs`:
+     - Store `pub wlr_output_manager_state: WlrOutputManagerState` on `TychoCompositorState`, keep it synchronized on `TychoCompositorState::new`, `resize_output`, `apply_resolved_outputs`, and `update_named_output_hardware_caps` / `set_named_output_display_policy`, and record pending client-applied output overrides (`take_pending_wlr_output_reconfigure`) so `DrmRuntime` in `drm_backend.rs` updates its active connector profiles/enabled mask and reconfigures DRM scanout surfaces on the next loop iteration.
+  3. `components/tycho-compositor/README.md`:
+     - Document `/etc/tycho/outputs.toml` / `$TYCHO_OUTPUT_PROFILES_FILE` / `~/.config/tycho/outputs.toml` auto-load precedence, multi-output DRM/KMS arrangement & per-connector hotplug semantics, `zwlr_output_power_management_v1` (DPMS), `zwp_text_input_v3` + `zwp_input_method_v2` (Wayland IME), and `zwlr_output_manager_v1` v4 (`wlr-output-management`).
+
+Must still work:
+  - `GetOutputs`, `SetOutputVrr`, and `SetOutputTearing` IPC parity after `zwlr_output_configuration_v1.apply`, `ext-session-lock-v1` rejection of output mutations while locked, and all Phase 1–5D compositor tests.
+
+Drops: none
+
+Tests:
+  - `wlr_output_manager_advertises_heads_validates_test_and_applies_multi_head_config`: configure two heads (`DP-1` `2560x1440@120000` at `(0, 0)` and `HDMI-A-1` `1920x1080@60000` at `(2560, 0)`), bind `zwlr_output_manager_v1` v4 -> client receives both heads, modes, positions, scales, and `Done { serial }`; submit a `Test` with overlapping positions `(0, 0)` and `(100, 0)` -> receives `Failed` and state is unchanged; submit an `Apply` with stale `serial.wrapping_sub(1)` -> receives `Cancelled`; submit a valid `Apply` scaling `DP-1` to `2.0` (`1280x720` logical at `(0, 0)`) and disabling `HDMI-A-1` -> receives `Succeeded` + updated `Done`, `GetOutputs` reports only `DP-1` (`1280x720`), while `HDMI-A-1` remains advertised as an `enabled == 0` head that can be re-enabled by a subsequent `Apply`.
+  - `wlr_output_manager_enforces_protocol_errors_and_session_lock_gate`: verify configuring only 1 of 2 heads on `Test` posts `zwlr_output_configuration_v1::Error::UnconfiguredHead`, setting `scale <= 0` posts `zwlr_output_configuration_head_v1::Error::InvalidScale`, and calling `Apply` while `ext-session-lock-v1` is locked replies `Event::Failed` without modifying active outputs.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub struct WlrOutputManagerState' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'fn wlr_output_manager_advertises_heads_validates_test_and_applies_multi_head_config' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'fn wlr_output_manager_enforces_protocol_errors_and_session_lock_gate' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'zwlr_output_manager_v1' components/tycho-compositor/README.md
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
