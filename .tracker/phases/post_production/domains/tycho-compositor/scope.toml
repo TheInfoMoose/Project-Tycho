@@ -218,7 +218,7 @@ created_at = "2026-12-10T04:54:25Z"
 [[items.tasks]]
 id = "TASK-0193"
 title = "Carry per-connector Transform through WlrOutputReconfigure and DRM multi-output planning (plan_drm_outputs_for_connectors_with_transforms) (BUG-0204), and fix 90°/270° rotated screencopy geometry, GlowRenderer capture tracker, and rotated secondary-output capture_output_region coverage (BUG-0205)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T04:54:25Z"
 
