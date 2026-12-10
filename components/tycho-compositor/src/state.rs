@@ -56,6 +56,7 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::text_input::TextInputSeat;
 use smithay::wayland::viewporter::ViewporterState;
 #[cfg(feature = "xwayland")]
 use smithay::wayland::xwayland_shell::XWaylandShellState;
@@ -63,6 +64,7 @@ use thiserror::Error;
 use tycho_tiler::{Edge, PixelRect, SnapMode, TileId};
 
 use crate::capture::ScreencopyManagerState;
+use crate::ime::TychoImeState;
 use crate::input::{CompositorAction, CompositorInputConfig, InputRouter, ModifierState, BTN_LEFT};
 use crate::ipc::{
     IpcError, IpcEvent, IpcPayload, IpcResponse, IpcServer, OutputDisplayState, OutputInfo,
@@ -329,6 +331,7 @@ pub struct TychoCompositorState {
     #[cfg(feature = "xwayland")]
     pub(crate) x11_window_to_tile: HashMap<u32, TileId>,
     pub virtual_input_state: VirtualInputState,
+    pub ime_state: TychoImeState,
     pub viewporter_state: ViewporterState,
     pub fractional_scale_manager_state: FractionalScaleManagerState,
     pub dmabuf_state: DmabufState,
@@ -442,6 +445,7 @@ impl TychoCompositorState {
         #[cfg(feature = "xwayland")]
         let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle);
         let virtual_input_state = VirtualInputState::new(&display_handle);
+        let ime_state = TychoImeState::new(&display_handle);
         let viewporter_state = ViewporterState::new::<Self>(&display_handle);
         let fractional_scale_manager_state =
             FractionalScaleManagerState::new::<Self>(&display_handle);
@@ -532,6 +536,7 @@ impl TychoCompositorState {
             #[cfg(feature = "xwayland")]
             x11_window_to_tile: HashMap::new(),
             virtual_input_state,
+            ime_state,
             viewporter_state,
             fractional_scale_manager_state,
             dmabuf_state,
@@ -660,6 +665,11 @@ impl TychoCompositorState {
     /// Returns `true` while the session is locking or locked via `ext-session-lock-v1`.
     pub fn is_session_locked(&self) -> bool {
         self.session_lock_status.is_locked()
+    }
+
+    /// Returns the `ClientId` of the active `zwp_input_method_v2` IME client, if any.
+    pub fn active_ime_client_id(&self) -> Option<ClientId> {
+        self.ime_state.active_ime_client_id()
     }
 
     /// Returns the committed [`TearingHint`] of the active workspace's focused
@@ -1778,6 +1788,8 @@ impl TychoCompositorState {
             if let Some(keyboard) = self.seat.get_keyboard() {
                 keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
             }
+            self.seat.text_input().leave();
+            self.seat.text_input().set_focus(None);
             set_data_device_focus(&self.display_handle, &self.seat, None);
             set_primary_focus(&self.display_handle, &self.seat, None);
             return;

@@ -4,13 +4,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
-use smithay::input::keyboard::Keycode;
+use smithay::input::keyboard::{KeyboardTarget, Keycode};
 use smithay::input::pointer::AxisFrame;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::{wl_keyboard, wl_pointer};
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
+use smithay::utils::SERIAL_COUNTER;
+use smithay::wayland::input_method::InputMethodSeat;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::server::zwp_virtual_keyboard_manager_v1::{
     self, ZwpVirtualKeyboardManagerV1,
 };
@@ -24,6 +26,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::server::zwlr_virtual_pointer_v1:
     self, ZwlrVirtualPointerV1,
 };
 
+use crate::input::ModifierState;
 use crate::state::TychoCompositorState;
 
 const VIRTUAL_KEYBOARD_MANAGER_VERSION: u32 = 1;
@@ -170,7 +173,7 @@ impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for TychoCompositorState {
 impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardData> for TychoCompositorState {
     fn request(
         state: &mut Self,
-        _client: &Client,
+        client: &Client,
         resource: &ZwpVirtualKeyboardV1,
         request: zwp_virtual_keyboard_v1::Request,
         data: &VirtualKeyboardData,
@@ -224,6 +227,59 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardData> for TychoCompositorStat
                 } else {
                     KeyState::Released
                 };
+                if !state.is_session_locked()
+                    && state.seat.input_method().keyboard_grabbed()
+                    && state
+                        .seat
+                        .get_keyboard()
+                        .is_some_and(|keyboard| keyboard.is_grabbed())
+                    && state.active_ime_client_id() == Some(client.id())
+                {
+                    state.notify_idle_activity();
+                    if let Some(keyboard) = state.seat.get_keyboard() {
+                        let pressed = key_state == KeyState::Pressed;
+                        let serial = SERIAL_COUNTER.next_serial();
+                        let (intercepted, _) = keyboard.input_intercept(
+                            state,
+                            keycode,
+                            key_state,
+                            |state, modifiers, handle| {
+                                let mod_state = ModifierState {
+                                    logo: modifiers.logo,
+                                    shift: modifiers.shift,
+                                    ctrl: modifiers.ctrl,
+                                    alt: modifiers.alt,
+                                    caps_lock: modifiers.caps_lock,
+                                    num_lock: modifiers.num_lock,
+                                };
+                                let raw_sym = handle.raw_syms().first().copied();
+                                let outcome = state.input_router.handle_key_with_raw(
+                                    handle.modified_sym(),
+                                    raw_sym,
+                                    pressed,
+                                    mod_state,
+                                );
+                                if let Some(ipc_event) = outcome.ipc_event {
+                                    state.broadcast_ipc_event(&ipc_event);
+                                }
+                                if outcome.consumed {
+                                    return Some(outcome.action);
+                                }
+                                if let Some(focus) = keyboard.current_focus() {
+                                    let seat = state.seat.clone();
+                                    KeyboardTarget::key(
+                                        &focus, &seat, state, handle, key_state, serial, time,
+                                    );
+                                }
+                                None
+                            },
+                        );
+                        if let Some(Some(action)) = intercepted {
+                            let _ = state.apply_action(action);
+                        }
+                    }
+                    return;
+                }
                 let _ = state.process_seat_key_input(keycode, key_state, time);
             }
             zwp_virtual_keyboard_v1::Request::Modifiers {

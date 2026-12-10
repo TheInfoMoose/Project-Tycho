@@ -4,6 +4,7 @@
 
 pub mod capture;
 pub mod drm_backend;
+pub mod ime;
 pub mod input;
 pub mod ipc;
 pub mod layout_bridge;
@@ -21,6 +22,7 @@ pub use drm_backend::{
     plan_drm_outputs_for_connectors, run_drm_compositor, select_best_drm_mode, DrmBackendConfig,
     DrmBackendError, DrmModeCandidate,
 };
+pub use ime::TychoImeState;
 pub use input::{
     load_effective_keybinds, load_keybinds_file, load_keybinds_from_str,
     resolve_effective_input_config, CompositorAction, CompositorInputConfig, InputConfigError,
