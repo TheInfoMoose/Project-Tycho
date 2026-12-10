@@ -15,49 +15,77 @@ features = []
 [[items.bugs]]
 id = "BUG-0018"
 title = "Guard tiled actions while focused window is fullscreen and handle 16:9/fullscreen in apply_zone_preset"
-status = "pending"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-06T14:32:52Z"
 
 [[items.bugs]]
 id = "BUG-0171"
 title = "tycho-compositor: Drop PointerAxis scroll events on DRM/KMS and winit (and PointerMotion on winit)"
-status = "open"
+status = "closed"
 severity = "critical"
 created_at = "2026-12-09T22:05:17Z"
 
 [[items.bugs]]
 id = "BUG-0172"
 title = "tycho-compositor: No pointer cursor tracking or rendering on DRM/KMS"
-status = "open"
+status = "closed"
 severity = "critical"
 created_at = "2026-12-09T22:05:17Z"
 
 [[items.bugs]]
 id = "BUG-0173"
 title = "tycho-compositor: Wire input-config (repeat delay/rate, libinput pointer/touchpad options, runtime IPC reload) instead of hardcoded seat defaults"
-status = "open"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T22:05:17Z"
 
 [[items.bugs]]
 id = "BUG-0174"
 title = "tycho-compositor: Physical DRM tearing (async pageflip) is telemetry-only; queue_buffer() always sync-flips"
-status = "open"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T22:05:18Z"
 
 [[items.bugs]]
 id = "BUG-0175"
 title = "tycho-compositor: Protocol & state gaps (stale floating_drag, unwired EdgeBond resize, empty grab, headless frame callbacks, import_dmabuf check, sandbox XWayland test)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T22:05:18Z"
+
+[[items.bugs]]
+id = "BUG-0198"
+title = "tycho-compositor: Guard XdgShellHandler::grab against session lock and unset keyboard popup grabs on lock"
+status = "pending"
+severity = "high"
+created_at = "2026-12-10T00:42:42Z"
+
+[[items.bugs]]
+id = "BUG-0199"
+title = "tycho-compositor: Stop shadowing non-Meta W/A/S/D keybinds when wasd_resize_chords is enabled"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T00:42:44Z"
+
+[[items.bugs]]
+id = "BUG-0200"
+title = "tycho-compositor: Drain buffered pipelined IPC commands on WouldBlock after deferred ReloadInputConfig"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T00:42:46Z"
+
+[[items.bugs]]
+id = "BUG-0201"
+title = "tycho-compositor: Do not permanently latch DRM async tearing off on transient EBUSY or EACCES/EPERM errors"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-10T00:42:48Z"
 
 [[items.tasks]]
 id = "TASK-0165"
 title = "tycho-compositor: Add keyboard WM actions (focus nav, send_close, move-to-workspace, app/launcher/lock/media hotkeys) and keybind config parser"
-status = "open"
+status = "closed"
 severity = "critical"
 created_at = "2026-12-09T22:05:17Z"
 
@@ -71,7 +99,7 @@ created_at = "2026-12-09T22:05:18Z"
 [[items.tasks]]
 id = "TASK-0167"
 title = "tycho-compositor: Replace 62.5 Hz IpcServer idle polling with calloop FD source and hoist z-order recomputation out of loops"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T22:05:18Z"
 

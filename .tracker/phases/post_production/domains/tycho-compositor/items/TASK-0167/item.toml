@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0167"
 type = "task"
 title = "tycho-compositor: Replace 62.5 Hz IpcServer idle polling with calloop FD source and hoist z-order recomputation out of loops"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-09T22:05:18Z"
-updated_at = "2026-12-09T22:05:18Z"
+updated_at = "2026-12-10T00:52:04Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "77d9a94"
+summary = "Completed in Phase 5C (STEP 5Z): Event-driven calloop FD IPC source and hoisted z-order recomputation"

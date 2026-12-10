@@ -4,11 +4,11 @@ schema_version = 2
 id = "TASK-0164"
 type = "task"
 title = "tycho-tiler: Add directional/cycle focus primitives, unbond helper, and align Pushed vs Slid settle semantics"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-tiler"
 created_at = "2026-12-09T22:04:59Z"
-updated_at = "2026-12-09T22:04:59Z"
+updated_at = "2026-12-10T00:51:55Z"
 
 [effort]
 logged_time_minutes = 0
@@ -16,4 +16,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "d2af400"
+summary = "Completed in Phase 5C (STEP 5U): Layout::focus_direction, focus_next, Sticky unbond, and Slid-only settle alignment"

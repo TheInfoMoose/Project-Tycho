@@ -39,7 +39,7 @@ external_id = "FEAT-0024"
 
 [[external_tasks]]
 external_id = "STEPS-tycho-compositor"
-title = "Completed 2 implementation steps"
+title = "Completed 3 implementation steps"
 status = "complete"
 
 [[external_tasks]]
@@ -53,28 +53,53 @@ title = "Unified virtual input/seat, screencopy/image-copy-capture + DMA-BUF hoo
 status = "complete"
 
 [[external_tasks]]
+external_id = "BUG-0018"
+title = "Guard tiled actions while focused window is fullscreen and handle 16:9/fullscreen in apply_zone_preset"
+status = "complete"
+
+[[external_tasks]]
 external_id = "BUG-0171"
 title = "tycho-compositor: Drop PointerAxis scroll events on DRM/KMS and winit (and PointerMotion on winit)"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0172"
 title = "tycho-compositor: No pointer cursor tracking or rendering on DRM/KMS"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0173"
 title = "tycho-compositor: Wire input-config (repeat delay/rate, libinput pointer/touchpad options, runtime IPC reload) instead of hardcoded seat defaults"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0174"
 title = "tycho-compositor: Physical DRM tearing (async pageflip) is telemetry-only; queue_buffer() always sync-flips"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0175"
 title = "tycho-compositor: Protocol & state gaps (stale floating_drag, unwired EdgeBond resize, empty grab, headless frame callbacks, import_dmabuf check, sandbox XWayland test)"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0198"
+title = "tycho-compositor: Guard XdgShellHandler::grab against session lock and unset keyboard popup grabs on lock"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0199"
+title = "tycho-compositor: Stop shadowing non-Meta W/A/S/D keybinds when wasd_resize_chords is enabled"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0200"
+title = "tycho-compositor: Drain buffered pipelined IPC commands on WouldBlock after deferred ReloadInputConfig"
+status = "pending"
+
+[[external_tasks]]
+external_id = "BUG-0201"
+title = "tycho-compositor: Do not permanently latch DRM async tearing off on transient EBUSY or EACCES/EPERM errors"
 status = "pending"
 
 [[external_tasks]]
@@ -88,16 +113,6 @@ title = "Log/expose XWayland DISPLAY number, guard duplicate spawn_xwayland, and
 status = "pending"
 
 [[external_tasks]]
-external_id = "TASK-0165"
-title = "tycho-compositor: Add keyboard WM actions (focus nav, send_close, move-to-workspace, app/launcher/lock/media hotkeys) and keybind config parser"
-status = "pending"
-
-[[external_tasks]]
 external_id = "TASK-0166"
 title = "tycho-compositor: Auto-load /etc/tycho/outputs.toml, add multi-output runtime, and implement DPMS, zwp_text_input_v3, and wlr-output-management"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0167"
-title = "tycho-compositor: Replace 62.5 Hz IpcServer idle polling with calloop FD source and hoist z-order recomputation out of loops"
 status = "pending"

@@ -12,13 +12,13 @@ features = []
 [[items.bugs]]
 id = "BUG-0167"
 title = "tycho-tiler: ZonePreset::rects() hardcodes 12-col coordinates without 6x6 Standard16x9 layout (InvalidRect on 16:9)"
-status = "open"
+status = "closed"
 severity = "high"
 created_at = "2026-12-09T22:04:59Z"
 
 [[items.tasks]]
 id = "TASK-0164"
 title = "tycho-tiler: Add directional/cycle focus primitives, unbond helper, and align Pushed vs Slid settle semantics"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-09T22:04:59Z"

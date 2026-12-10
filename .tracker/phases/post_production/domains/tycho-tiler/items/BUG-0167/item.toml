@@ -2,11 +2,11 @@
 id = "BUG-0167"
 type = "bug"
 title = "tycho-tiler: ZonePreset::rects() hardcodes 12-col coordinates without 6x6 Standard16x9 layout (InvalidRect on 16:9)"
-status = "open"
+status = "closed"
 severity = "high"
 scope_ref = "tycho-tiler"
 created_at = "2026-12-09T22:04:59Z"
-updated_at = "2026-12-09T22:04:59Z"
+updated_at = "2026-12-10T00:51:54Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "40d833c"
+summary = "Completed in Phase 5C (STEP 5U/5W): Standard16x9 6x6 ZonePreset::rects_for_profile and WorkspaceSet::apply_zone_preset wiring"
