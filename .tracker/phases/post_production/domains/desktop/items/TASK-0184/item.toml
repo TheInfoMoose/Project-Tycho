@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0184"
 type = "task"
 title = "Fix compositor protocol/state gaps (stale floating_drag, live EdgeBond resize, XdgShellHandler::grab, headless frames, import_dmabuf, XWayland sandbox guard) and replace 62.5 Hz IPC polling with calloop FD source + hoisted z-order (BUG-0175, TASK-0167)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-09T23:12:46Z"
-updated_at = "2026-12-10T00:04:38Z"
+updated_at = "2026-12-10T00:15:29Z"
 source_ref = "STEP 5Z"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 28
 iteration_count = 1
+last_timer_session = "TASK-0184@2026-12-09T23:46:44Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "77d9a94"
+summary = "STEP 5Z: Close Compositor Protocol/State Gaps and Replace 62.5 Hz IPC Polling with `calloop` FD Source (`BUG-0175`, `TASK-0167`) (phased check PASS)"
