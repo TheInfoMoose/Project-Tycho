@@ -194,7 +194,7 @@ created_at = "2026-12-10T12:22:39Z"
 [[items.tasks]]
 id = "TASK-0199"
 title = "Harden launcher .desktop parser (TryExec, escape unescaping, [Desktop Action]), add Spotlight bare > hint & FrecencyStore ranking, ship config/launcher.toml + /etc/tycho/launcher.toml auto-load, and add pure-Rust filter_dmenu_items (BUG-0176)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T12:22:39Z"
 
