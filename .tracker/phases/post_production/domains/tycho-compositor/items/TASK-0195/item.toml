@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0195"
+type = "task"
+title = "Clear DrmScanoutTracker::last_render_failed on DPMS-Off Applied and Off -> On restore and ignore last_render_failed while DPMS-Off in next_dispatch_timeout_for_power() (BUG-0211)"
+status = "open"
+severity = "medium"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-10T12:22:39Z"
+updated_at = "2026-12-10T12:22:39Z"
+source_ref = "STEP 5AJ"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

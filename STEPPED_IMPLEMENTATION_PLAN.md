@@ -34,15 +34,19 @@
 - **D17:** Set a default PipeWire/WirePlumber idle-suspend timeout (`5s`, `node.pause-on-idle = true`) in base `wireplumber-tycho.conf` for laptop power saving, with an opt-in no-suspend (`0`) gaming/Performance override (`TASK-0175`).
 - **D18:** Run `Carbon` phases (`Phase 5C` and `Phase 5D`) as dedicated whole-phase `Carbon` or standalone `Carbon` sessions (never mixing `Neon` and `Carbon` implementation agents inside the same Orrery phase, since Orrery does not swap implementation agents mid-phase).
 
-**Phase goal (Phase 5D.1 — Compositor Multi-Output & DRM Hardening Pass):** Close all 6 Phase 5D review findings (`BUG-0203`–`BUG-0208`) in `tycho-compositor`: fix DRM `ext_session_lock_v1.locked` confirmation across zero-output, all-DPMS-Off, and multi-output scanouts (`BUG-0203`) plus DRM DPMS-Off `clear()` deferral/retry and VT-resume re-apply (`BUG-0207`); preserve `90°`/`270°` rotated output dimensions and flush neighbor positions across `WlrOutputReconfigure` and DRM multi-output planning (`BUG-0204`) alongside rotated screencopy geometry and `capture_output_region` coverage (`BUG-0205`); and track non-zero primary output logical origins in `WorkspaceSet`/`TychoCompositorState` (`BUG-0206`) with rotated/mixed-DPI secondary-output `LockSurface` sizing and fractional scale ordering (`BUG-0208`).
+**Phase goal (Phase 5E — Session Autostart, Slot Parity, Shell Chrome Part 1 & DRM DPMS Regression Fix):** Close the Phase 5D.1 DRM DPMS-Off `last_render_failed` polling regression (`BUG-0211`), align `tui-suite` `/etc/tycho/slots.toml` to all 17 canonical `tycho-control` slots with configurable `--in-terminal` exec flags (`BUG-0166`), fix `bar` `SwitchWorkspace` `GeometryCommits` wire deserialization (`BUG-0164`), ship `systemd/tycho-bar.service` + `/etc/tycho/bar.toml` auto-load (`TASK-0163`), harden `bar` SNI (`IconPixmap`, signals, `SecondaryActivate`/`ContextMenu`, hidden `Passive` items), multi-monitor layer-shell windows, and event-driven wakeups (`BUG-0165`), harden `launcher` `.desktop` parsing, Spotlight bare `>` hint/frecency, `/etc/tycho/launcher.toml`, `--dmenu` mode, capture-phase arrow fix, visible error/empty-state UI, incremental `ListBoxRow` reuse, `Layer::Overlay`, and deferred `.desktop` scanning (`BUG-0176`, `TASK-0168`), and complete `session-entry` full `tycho-session.target` autostart, `--xwayland`, `--outputs-config`, `/etc/tycho/startup.toml`, workspace-map sync, `SIGTERM`/`SIGHUP`/`SIGINT` teardown, and crate metadata reconciliation (`BUG-0168`, `BUG-0169`, `BUG-0170`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5AG** | `/boost` | Harden DRM DPMS-Off `clear()` deferral/retry & VT-resume `applied_power_mode` reset (`BUG-0207`) and confirm `ext_session_lock_v1.locked` across zero-output, all-DPMS-Off, and multi-output DRM scanouts (`BUG-0203`) | `components/tycho-compositor/src/drm_backend.rs` | — |
-| 2 | **STEP 5AH** | `/boost` | Carry per-connector `Transform` through `WlrOutputReconfigure` and DRM multi-output planning (`plan_drm_outputs_for_connectors_with_transforms`) (`BUG-0204`), and fix `90°`/`270°` rotated screencopy geometry, `GlowRenderer` capture tracker, and rotated secondary-output `capture_output_region` coverage (`BUG-0205`) | `components/tycho-compositor/src/wlr_output_management.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/src/capture.rs` | `STEP 5AG` |
-| 3 | **STEP 5AI** | `/boost` | Track non-zero primary output logical origin (`output_x`/`output_y`, `set_output_rect`) in `WorkspaceSet` & `TychoCompositorState` so fullscreen/floating windows and resizes stay on-screen (`BUG-0206`), and fix secondary-output `LockSurface` rotated logical rect and post-insert fractional scale sync (`BUG-0208`) | `components/tycho-compositor/src/layout_bridge.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/session.rs` | — |
+| 1 | **STEP 5AJ** | `/goal` | Clear `DrmScanoutTracker::last_render_failed` on DPMS-Off `Applied` and `Off -> On` restore and ignore `last_render_failed` while DPMS-Off in `next_dispatch_timeout_for_power()` (`BUG-0211`) | `components/tycho-compositor/src/drm_backend.rs` | — |
+| 2 | **STEP 5AK** | `/goal` | Align `tui-suite` `config/slots.toml` to all 17 canonical `tycho-control` default slots (fixing `bar` `"Apps"` exit `2` and wiring D14 `network_tui`) and make `--in-terminal` exec flag configurable (`--terminal-exec-flag`, `TYCHO_TERMINAL_EXEC_FLAG`, terminal-basename inference) (`BUG-0166`) | `components/tui-suite/{config/slots.toml,bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` | — |
+| 3 | **STEP 5AL** | `/goal` | Fix `bar` `SwitchWorkspace` `GeometryCommits` IPC deserialization & real compositor mock (`BUG-0164`), ship `systemd/tycho-bar.service` & `config/bar.toml`, and add `/etc/tycho/bar.toml` default config auto-load (`TASK-0163`) | `components/bar/{src/lib.rs,src/main.rs,config/bar.toml,systemd/tycho-bar.service,README.md}` | — |
+| 4 | **STEP 5AM** | `/boost` | Harden `bar` SNI (`IconPixmap`, `NewIcon`/`NewStatus`/`NewTitle` signals, `SecondaryActivate`/`ContextMenu`, hide `Passive`), add multi-monitor `gdk::Monitor` layer-shell windows with hotplug sync, and replace 100 ms polling with coalesced event-driven wakeups (`BUG-0165`) | `components/bar/src/{sni.rs,ui.rs,lib.rs}` | `STEP 5AL` |
+| 5 | **STEP 5AN** | `/boost` | Harden `launcher` `.desktop` parser (`TryExec`, escape unescaping, `[Desktop Action]`), add Spotlight bare `>` hint & `FrecencyStore` ranking, ship `config/launcher.toml` + `/etc/tycho/launcher.toml` auto-load, and add pure-Rust `filter_dmenu_items` (`BUG-0176`) | `components/launcher/{src/desktop.rs,src/spotlight.rs,src/lib.rs,config/launcher.toml}` | — |
+| 6 | **STEP 5AO** | `/boost` | Fix `launcher` capture-phase arrow trap, add visible launch error banner & empty-state UI, reuse `ListBoxRow` widgets incrementally, switch to `Layer::Overlay`, defer `.desktop` scan past toggle check, and wire `--dmenu` CLI + GTK 4 picker (`BUG-0176`, `TASK-0168`) | `components/launcher/{src/ui.rs,src/main.rs,README.md}` | `STEP 5AN` |
+| 7 | **STEP 5AP** | `/boost` | Wire `session-entry` full `tycho-session.target` autostart, `tycho.desktop --xwayland`, `--outputs-config` & `/etc/tycho/startup.toml` fallback (`BUG-0168`), startup workspace-map sync & `SIGTERM`/`SIGHUP`/`SIGINT` teardown (`BUG-0169`), and `nebulous.component.toml`/`.rocket/` Rust-crate metadata fix (`BUG-0170`) | `components/session-entry/{src/ipc.rs,src/lib.rs,src/main.rs,systemd/tycho-session.target,wayland-sessions/tycho.desktop,config/startup.toml,nebulous.component.toml,README.md}`, `.rocket/components/session-entry.toml` | `STEP 5AL` |
 
 ### Completed
 
@@ -180,6 +184,9 @@
 | 130 | **STEP 5AD** | `COMPLETED (2026-12-09)` | Implement `zwlr_output_power_management_v1` (`OutputPowerManagerState`, exclusive per-output controller semantics, and DRM/KMS CRTC `DrmSurface::clear` DPMS off/restore) (`TASK-0166`) | `components/tycho-compositor/src/{output_power,lib,state,drm_backend}.rs` |
 | 131 | **STEP 5AE** | `COMPLETED (2026-12-09)` | Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME bridge (`TychoImeState`, `PopupKind::InputMethod`, session-lock isolation, and `zwp_virtual_keyboard_v1` IME grab pass-through) (`TASK-0166`) | `components/tycho-compositor/src/{ime,lib,state,virtual_input}.rs` |
 | 132 | **STEP 5AF** | `COMPLETED (2026-12-09)` | Implement `zwlr_output_manager_v1` v4 (`wlr-output-management` head/mode advertisement, `test`/`apply` configuration validation, live DRM/state reconfiguration) and update `tycho-compositor/README.md` (`TASK-0166`) | `components/tycho-compositor/src/{wlr_output_management,lib,state,drm_backend}.rs`, `components/tycho-compositor/README.md` |
+| 133 | **STEP 5AG** | `COMPLETED (2026-12-10)` | Harden DRM DPMS-Off `clear()` deferral/retry & VT-resume `applied_power_mode` reset (`BUG-0207`) and confirm `ext_session_lock_v1.locked` across zero-output, all-DPMS-Off, and multi-output DRM scanouts (`BUG-0203`) | `components/tycho-compositor/src/drm_backend.rs` |
+| 134 | **STEP 5AH** | `COMPLETED (2026-12-10)` | Carry per-connector `Transform` through `WlrOutputReconfigure` and DRM multi-output planning (`plan_drm_outputs_for_connectors_with_transforms`) (`BUG-0204`), and fix `90°`/`270°` rotated screencopy geometry, `GlowRenderer` capture tracker, and rotated secondary-output `capture_output_region` coverage (`BUG-0205`) | `components/tycho-compositor/src/{wlr_output_management,drm_backend,capture}.rs` |
+| 135 | **STEP 5AI** | `COMPLETED (2026-12-10)` | Track non-zero primary output logical origin (`output_x`/`output_y`, `set_output_rect`) in `WorkspaceSet` & `TychoCompositorState` so fullscreen/floating windows and resizes stay on-screen (`BUG-0206`), and fix secondary-output `LockSurface` rotated logical rect and post-insert fractional scale sync (`BUG-0208`) | `components/tycho-compositor/src/{layout_bridge,state,session}.rs` |
 
 ### Future phases
 
@@ -9270,6 +9277,439 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub fn set_output_rect' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn workspace_set_non_zero_output_origin_fullscreen_floating_and_resize' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn secondary_promoted_to_primary_at_nonzero_origin_places_fullscreen_on_screen' components/tycho-compositor/src/state.rs && grep -qE 'fn secondary_lock_surface_receives_rotated_dimensions_and_secondary_fractional_scale' components/tycho-compositor/src/session.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 5AJ: Clear Stale DRM `last_render_failed` Across DPMS-Off & Wake Transitions (`BUG-0211`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AJ: Clear `DrmScanoutTracker::last_render_failed` on DPMS-Off `Applied` and `Off -> On` restore and ignore `last_render_failed` while DPMS-Off in `next_dispatch_timeout_for_power()` so the DRM event loop sleeps cleanly while panels are off and wakes without backoff delay (`BUG-0211`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_power.rs:1-40 (OutputPowerMode)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-compositor/Cargo.toml`, `components/tycho-tiler/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure a render or flip failure preceding DPMS-Off never leaves the DRM compositor polling every 16 ms while the display is off or delays the first DPMS-On wake frame by `backoff_poll`.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/drm_backend.rs`:
+     - Add `fn clear_render_failure(&mut self)` on `DrmScanoutTracker` setting `self.last_render_failed = false` without mutating `self.pacer` (never fabricating VBlank completion).
+     - Update `try_apply_dpms_off_clear` to take `tracker: &mut DrmScanoutTracker` and call `tracker.clear_render_failure()` in the `Ok(())` (`DpmsOffOutcome::Applied`) arm while preserving VBlank deferral (`DeferredPendingVBlank`) and error retry (`RetryPending`). Update all call sites (`sync_output_power` and existing unit tests).
+     - In `sync_output_power()`, call `scanout.tracker.clear_render_failure()` in the `(OutputPowerMode::Off, OutputPowerMode::On)` restore arm so the first wake frame commits immediately (`Duration::ZERO`) rather than waiting `backoff_poll`.
+     - In `DrmScanoutTracker::next_dispatch_timeout_for_power(...)`: when `applied_power_mode == OutputPowerMode::Off && target_power_mode == OutputPowerMode::Off`, ignore `self.last_render_failed` — return `Some(backoff_poll)` only when `has_active_ipc_clients || dpms_retry`, and `None` otherwise.
+
+Must still work:
+  - Existing DRM DPMS-Off VBlank deferral (`DeferredPendingVBlank`), `clear()` error retry (`RetryPending`), VT-switch reset (`reset_dpms_state_after_vt_switch`), `drm_can_confirm_session_lock`, and active DPMS-On render-failure backoff polling.
+
+Drops: none
+
+Tests:
+  - `drm_dpms_off_clears_stale_render_failure_and_sleeps_idle`: on a `DrmScanoutTracker` with active session, call `on_flip_failed()`, then invoke `try_apply_dpms_off_clear(..., &mut tracker, || Ok::<(), ()>(()))` -> returns `DpmsOffOutcome::Applied`, `!tracker.has_pending_vblank()`, and `next_dispatch_timeout_for_power(OutputPowerMode::Off, OutputPowerMode::Off, false, false, false, Duration::from_millis(16)) == None`; call `on_flip_failed()` again while DPMS-Off -> `next_dispatch_timeout_for_power(Off, Off, false, false, false, 16ms)` still returns `None` (while returning `Some(16ms)` when `has_active_ipc_clients == true`); call `clear_render_failure()` for `Off -> On` restore -> `next_dispatch_timeout_for_power(OutputPowerMode::On, OutputPowerMode::On, true, false, false, Duration::from_millis(16)) == Some(Duration::ZERO)`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'fn clear_render_failure' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn drm_dpms_off_clears_stale_render_failure_and_sleeps_idle' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AK: Align `tui-suite` `/etc/tycho/slots.toml` to All 17 Canonical Slots & Make `--in-terminal` Exec Flag Configurable (`BUG-0166`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AK: Populate all 17 canonical `tycho-control` default slots (including `launcher`, shell/session slots, and D14 `network_tui`) in `components/tui-suite/config/slots.toml` and replace the hardcoded `-e` flag in `tycho-slot-launch --in-terminal` with configurable CLI/env/terminal-inferred exec-flag resolution (`BUG-0166`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tui-suite/config/slots.toml
+  - components/tui-suite/bin/tycho-slot-launch
+  - components/tui-suite/bin/tycho-tui-suite-verify.sh
+  - components/tui-suite/README.md
+READ_ONLY_REFS:
+  - components/tycho-control/src/slots.rs:41-189 (SlotRegistry::default canonical 17 slots)
+  - components/bar/src/lib.rs:482-512 (QuickAction::Launcher -> tycho-slot-launch launcher)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/tycho-control/*`, `components/bar/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Clicking `Apps` in `tycho-bar` (`tycho-slot-launch launcher`) and launching any of the 17 canonical Tycho slots works out-of-the-box from `/etc/tycho/slots.toml`, and `--in-terminal` works with alternative terminal emulators whose command-execution flag is not `-e`.
+
+Contract & Behavior:
+  1. `components/tui-suite/config/slots.toml`:
+     - Preserve `version = 1` and full `tycho_control::SlotRegistry` TOML compatibility.
+     - Define all 17 canonical slots matching `tycho-control` categories and D14:
+       - `shell`: `bar` (`tycho-bar`), `launcher` (`tycho-launcher`), `notifications` (`tycho-notifications`), `osd` (`tycho-osd`), `display_wallpaper` (`tycho-wallpaper-daemon`).
+       - `session`: `greeter` (`regreet`), `power_menu` (`tycho-power-session`, `args = ["--menu"]`), `lock` (`tycho-lock`).
+       - `app`: `terminal` (`rio`), `browser` (`chromium`), `file_manager` (`tycho-files`).
+       - `tui_suite`: `system_monitor` (`btop`), `bluetooth` (`bluetui`), `mixer` (`wiremix`), `network_tui` (`tycho-control`, `args = ["tui", "--tab", "network"]` per D14), `git_tui` (`lazygit`), `editor` (`nvim`).
+  2. `components/tui-suite/bin/tycho-slot-launch`:
+     - Add optional CLI flag `--terminal-exec-flag <FLAG>` (and `--terminal-exec-flag=<FLAG>`); allow an explicit empty value (`""`) to mean "pass target command directly with no exec flag". Missing argument value after `--terminal-exec-flag` exits `2`.
+     - Replace hardcoded `ARGV+=("-e" "$SLOT_CMD")` under `--in-terminal` with deterministic exec-flag resolution (highest to lowest precedence):
+       1. Explicit `--terminal-exec-flag` CLI flag (if provided).
+       2. Process environment variable `TYCHO_TERMINAL_EXEC_FLAG` (if set in environment, including empty `""`).
+       3. `[slots.terminal.env]` `TYCHO_TERMINAL_EXEC_FLAG` key in the resolved `terminal` slot (preserving `SlotRegistry` TOML schema without introducing non-schema keys; remove internal `TYCHO_TERMINAL_EXEC_FLAG` from `MERGED_ENV` before `exec`/`--dry-run` output only if desired—keep behavior deterministic and documented: omit `TYCHO_TERMINAL_EXEC_FLAG` from launched child `ENV_PAIRS` when consumed as exec-flag config so child apps don't see synthetic launcher flags).
+       4. Built-in default inferred from basename of `TERM_CMD`: `wezterm` -> `start --`, `gnome-terminal` or `kgx` -> `--`, all other terminals (`rio`, `alacritty`, `foot`, `kitty`, `ghostty`, etc.) -> `-e`.
+     - Split multi-word exec flags (e.g. `start --`) on ASCII whitespace safely without `eval` or glob expansion (`set -f` / explicit word split) and append each token to `ARGV` before `$SLOT_CMD`. When the resolved exec flag is empty (`""`), append `$SLOT_CMD` directly with no flag token.
+     - Preserve zero `eval`, zero `python`/`python3`, and zero hardcoded `/home/`, `sway`, or `COSMIC` references.
+  3. `components/tui-suite/bin/tycho-tui-suite-verify.sh` & `components/tui-suite/README.md`:
+     - Extend `--self-test` to assert all 17 slots in `config/slots.toml` (including `launcher`, `bar`, `notifications`, `osd`, `display_wallpaper`, `greeter`, `power_menu`, `lock`, `network_tui`), verify `tycho-control slots list --config-dir` accepts `config/slots.toml`, verify `--dry-run launcher` outputs `tycho-launcher`, verify `--dry-run power_menu` outputs `tycho-power-session --menu`, verify `--dry-run network_tui` outputs `tycho-control tui --tab network`, and verify `--in-terminal` exec flag resolution for default `rio` (`-e`), inferred `wezterm` (`start --`), inferred `gnome-terminal` (`--`), `[slots.terminal.env]` `TYCHO_TERMINAL_EXEC_FLAG`, env `TYCHO_TERMINAL_EXEC_FLAG`, and `--terminal-exec-flag ""`.
+     - Update `components/tui-suite/README.md` documenting all 17 default slots and `--terminal-exec-flag` / `TYCHO_TERMINAL_EXEC_FLAG`.
+
+Must still work:
+  - Existing `tycho-slot-launch` XDG/`user.d/*.toml` precedence, multi-line `args`, `[slots.<id>.env]` merging, real stub execution, `chromium-wayland.sh` POSIX sourcing, `chromium-policy.json` checks, and exit `2` on invalid slot IDs/flags.
+
+Drops: none
+
+Tests:
+  - `components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test`: asserts all 17 slots in `slots.toml`, `tycho-control` schema compatibility, `launcher`/`power_menu`/`network_tui` dry-run outputs, and `--in-terminal` exec-flag inference and overrides (including multi-word `start --` and empty `""`).
+
+[POST_GATE]
+rktb --path . audit --strict && components/tui-suite/bin/tycho-tui-suite-verify.sh --self-test && grep -qE '^\[slots\.launcher\]' components/tui-suite/config/slots.toml && grep -qE '^\[slots\.network_tui\]' components/tui-suite/config/slots.toml && grep -qE 'TYCHO_TERMINAL_EXEC_FLAG' components/tui-suite/bin/tycho-slot-launch
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AL: Fix `bar` `SwitchWorkspace` `GeometryCommits` IPC, Add `tycho-bar.service` & `/etc/tycho/bar.toml` Auto-Load (`BUG-0164`, `TASK-0163`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AL: Fix `tycho-bar` `SwitchWorkspace` IPC deserialization for `GeometryCommits` against a real compositor mock (`BUG-0164`), ship `systemd/tycho-bar.service` and default `config/bar.toml`, and auto-load user/system `bar.toml` on startup (`TASK-0163`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/src/lib.rs
+  - components/bar/src/main.rs
+  - components/bar/config/bar.toml (NEW)
+  - components/bar/systemd/tycho-bar.service (NEW)
+  - components/bar/README.md
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:193-202,850-868 (IpcPayload::GeometryCommits wire JSON shape)
+  - components/session-entry/systemd/tycho-session.target:1-5 (session target wiring)
+  - components/display-wallpaper/systemd/tycho-wallpaper.service (reference systemd user service)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/bar/Cargo.toml`, `components/bar/src/sni.rs`, `components/bar/src/ui.rs`, `components/tycho-compositor/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Clicking workspace pills in `tycho-bar` succeeds against live `tycho-compositor` `GeometryCommits` replies, and `tycho-bar` ships a ready-to-enable `systemd --user` unit plus automatic `/etc/tycho/bar.toml` and user config loading.
+
+Contract & Behavior:
+  1. `components/bar/src/lib.rs` (`BUG-0164`, `TASK-0163`):
+     - Add `GeometryCommits(serde_json::Value)` to `WireIpcPayload`.
+     - Update `SystemBarBackend::switch_workspace` to accept `WireIpcPayload::GeometryCommits(_) | WireIpcPayload::Ack` as `Ok(())` (still returning `BarError::IpcError` on other payload variants or `WireIpcResponse::Error`).
+     - Update the mock IPC server in `bar_snapshot_graceful_degradation_and_ipc_round_trip` so `SwitchWorkspace` returns the real `tycho-compositor` wire payload (`{"Ok":{"version":1,"payload":{"GeometryCommits":[[10,2,{"x":0,"y":0,"width":2560,"height":1410}]]}}}`) rather than `"Ack"`.
+     - Export `pub const SYSTEM_BAR_CONFIG_PATH: &str = "/etc/tycho/bar.toml";`, `pub fn load_effective_bar_config_with_paths(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<BarConfig, BarError>`, and `pub fn load_effective_bar_config(explicit: Option<&Path>) -> Result<BarConfig, BarError>`:
+       - Precedence: (1) explicit `--config <PATH>` (must exist and parse cleanly, erroring if missing or invalid), (2) user `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/bar.toml` if present as a file, (3) `/etc/tycho/bar.toml` if present as a file, (4) `BarConfig::default()`.
+       - Any malformed TOML or invalid bounds in an auto-discovered config file returns `Err(...)` rather than silently falling back.
+  2. `components/bar/src/main.rs`:
+     - Use `load_effective_bar_config(opts.config.as_deref())` instead of falling directly back to `BarConfig::default()` when `--config` is omitted, then apply `--position` and `--height` CLI overrides and `config.validate()`.
+  3. `components/bar/config/bar.toml` `(NEW)`:
+     - Ship a documented default `/etc/tycho/bar.toml` matching `BarConfig::default()` (`position = "top"`, `height_px = 30`, `clock_format`, `refresh_interval_ms`, `show_sni_tray = true`, `max_title_chars = 48`, and default command binaries) that validates via `BarConfig::from_toml_str`, with zero `/home/`, `sway`, or `COSMIC` references.
+  4. `components/bar/systemd/tycho-bar.service` `(NEW)`:
+     - Provide a systemd user unit with `[Unit]` (`Description=Project-Tycho Status Bar`, `PartOf=tycho-session.target`, `After=tycho-session.target`), `[Service]` (`Type=simple`, `ExecStart=/usr/bin/tycho-bar`, `Restart=on-failure`, `RestartSec=1s`), and `[Install]` (`WantedBy=tycho-session.target`).
+  5. `components/bar/README.md`:
+     - Document `/etc/tycho/bar.toml` and user config auto-load precedence, `systemd/tycho-bar.service`, and `GeometryCommits` workspace-switch IPC handling.
+
+Must still work:
+  - Existing `tycho-bar` CLI flags (`--status`, `--dry-run`, `--position`, `--height`, `--config`, `--socket`, `-h`/`--help`), `BarConfig::validate()` bounds, graceful degradation when compositor/CLIs are offline, and narrow/long-text bar formatting tests.
+
+Drops: none
+
+Tests:
+  - `bar_snapshot_graceful_degradation_and_ipc_round_trip`: mock compositor returns `GeometryCommits` JSON for `SwitchWorkspace { index: 2 }` -> `backend.switch_workspace(2)` returns `Ok(())` and records workspace `2`.
+  - `bar_config_effective_load_precedence_and_default_file_parses`: exercises `load_effective_bar_config_with_paths` across explicit > user > system > default, error on missing explicit path and invalid auto-loaded TOML, and parses `include_str!("../config/bar.toml")` via `BarConfig::from_toml_str`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'GeometryCommits' components/bar/src/lib.rs && grep -qE 'pub fn load_effective_bar_config' components/bar/src/lib.rs && grep -qE 'WantedBy=tycho-session\.target' components/bar/systemd/tycho-bar.service && test -f components/bar/config/bar.toml && grep -qE 'fn bar_config_effective_load_precedence_and_default_file_parses' components/bar/src/lib.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AM: Harden `bar` SNI Tray Protocol, Multi-Monitor Layer-Shell Windows & Event-Driven Wakeups (`BUG-0165`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AM: Add SNI `IconPixmap`, live `NewIcon`/`NewStatus`/`NewTitle` signal refresh, `SecondaryActivate`/`ContextMenu` actions, hidden `Passive` items, multi-monitor `gdk::Monitor` bar windows with hotplug tracking, and coalesced event-driven wakeups (removing 100 ms polling) in `components/bar` (`BUG-0165`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/src/sni.rs
+  - components/bar/src/ui.rs
+  - components/bar/src/lib.rs
+READ_ONLY_REFS:
+  - components/bar/Cargo.toml (zbus 5, gtk4 0.9, gtk4-layer-shell 0.5)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/bar/Cargo.toml`, `components/bar/Cargo.lock`, `components/bar/src/main.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'GeometryCommits' components/bar/src/lib.rs
+
+[MUTATION_SPEC]
+Goal: Tray apps using `IconPixmap`, live icon/status updates, right-click `ContextMenu`, middle-click `SecondaryActivate`, or `Passive` status behave accurately across all connected monitors, and `tycho-bar` wakes strictly on compositor/SNI events without a 100 ms busy-poll timer or redundant subprocess spawns on every focus change.
+
+Contract & Behavior:
+  1. `components/bar/src/sni.rs` & `components/bar/src/lib.rs`:
+     - Export `pub struct SniIconPixmap { pub width: i32, pub height: i32, pub rgba: Vec<u8> }` and `pub fn select_best_icon_pixmap(candidates: &[(i32, i32, Vec<u8>)], target_px: i32) -> Option<SniIconPixmap>`:
+       - Reject candidates with `width <= 0`, `height <= 0`, `width > 256`, `height > 256`, or `bytes.len() != (width as usize) * (height as usize) * 4`.
+       - Select the smallest valid candidate whose `max(width, height) >= target_px` (or largest valid candidate if all are `< target_px`), converting network-byte-order `ARGB32` pixels (`[A, R, G, B]`) into `RGBA8888` (`[R, G, B, A]`).
+     - Add `#[serde(default, skip_serializing)] pub icon_pixmap: Option<SniIconPixmap>` on `SniItemSummary` (updating test literals in `sni.rs`, `lib.rs`, and `ui.rs` so JSON snapshot output remains clean and compatible).
+     - Fetch `IconPixmap` (`Vec<(i32, i32, Vec<u8>)>`) alongside `Id`/`Title`/`IconName`/`Status` in `spawn_sni_metadata_fetch`, storing `select_best_icon_pixmap(..., 16)` in `SniState`.
+     - Export `pub fn secondary_activate_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Result<(), BarError>` (`SecondaryActivate`) and `pub fn context_menu_sni_item(service: &str, object_path: &str, x: i32, y: i32) -> Result<(), BarError>` (`ContextMenu`) on `org.kde.StatusNotifierItem` with the same token/path validation as `activate_sni_item`.
+     - Export `pub fn spawn_sni_watcher_with_notify(state: Arc<Mutex<SniState>>, on_change: Arc<dyn Fn() + Send + Sync>) -> Result<JoinHandle<()>, BarError>` (keeping `spawn_sni_watcher(state)` as a compatible wrapper):
+       - Watch `org.kde.StatusNotifierItem` signals (`NewIcon`, `NewStatus`, `NewTitle`, `NewAttentionIcon`, `NewOverlayIcon`) on the session bus via `zbus` match rules in addition to `NameOwnerChanged`.
+       - When a signal arrives for a registered item's sender/owner and object path, re-fetch its metadata + `IconPixmap` and invoke `on_change()`. Also invoke `on_change()` when initial registration metadata fetch completes or `NameOwnerChanged` removes an item.
+  2. `components/bar/src/ui.rs`:
+     - Export `pub fn visible_tray_items(items: &[SniItemSummary]) -> Vec<&SniItemSummary>` returning only items where `item.status != SniStatus::Passive` in slice order; use it when rendering `tray_box` so `Passive` SNI items are hidden instead of dimmed.
+     - Render `item.icon_pixmap` via `gdk::MemoryTexture::new(width, height, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from(&rgba), (width as usize) * 4)` into `gtk4::Image::from_paintable(Some(&texture))` (`pixel_size = 16`) whenever `icon_name` is empty and `icon_pixmap` is `Some(...)`.
+     - Attach `gtk4::GestureClick` controllers to each tray button for right-click (`button == 3` -> `context_menu_sni_item` via `spawn_worker`) and middle-click (`button == 2` -> `secondary_activate_sni_item` via `spawn_worker`), keeping primary click wired to `activate_sni_item`.
+     - Multi-monitor layer-shell windows: factor per-monitor bar construction (`build_bar_window_for_monitor(&config, Option<&gdk::Monitor>, ...)`) binding `window.set_monitor(monitor)`. Enumerate `gdk::Display::default().monitors()` at startup and create one bar window per `gdk::Monitor` (falling back to one unpinned window if zero monitors exist). Connect `monitors.connect_items_changed(...)` to attach bar windows on hotplugged monitors and close/remove bar windows for unplugged monitors, updating all live monitor widget sets from the shared snapshot.
+     - Event-driven wakeup without 100 ms polling: remove the `glib::timeout_add_local(Duration::from_millis(100), ...)` timer. Dispatch wakeups directly from the compositor `SubscribeEvents` thread and `spawn_sni_watcher_with_notify` via a coalesced `AtomicBool` + `glib::MainContext::default().invoke(...)`. On compositor/SNI wakeups, run a fast refresh that queries only compositor workspaces/state + `SniState` snapshot (zero external audio/network/power CLI subprocesses), reserving full subsystem telemetry refresh for the configurable `config.refresh_interval_ms` periodic timer and explicit audio/power button actions.
+
+Must still work:
+  - `tycho-bar --status`, `tycho-bar --dry-run`, narrow (`800px`) / wide (`1920px`) formatting with long focused titles and SSIDs, `SwitchWorkspace` `GeometryCommits` handling, and `--no-default-features` compilation (`#[cfg(feature = "gtk4-ui")]` boundaries preserved).
+
+Drops: none
+
+Tests:
+  - `sni_pixmap_argb32_conversion_selection_and_validation`: verifies `select_best_icon_pixmap` converts `[A,R,G,B]` to `[R,G,B,A]`, selects `16x16` over `32x32` and `8x8` for `target_px = 16`, falls back to largest `< 16` when no `>= 16` exists, and rejects zero/negative/oversized (`> 256`) or length-mismatched buffers.
+  - `sni_secondary_activate_and_context_menu_reject_invalid_tokens`: verifies `secondary_activate_sni_item` and `context_menu_sni_item` return `BarError::Validation` for empty/whitespace service names or relative object paths without touching D-Bus.
+  - `bar_ui_hides_passive_sni_items`: verifies `visible_tray_items` excludes `SniStatus::Passive` while retaining `Active` and `NeedsAttention` in deterministic order, and verifies narrow (`MIN_BAR_WIDTH_PX`) and long-text summary rendering.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub fn select_best_icon_pixmap' components/bar/src/sni.rs && grep -qE 'pub fn secondary_activate_sni_item' components/bar/src/sni.rs && grep -qE 'pub fn context_menu_sni_item' components/bar/src/sni.rs && grep -qE 'pub fn visible_tray_items' components/bar/src/ui.rs && grep -qE 'fn sni_pixmap_argb32_conversion_selection_and_validation' components/bar/src/sni.rs && grep -qE 'fn sni_secondary_activate_and_context_menu_reject_invalid_tokens' components/bar/src/sni.rs && grep -qE 'fn bar_ui_hides_passive_sni_items' components/bar/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AN: Harden `launcher` `.desktop` Parser, Spotlight `>` Hint & Frecency, `/etc/tycho/launcher.toml` & `dmenu` Filter (`BUG-0176`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AN: Harden `tycho-launcher` `.desktop` parsing (`TryExec`, Freedesktop escape unescaping, `[Desktop Action]`), add Spotlight bare `>` run hint and `FrecencyStore` ranking, ship `config/launcher.toml` with `/etc/tycho/launcher.toml` auto-load, and add pure-Rust `filter_dmenu_items` (`BUG-0176`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/launcher/src/desktop.rs
+  - components/launcher/src/spotlight.rs
+  - components/launcher/src/lib.rs
+  - components/launcher/config/launcher.toml (NEW)
+READ_ONLY_REFS:
+  - components/clipboard/bin/tycho-clipboard-ctl:12-13,54-58 (dmenu stdin/stdout picker contract)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/launcher/Cargo.toml`, `components/launcher/Cargo.lock`, `components/launcher/src/ui.rs`, `components/launcher/src/main.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: `tycho-launcher`'s core engine filters unavailable `TryExec=` apps, decodes Freedesktop string escapes, exposes `[Desktop Action]` entries, guides users typing bare `>`, boosts frequent/recent launches via `FrecencyStore`, auto-loads `/etc/tycho/launcher.toml`, and filters arbitrary stdin lines for `--dmenu`.
+
+Contract & Behavior:
+  1. `components/launcher/src/desktop.rs`:
+     - Export `pub struct DesktopAction { pub id: String, pub name: String, pub exec: String, pub icon: String }` and add `#[serde(default)] pub actions: Vec<DesktopAction>` to `DesktopEntry` (preserving serde backward compatibility).
+     - Add Freedesktop desktop-entry string unescaping (`\s` -> `' '`, `\n` -> `'\n'`, `\t` -> `'\t'`, `\r` -> `'\r'`, `\\` -> `'\\'`) applied to `Name`, `Comment`, `GenericName`, `Keywords`, and action `Name` values (leaving `Exec` escaping for `split_exec_line`).
+     - Honor `TryExec=`: export `pub fn parse_desktop_str_with_path(content: &str, id: String, path: PathBuf, active_desktops: &[String], search_path: Option<&std::ffi::OsStr>) -> Option<DesktopEntry>` (with `parse_desktop_str` delegating using `env::var_os("PATH")`). When `TryExec=` is present and non-empty, verify the target path (absolute/contains `/` directly, or bare binary searched across `search_path`) exists as a regular file with any executable bit (`mode & 0o111 != 0`); return `None` otherwise.
+     - Parse `Actions=` semicolon-delimited IDs and matching `[Desktop Action <id>]` sections (`Name`, `Exec`, optional `Icon`) into `DesktopEntry.actions` in declared `Actions=` order, skipping actions missing non-empty `Name` or `Exec`.
+  2. `components/launcher/src/spotlight.rs`:
+     - Add `SpotlightItem::RunHint(String)` variant (with `SpotlightItemKind::Run`, `badge() == "RUN"`, title `"Type a command to run..."`, subtitle explaining `> <command>`) returned as a 1-element list when `raw_query.trim()` is bare `">"` (empty command after `>`), while `> <cmd>` continues returning `SpotlightItem::ShellCmd(cmd)`. Ensure `build_spotlight_launch_plan` returns `Err(LauncherError::EmptyCommand)` if invoked on `RunHint`.
+     - Export `pub struct FrecencyEntry { pub count: u32, pub last_used_epoch_secs: u64 }` and `pub struct FrecencyStore` with `new()`, `load_from_path(path: &Path) -> Self` (gracefully returning empty store on missing/corrupt file), `save_atomic(&self, path: &Path) -> Result<(), LauncherError>` (temp file + rename in same dir, `0o600` permissions), `record_launch(&mut self, key: &str, now_epoch_secs: u64)`, `score(&self, key: &str, now_epoch_secs: u64) -> u64` (frequency weighted by recency decay bucket), and `default_frecency_path() -> Option<PathBuf>` (`${XDG_STATE_HOME:-$HOME/.local/state}/tycho/launcher-frecency.json`).
+     - Export `pub fn search_spotlight_with_frecency(apps: &[DesktopEntry], actions: &[SpotlightItem], pinned_ids: &[String], frecency: &FrecencyStore, now_epoch_secs: u64, raw_query: &str, max_results: usize) -> Vec<SpotlightItem>`:
+       - Within the same text-match rank (`0..=4`), sort higher `frecency.score(...)` ahead of lower score before alphabetical tie-breaking.
+       - Include matching `DesktopEntry.actions` entries in non-empty query results (formatting title as `"<App Name> — <Action Name>"` as `SpotlightItem::Action` with parsed launch command).
+       - Keep `search_spotlight(...)` delegating to `search_spotlight_with_frecency` with an empty `FrecencyStore`.
+  3. `components/launcher/src/lib.rs` & `components/launcher/config/launcher.toml` `(NEW)`:
+     - Export `pub const SYSTEM_LAUNCHER_CONFIG_PATH: &str = "/etc/tycho/launcher.toml";`, `pub fn load_effective_launcher_config_with_paths(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<LauncherConfig, LauncherError>`, and `pub fn load_effective_launcher_config(explicit: Option<&Path>) -> Result<LauncherConfig, LauncherError>` (precedence: explicit `--config` > user `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/launcher.toml` > `/etc/tycho/launcher.toml` > `LauncherConfig::default()`).
+     - Export `pub fn filter_dmenu_items(items: &[String], query: &str) -> Vec<(usize, String)>`: empty/whitespace query returns all items with original indices in order; non-empty query matches case-insensitively, ranking prefix matches before interior substring matches while preserving original index order within each rank.
+     - Create `components/launcher/config/launcher.toml` `(NEW)` matching `LauncherConfig::default()` with clear comments (zero `/home/`, `sway`, `COSMIC`).
+
+Must still work:
+  - Existing `DesktopEntry` tests (`OnlyShowIn`/`NotShowIn`, `NoDisplay`/`Hidden`, category matching), `LoadedSlots` layered `slots.toml`/`user.d/*.toml` resolution (including `"control"` fallback), `acquire_or_toggle` `0o600` socket safety, and `SpotlightItem::ShellCmd` execution plans.
+
+Drops: none
+
+Tests:
+  - `desktop_parser_honors_try_exec_escapes_and_desktop_actions`: verifies missing/non-executable `TryExec` returns `None`, executable `TryExec` in temp search path passes, `\s`/`\n`/`\\` unescape in `Name`/`Comment`, and `[Desktop Action new-window]` populates `entry.actions`.
+  - `spotlight_bare_run_prefix_returns_hint_and_frecency_boosts_rank`: verifies `search_spotlight` on `">"` returns `[SpotlightItem::RunHint(_)]`, `FrecencyStore` atomic round-trip + score decay works, and `search_spotlight_with_frecency` ranks a recently launched app ahead of an equal-rank alphabetical peer and surfaces `[Desktop Action]` matches.
+  - `launcher_effective_config_precedence_default_file_and_dmenu_filter`: verifies explicit > user > system > default precedence, parses `include_str!("../config/launcher.toml")` via `LauncherConfig::from_toml_str`, and tests `filter_dmenu_items` empty, prefix-before-substring, case-insensitive, and empty-result behavior.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && test -f components/launcher/config/launcher.toml && grep -qE 'pub struct DesktopAction' components/launcher/src/desktop.rs && grep -qE 'pub struct FrecencyStore' components/launcher/src/spotlight.rs && grep -qE 'pub fn filter_dmenu_items' components/launcher/src/lib.rs && grep -qE 'fn desktop_parser_honors_try_exec_escapes_and_desktop_actions' components/launcher/src/desktop.rs && grep -qE 'fn spotlight_bare_run_prefix_returns_hint_and_frecency_boosts_rank' components/launcher/src/spotlight.rs && grep -qE 'fn launcher_effective_config_precedence_default_file_and_dmenu_filter' components/launcher/src/lib.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AO: Harden `launcher` GTK 4 UI, Add `--dmenu` Picker, Incremental Rows, `Layer::Overlay` & Deferred Scan (`BUG-0176`, `TASK-0168`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AO: Fix `tycho-launcher` capture-phase arrow navigation, add visible launch error banner and empty-state UI, reuse `ListBoxRow` widgets incrementally, promote layer-shell popups to `Layer::Overlay`, defer `.desktop` scanning past toggle-socket acquisition, and wire `--dmenu` CLI + GTK 4 picker (`BUG-0176`, `TASK-0168`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/launcher/src/ui.rs
+  - components/launcher/src/main.rs
+  - components/launcher/README.md
+READ_ONLY_REFS:
+  - components/launcher/src/lib.rs (load_effective_launcher_config, filter_dmenu_items, acquire_or_toggle)
+  - components/launcher/src/spotlight.rs (FrecencyStore, search_spotlight_with_frecency, SpotlightItem::RunHint)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/launcher/Cargo.toml`, `components/launcher/Cargo.lock`, `components/launcher/src/desktop.rs`, `components/launcher/src/spotlight.rs`, `components/launcher/src/lib.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn filter_dmenu_items' components/launcher/src/lib.rs && grep -qE 'pub struct FrecencyStore' components/launcher/src/spotlight.rs
+
+[MUTATION_SPEC]
+Goal: Keyboard navigation reaches App Menu sidebar/footer buttons cleanly, launch failures and empty searches display clear UI feedback instead of failing silently, keystrokes update recycled `ListBoxRow` widgets on `Layer::Overlay` without rebuilding rows, toggling an open launcher exits without scanning `.desktop` files, and `tycho-launcher --dmenu` works as the Wayland stdin/stdout picker for `clipboard`.
+
+Contract & Behavior:
+  1. `components/launcher/src/ui.rs`:
+     - **Capture-phase arrow fix (`BUG-0176`):** update `handle_app_menu_key(key, search_focused, button_focused)` so when `button_focused` is `true`, `LauncherKey::Up`, `LauncherKey::Down`, and `LauncherKey::Return` return `LauncherDisposition::PassThrough` (preserving `Escape` -> `Close` and `CtrlF`/`Slash` -> `FocusSearch`).
+     - **`Layer::Overlay` (`TASK-0168`):** switch App Menu, Spotlight, and Dmenu `gtk4-layer-shell` windows from `Layer::Top` to `Layer::Overlay` and report `Layer::Overlay` in `format_launcher_dry_run_summary`.
+     - **Visible error feedback & empty-state UI (`BUG-0176`):**
+       - Add a hidden-by-default `.launcher-error` banner `gtk4::Label` (ellipsized, wrapped or max-width-bounded for narrow viewports `>= MIN_MENU_WIDTH_PX` / `MIN_SPOTLIGHT_WIDTH_PX`) in App Menu and Spotlight; when building a launch plan fails or when activating `SpotlightItem::RunHint`, display the error/hint message in the banner and keep the window open (clearing the banner on next query edit or row selection).
+       - Display a non-activatable empty-state placeholder (`"No matching applications"` in App Menu, `"No matching results"` in Spotlight, `"No matching items"` in Dmenu) whenever the filtered result list is empty.
+     - **Incremental `ListBoxRow` reuse (`TASK-0168`):** replace full `while let Some(child) = list_box.first_child() { list_box.remove(&child); }` teardown per keystroke in App Menu and Spotlight with a reusable row pool holding child widget handles (icon, title label, subtitle label, optional badge label); update existing rows in place, append new rows only when `results.len() > pool.len()`, and hide excess rows (`row.set_visible(false)`) when `results.len() < pool.len()`.
+     - **Frecency integration:** load `FrecencyStore` in Spotlight via `search_spotlight_with_frecency`, and record + atomically persist launched app/action keys (best-effort, non-fatal on I/O error) on successful launch.
+     - **Deferred `.desktop` scan (`TASK-0168`):** export lazy entry-loading variants `pub fn run_app_menu_with_loader<F>(config, slots, load_entries: F, toggle_socket, dry_run)` and `pub fn run_spotlight_with_loader<F>(config, slots, load_entries: F, toggle_socket, dry_run)` (where `F: FnOnce() -> Vec<DesktopEntry>`) that invoke `acquire_or_toggle` **before** calling `load_entries()` so toggling an already-open instance exits immediately with zero `.desktop` filesystem scan; keep `run_app_menu` / `run_spotlight` as thin wrappers delegating to them (and update `--no-default-features` stubs to match).
+     - **Dmenu picker (`BUG-0176`):** add `LauncherMode::Dmenu`, `pub const DMENU_NAMESPACE: &str = "tycho-dmenu";`, and `pub fn run_dmenu(config: LauncherConfig, items: Vec<String>, prompt: Option<String>, toggle_socket: PathBuf, dry_run: bool) -> Result<Option<String>, LauncherError>` (with `--no-default-features` stub). Uses `Layer::Overlay`, `KeyboardMode::Exclusive`, minimum width `MIN_SPOTLIGHT_WIDTH_PX`, ellipsized long lines, live `filter_dmenu_items` filtering, reusable `ListBoxRow` pool, `Up`/`Down`/`Return`/`Escape`/focus-out/toggle dismissal, returning `Ok(Some(selected_line))` on activation or `Ok(None)` on cancel.
+  2. `components/launcher/src/main.rs`:
+     - Replace local config loading with `load_effective_launcher_config(options.config.as_deref())`.
+     - Add `--dmenu` mode and `--prompt <TEXT>` option to `parse_args` (`--dmenu` mutually exclusive with `--spotlight`, `--list-apps`, and `--search`).
+     - In `AppMenu` and `Spotlight` modes, defer `load_desktop_entries_from_dirs` behind `run_app_menu_with_loader` / `run_spotlight_with_loader` (and skip `.desktop` scanning completely in `--dmenu` mode).
+     - In `--dmenu` mode: read lines from `stdin` (preserving line text without trailing `\n`/`\r`), print dry-run summary on `--dry-run`, otherwise invoke `run_dmenu`; print selected line to `stdout` and return `ExitCode::SUCCESS`, or return `ExitCode::FAILURE` with empty `stdout` on cancellation (`Ok(None)`).
+  3. `components/launcher/README.md`:
+     - Document `--dmenu`, `--prompt`, `/etc/tycho/launcher.toml`, frecency persistence, `Layer::Overlay`, and deferred toggle-first startup.
+
+Must still work:
+  - Existing `--spotlight`, `--list-apps`, `--search`, `--config`, `--slots-dir`, `--toggle-socket`, `--dry-run` flows, post-dismissal `CommandLauncher` execution, `FOCUS_OUT_GRACE_MS`, and zero GTK animations.
+
+Drops: none
+
+Tests:
+  - `app_menu_key_passes_arrows_and_return_through_when_button_focused`: verifies `handle_app_menu_key` returns `PassThrough` for `Up`/`Down`/`Return` when `button_focused == true`, `MovePrev`/`MoveNext`/`ActivateSelected` when `button_focused == false`, and `Close` on `Escape` in both states.
+  - `launcher_dry_run_reports_overlay_layer_and_dmenu_mode`: verifies `format_launcher_dry_run_summary` reports `Layer::Overlay` for `AppMenu`, `Spotlight`, and `Dmenu` at narrowest supported widths (`MIN_MENU_WIDTH_PX`/`MIN_SPOTLIGHT_WIDTH_PX`) and truncates long entry text cleanly.
+  - `cli_parses_dmenu_prompt_and_rejects_conflicting_modes`: verifies `parse_args` accepts `--dmenu`, `--dmenu --prompt "Clipboard:"`, `--dmenu --dry-run`, and rejects `--dmenu --spotlight`, `--dmenu --list-apps`, `--dmenu --search foo`, and bare `--prompt`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'pub fn run_dmenu' components/launcher/src/ui.rs && grep -qE 'Layer::Overlay' components/launcher/src/ui.rs && grep -qE 'fn app_menu_key_passes_arrows_and_return_through_when_button_focused' components/launcher/src/ui.rs && grep -qE 'fn launcher_dry_run_reports_overlay_layer_and_dmenu_mode' components/launcher/src/ui.rs && grep -qE 'fn cli_parses_dmenu_prompt_and_rejects_conflicting_modes' components/launcher/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AP: Complete `session-entry` Autostart, `--xwayland`/`--outputs-config`/`startup.toml`, Workspace-Map Sync, Signal Teardown & Metadata Fix (`BUG-0168`, `BUG-0169`, `BUG-0170`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AP: Wire `tycho-session.target` to all shell and plumbing units, add `--xwayland` to `tycho.desktop`, wire `--outputs-config` & `/etc/tycho/startup.toml` fallback (`BUG-0168`), synchronize startup workspace window mapping and `SIGTERM`/`SIGHUP`/`SIGINT` teardown (`BUG-0169`), and reconcile `session-entry` Rust-crate metadata (`BUG-0170`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/session-entry/src/ipc.rs
+  - components/session-entry/src/lib.rs
+  - components/session-entry/src/main.rs
+  - components/session-entry/systemd/tycho-session.target
+  - components/session-entry/wayland-sessions/tycho.desktop
+  - components/session-entry/config/startup.toml (NEW)
+  - components/session-entry/nebulous.component.toml
+  - .rocket/components/session-entry.toml
+  - components/session-entry/README.md
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/ipc.rs:143-151,805-822 (GetWorkspaces response format)
+  - components/tycho-compositor/src/output_config.rs:11-18,144-188 (SYSTEM_OUTPUTS_CONFIG_PATH)
+  - .rocket/project.toml:394-397 (desktop -> session-entry contains edge)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/session-entry/Cargo.toml`, `components/session-entry/Cargo.lock`, `.rocket/project.toml`, `components/tycho-compositor/*`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+test -f components/bar/systemd/tycho-bar.service
+
+[MUTATION_SPEC]
+Goal: A freshly logged-in Tycho Wayland session launches `tycho-compositor` with XWayland and `/etc/tycho/outputs.toml`, autostarts all shell and plumbing user units via `tycho-session.target`, loads `/etc/tycho/startup.toml` with workspace-map synchronization, tears down cleanly on `SIGTERM`/`SIGHUP`/`SIGINT`, and exposes accurate Rust-crate metadata.
+
+Contract & Behavior:
+  1. `components/session-entry/systemd/tycho-session.target` & `wayland-sessions/tycho.desktop` (`BUG-0168`):
+     - Update `tycho-session.target` `Wants=` to list `graphical-session-pre.target`, `tycho-audio.target`, shell units (`tycho-bar.service`, `tycho-notifications.service`, `tycho-osd.service`), and all 8 plumbing units (`tycho-wallpaper.service`, `tycho-keyring.service`, `tycho-polkit-agent.service`, `tycho-idle.service`, `tycho-clipboard.service`, `tycho-input.service`, `tycho-desktop-compat.service`, `tycho-removable-media.service`). Preserve `BindsTo=graphical-session.target` and `After=graphical-session-pre.target`.
+     - Update `tycho.desktop` `Exec=` to `tycho-session start --backend drm --xwayland`.
+  2. `components/session-entry/config/startup.toml` `(NEW)` (`BUG-0168`):
+     - Ship a valid default `/etc/tycho/startup.toml` (`entries = []` with commented example entries illustrating `cmd`, `args`, `workspace`, `zone_preset`, `wait_for_map`) that parses cleanly with `parse_startup_profile`.
+  3. `components/session-entry/src/ipc.rs` & `components/session-entry/src/lib.rs` (`BUG-0169`):
+     - Add `GetWorkspaces` variant to `IpcCommand` in `ipc.rs` (serializes as `"GetWorkspaces"`, matching `tycho-compositor`).
+     - Add optional `#[serde(default)] pub wait_for_map: Option<bool>` and `#[serde(default)] pub map_timeout_ms: Option<u64>` fields to `StartupEntry`.
+     - Export `pub fn execute_startup_profile_with_sync<R: ProcessRunner, T: IpcTransport>(runner: &mut R, ipc: &mut T, env: &SessionEnv, profile: &StartupProfile, default_map_timeout: Duration, poll_interval: Duration) -> Result<(), SessionError>` (with `execute_startup_profile` delegating using `Duration::from_millis(1500)` and `Duration::from_millis(50)`):
+       - Determine whether an entry should wait for a window to map on its target workspace: `true` if `entry.wait_for_map == Some(true)`, `false` if `entry.wait_for_map == Some(false)`, otherwise `true` when `entry.workspace.is_some()` and a subsequent entry specifies a different workspace (`next.workspace != entry.workspace`).
+       - When waiting is enabled for workspace `target_ws`, query `IpcCommand::GetWorkspaces` before `spawn_detached` to capture the baseline `window_count` for `target_ws` (defaulting to `0` if absent or non-array). After `spawn_detached`, poll `IpcCommand::GetWorkspaces` at `poll_interval` up to `entry.map_timeout_ms.map(Duration::from_millis).unwrap_or(default_map_timeout)` until `target_ws`'s `window_count > baseline`; if the timeout expires without a new window mapping, log a warning to `stderr` and proceed to the next entry without failing login.
+  4. `components/session-entry/src/main.rs` (`BUG-0168`, `BUG-0169`):
+     - Add `--outputs-config <PATH>` CLI option to `start` (`StartOptions.outputs_config: Option<PathBuf>`).
+     - Add `resolve_outputs_config_path_with(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Option<PathBuf>`: returns `explicit` unconditionally when `Some`, otherwise `user_path` if `is_file()`, otherwise `system_path` (`/etc/tycho/outputs.toml`) if `is_file()`, else `None`. Pass `--outputs-config <PATH>` to `tycho-compositor` whenever resolved to `Some(path)`.
+     - Add `resolve_startup_profile_path_with(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Option<PathBuf>` so `resolve_profile_for_start` falls back to `/etc/tycho/startup.toml` when no user startup profile exists.
+     - Register an async-signal-safe `SIGTERM`/`SIGHUP`/`SIGINT` handler via `libc::sigaction` setting a static `AtomicBool` (`SHUTDOWN_REQUESTED`). Replace bare `child.wait()` in `run_start` with testable helper `wait_for_compositor_or_signal(child: &mut Child, socket: &Path, shutdown_flag: &AtomicBool, grace_timeout: Duration, poll_interval: Duration) -> Result<ExitStatus, String>`: poll `child.try_wait()` until either the compositor exits or `shutdown_flag` is set; on signal receipt, send best-effort `IpcCommand::ExitSession` over `socket` and `libc::kill(child_pid, libc::SIGTERM)`, wait up to `grace_timeout` (`3s` in `run_start`) for clean exit, escalate to `child.kill()` + `child.wait()` if still alive, and always run `stop_session_target()` when `started_target` is `true`.
+  5. `components/session-entry/nebulous.component.toml`, `.rocket/components/session-entry.toml` & `components/session-entry/README.md` (`BUG-0170`):
+     - Update `components/session-entry/nebulous.component.toml` to `component_type = "rust_crate"`, `tech_stack = ["rust", "systemd", "dbus"]`, and accurate description (removing `"compiling tycho-control config"`).
+     - Update `.rocket/components/session-entry.toml` `tech_stack = ["rust", "systemd", "dbus"]` and matching `description`, strictly preserving the `rocket-bench` dual sub-component invariant (`parent_id = "desktop"` matching the `kind = "contains"` edge in `.rocket/project.toml`, unique `[position] col = 0, row = 0`, and all `[[features]]` / `[[external_tasks]]`).
+     - Update `components/session-entry/README.md` covering `--outputs-config`, `/etc/tycho/startup.toml`, full `tycho-session.target` unit wiring, workspace-map sync, and signal teardown.
+
+Must still work:
+  - Existing `tycho-session` `wait-ready --pid` `SO_PEERCRED` & `/proc/{pid}/stat` checks, `ensure_socket_not_in_use`, `apply-profile`, `exit`, `--dry-run`, `--no-systemd`, `propagate_session_env`, and `run_start_fails_fast_when_compositor_exits_immediately`.
+
+Drops: none
+
+Tests:
+  - `startup_profile_waits_for_workspace_window_map_before_switching`: mock `IpcTransport` returns `GetWorkspaces` with workspace 1 `window_count = 0` pre-spawn, then `0`, then `1` -> asserts entry 2's `SwitchWorkspace { index: 2 }` is dispatched only after workspace 1 reaches `window_count == 1`; also verifies bounded timeout continues to entry 2 without returning `Err`.
+  - `resolve_outputs_config_and_startup_profile_fall_back_to_etc_tycho`: verifies explicit > user > `/etc/tycho/outputs.toml` and `/etc/tycho/startup.toml` resolution, `--outputs-config` CLI parsing, and `parse_startup_profile(include_str!("../config/startup.toml"))` succeeds.
+  - `wait_for_compositor_or_signal_requests_graceful_teardown`: spawns a dummy sleeping child (`sleep 30`), sets `shutdown_flag` to `true` -> `wait_for_compositor_or_signal` terminates the child and returns well within the grace timeout without hanging.
+
+[POST_GATE]
+rktb --path . audit --strict && rktb --path . audit --strict | grep -qx 'No audit findings.' && (cd components/session-entry && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'tycho-bar\.service' components/session-entry/systemd/tycho-session.target && grep -qE -- '--xwayland' components/session-entry/wayland-sessions/tycho.desktop && test -f components/session-entry/config/startup.toml && grep -qE 'component_type = "rust_crate"' components/session-entry/nebulous.component.toml && grep -qE 'pub fn execute_startup_profile_with_sync' components/session-entry/src/lib.rs && grep -qE 'fn startup_profile_waits_for_workspace_window_map_before_switching' components/session-entry/src/lib.rs && grep -qE 'fn resolve_outputs_config_and_startup_profile_fall_back_to_etc_tycho' components/session-entry/src/main.rs && grep -qE 'fn wait_for_compositor_or_signal_requests_graceful_teardown' components/session-entry/src/main.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

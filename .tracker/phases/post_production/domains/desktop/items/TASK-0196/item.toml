@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0196"
+type = "task"
+title = 'Align tui-suite config/slots.toml to all 17 canonical tycho-control default slots (fixing bar "Apps" exit 2 and wiring D14 network_tui) and make --in-terminal exec flag configurable (--terminal-exec-flag, TYCHO_TERMINAL_EXEC_FLAG, terminal-basename inference) (BUG-0166)'
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-10T12:22:39Z"
+updated_at = "2026-12-10T12:22:39Z"
+source_ref = "STEP 5AK"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
