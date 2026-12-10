@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0191"
 type = "task"
 title = "Implement zwlr_output_manager_v1 v4 (wlr-output-management head/mode advertisement, test/apply configuration validation, live DRM/state reconfiguration) and update tycho-compositor/README.md (TASK-0166)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T02:38:41Z"
-updated_at = "2026-12-10T04:00:18Z"
+updated_at = "2026-12-10T04:16:43Z"
 source_ref = "STEP 5AF"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 8
 iteration_count = 1
+last_timer_session = "TASK-0191@2026-12-10T04:08:18Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "4426032"
+summary = "STEP 5AF: Implement `zwlr_output_manager_v1` (`wlr-output-management`) & Document Phase 5D Protocols (`TASK-0166`) (phased check PASS)"
