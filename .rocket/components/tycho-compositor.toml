@@ -39,7 +39,7 @@ external_id = "FEAT-0024"
 
 [[external_tasks]]
 external_id = "STEPS-tycho-compositor"
-title = "Completed 9 implementation steps"
+title = "Completed 12 implementation steps"
 status = "complete"
 
 [[external_tasks]]
@@ -110,31 +110,36 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0203"
 title = "tycho-compositor: DRM ext_session_lock_v1.locked hangs indefinitely when all outputs are DPMS-Off or zero outputs are connected"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0204"
 title = "tycho-compositor: DRM apply_wlr_output_reconfigure clobbers 90/270-degree rotated output dimensions and neighbor positions"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0205"
 title = "tycho-compositor: compute_capture_geometry truncates 90/270-degree rotated screencopy captures"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0206"
 title = "tycho-compositor: Non-zero primary output logical origin places fullscreen windows off-screen at (0,0) and loses origin on resize"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0207"
 title = "tycho-compositor: DRM DPMS-Off clear() error permanently suppresses retries and VT-resume reconfigure_scanout skips DPMS-Off re-apply"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0208"
 title = "tycho-compositor: Secondary-output LockSurface receives primary fractional scale and unrotated dimensions"
+status = "complete"
+
+[[external_tasks]]
+external_id = "BUG-0211"
+title = "tycho-compositor: Stale last_render_failed polls DRM loop every 16ms while DPMS-Off and delays DPMS-On wake"
 status = "pending"
 
 [[external_tasks]]

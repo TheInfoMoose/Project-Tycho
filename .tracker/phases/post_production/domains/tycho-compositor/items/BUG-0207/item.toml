@@ -2,11 +2,11 @@
 id = "BUG-0207"
 type = "bug"
 title = "tycho-compositor: DRM DPMS-Off clear() error permanently suppresses retries and VT-resume reconfigure_scanout skips DPMS-Off re-apply"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T04:39:32Z"
-updated_at = "2026-12-10T04:39:43Z"
+updated_at = "2026-12-10T11:53:13Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "360afc3"
+summary = "STEP 5AG: Defer DRM DPMS-Off clear() while VBlank pending, retry after clear() error, and reset applied_power_mode on VT resume"
