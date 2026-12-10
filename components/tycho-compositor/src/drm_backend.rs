@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -245,12 +246,36 @@ pub fn plan_drm_outputs_for_connectors(
     connected: &[(String, Vec<DrmModeCandidate>)],
     profiles: &[OutputProfileConfig],
 ) -> Result<Vec<(ResolvedOutput, DrmModeCandidate)>, OutputConfigError> {
+    let planned =
+        plan_drm_outputs_for_connectors_with_transforms(connected, profiles, &HashMap::new())?;
+    Ok(planned
+        .into_iter()
+        .map(|(resolved, chosen, _transform)| (resolved, chosen))
+        .collect())
+}
+
+/// Plans multi-output DRM/KMS mode selection and logical arrangement for all currently
+/// connected connectors, honoring per-connector [`smithay::utils::Transform`] rotations.
+///
+/// For `90°`/`270°` rotated outputs (`_90`, `_270`, `Flipped90`, `Flipped270`), swapped
+/// `(height, width)` dimensions are passed into [`arrange_outputs`] so rotated `logical_rect`,
+/// `aspect_profile`, explicit overlap validation against flush neighbors, and auto-placement
+/// offsets reflect rotated logical bounds, while each returned [`ResolvedOutput::physical_px`]
+/// retains the chosen hardware mode's unrotated `(width, height)`.
+pub fn plan_drm_outputs_for_connectors_with_transforms(
+    connected: &[(String, Vec<DrmModeCandidate>)],
+    profiles: &[OutputProfileConfig],
+    transforms: &HashMap<String, smithay::utils::Transform>,
+) -> Result<Vec<(ResolvedOutput, DrmModeCandidate, smithay::utils::Transform)>, OutputConfigError> {
+    use smithay::utils::Transform;
+
     if connected.is_empty() {
         return Ok(Vec::new());
     }
 
     let mut effective_configs = Vec::with_capacity(connected.len());
     let mut chosen_modes = Vec::with_capacity(connected.len());
+    let mut chosen_transforms = Vec::with_capacity(connected.len());
 
     for (connector_name, candidates) in connected {
         let matched_profile = profiles
@@ -282,9 +307,21 @@ pub fn plan_drm_outputs_for_connectors(
             continue;
         };
         let chosen = candidates[idx];
+        let transform = transforms
+            .get(connector_name)
+            .copied()
+            .unwrap_or(Transform::Normal);
+        let arrange_physical_px = if matches!(
+            transform,
+            Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+        ) {
+            (chosen.size_px.1, chosen.size_px.0)
+        } else {
+            chosen.size_px
+        };
         effective_configs.push(OutputProfileConfig {
             connector: connector_name.clone(),
-            physical_px: chosen.size_px,
+            physical_px: arrange_physical_px,
             refresh_mhz: chosen.refresh_mhz,
             scale,
             position,
@@ -292,9 +329,10 @@ pub fn plan_drm_outputs_for_connectors(
             allow_tearing,
         });
         chosen_modes.push(chosen);
+        chosen_transforms.push(transform);
     }
 
-    let resolved = match arrange_outputs(&effective_configs) {
+    let mut resolved = match arrange_outputs(&effective_configs) {
         Ok(arranged) => arranged,
         Err(OutputConfigError::OverlappingExplicitOutputs { .. }) => {
             for cfg in &mut effective_configs {
@@ -305,7 +343,16 @@ pub fn plan_drm_outputs_for_connectors(
         Err(err) => return Err(err),
     };
 
-    Ok(resolved.into_iter().zip(chosen_modes).collect())
+    for (item, chosen) in resolved.iter_mut().zip(&chosen_modes) {
+        item.physical_px = chosen.size_px;
+    }
+
+    Ok(resolved
+        .into_iter()
+        .zip(chosen_modes)
+        .zip(chosen_transforms)
+        .map(|((item, chosen), transform)| (item, chosen, transform))
+        .collect())
 }
 
 fn fallback_preferred_mode(modes: &[DrmModeCandidate]) -> Option<DrmModeCandidate> {
@@ -1198,6 +1245,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         crtc: crtc::Handle,
         drm_mode: DrmControlMode,
         resolved: ResolvedOutput,
+        transform: Transform,
     }
 
     /// Drains any unread kernel DRM events from the non-blocking device fd after
@@ -1271,6 +1319,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         drm: &DrmDevice,
         profiles: &[OutputProfileConfig],
         disabled_connectors: &HashSet<String>,
+        output_transforms: &HashMap<String, Transform>,
     ) -> Result<ConnectedDrmLayout, DrmBackendError> {
         let res_handles = drm
             .resource_handles()
@@ -1412,12 +1461,16 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             .iter()
             .map(|entry| (entry.connector_name.clone(), entry.candidates.clone()))
             .collect();
-        let planned = plan_drm_outputs_for_connectors(&connected_pairs, profiles)
-            .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
+        let planned = plan_drm_outputs_for_connectors_with_transforms(
+            &connected_pairs,
+            profiles,
+            output_transforms,
+        )
+        .map_err(|err| DrmBackendError::DrmDevice(err.to_string()))?;
 
         let mut selected = Vec::with_capacity(planned.len());
         let mut all_connected_heads = Vec::with_capacity(planned.len() + disabled_heads.len());
-        for (entry, (resolved, chosen_candidate)) in eligible.into_iter().zip(planned) {
+        for (entry, (resolved, chosen_candidate, transform)) in eligible.into_iter().zip(planned) {
             if let Some(mode_idx) = entry
                 .candidates
                 .iter()
@@ -1439,8 +1492,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     enabled: true,
                     current_mode: (resolved.physical_px, resolved.refresh_mhz),
                     position: (resolved.logical_rect.x, resolved.logical_rect.y),
-                    transform:
-                        smithay::reexports::wayland_server::protocol::wl_output::Transform::Normal,
+                    transform: crate::wlr_output_management::smithay_transform_to_wl(transform),
                     scale: resolved.scale,
                     adaptive_sync_enabled: resolved.vrr != VrrMode::Off,
                     vrr_supported: false,
@@ -1451,6 +1503,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     crtc: entry.crtc,
                     drm_mode: entry.hw_modes[mode_idx],
                     resolved,
+                    transform,
                 });
             }
         }
@@ -1999,8 +2052,13 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
     }
 
     let empty_disabled: HashSet<String> = HashSet::new();
-    let initial_layout =
-        select_connected_drm_outputs(&drm_device, &config.output_profiles, &empty_disabled)?;
+    let empty_transforms: HashMap<String, Transform> = HashMap::new();
+    let initial_layout = select_connected_drm_outputs(
+        &drm_device,
+        &config.output_profiles,
+        &empty_disabled,
+        &empty_transforms,
+    )?;
     let initial_selected = initial_layout.selected;
     if initial_selected.is_empty() {
         return Err(DrmBackendError::NoConnectedOutput);
@@ -2096,6 +2154,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         libinput_devices: Vec<LibinputDevice>,
         libinput: Libinput,
         output_profiles: Vec<OutputProfileConfig>,
+        output_transforms: HashMap<String, Transform>,
         disabled_connectors: HashSet<String>,
         session_active: bool,
         pending_hotplug: bool,
@@ -2340,6 +2399,9 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     self.output_profiles.push(profile);
                 }
             }
+            for (connector, transform) in reconfig.transforms {
+                self.output_transforms.insert(connector, transform);
+            }
             self.disabled_connectors = reconfig.disabled_connectors.into_iter().collect();
             self.reconfigure_scanout(ReconfigureReason::ActiveHotplug);
         }
@@ -2349,6 +2411,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 &self.drm,
                 &self.output_profiles,
                 &self.disabled_connectors,
+                &self.output_transforms,
             ) {
                 Ok(layout) => layout,
                 Err(err) => {
@@ -2379,7 +2442,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
 
             let mut existing_scanouts = std::mem::take(&mut self.scanouts);
-            let mut planned_slots: Vec<Option<(ActiveScanout, ResolvedOutput)>> =
+            let mut planned_slots: Vec<Option<(ActiveScanout, ResolvedOutput, Transform)>> =
                 std::iter::repeat_with(|| None)
                     .take(selected_list.len())
                     .collect();
@@ -2457,7 +2520,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     };
 
                     if let Some(active) = kept {
-                        planned_slots[idx] = Some((active, selected.resolved));
+                        planned_slots[idx] = Some((active, selected.resolved, selected.transform));
                     } else {
                         to_build.push((idx, selected));
                     }
@@ -2485,7 +2548,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         if !self.session_active {
                             new_scanout.tracker.on_pause_session();
                         }
-                        planned_slots[idx] = Some((new_scanout, selected.resolved));
+                        planned_slots[idx] =
+                            Some((new_scanout, selected.resolved, selected.transform));
                     }
                     Err(err) => {
                         tracing::error!(
@@ -2498,14 +2562,16 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
 
             let mut next_scanouts = Vec::with_capacity(planned_slots.len());
-            let mut next_resolved = Vec::with_capacity(planned_slots.len());
-            for (scanout, resolved) in planned_slots.into_iter().flatten() {
+            let mut next_resolved_with_transforms = Vec::with_capacity(planned_slots.len());
+            for (scanout, resolved, transform) in planned_slots.into_iter().flatten() {
                 next_scanouts.push(scanout);
-                next_resolved.push(resolved);
+                next_resolved_with_transforms.push((resolved, transform));
             }
 
             self.scanouts = next_scanouts;
-            self.bootstrap.state.apply_resolved_outputs(&next_resolved);
+            self.bootstrap
+                .state
+                .apply_resolved_outputs_with_transforms(&next_resolved_with_transforms, false);
             for head in &mut all_connected_heads {
                 if let Some(scanout) = self.scanouts.iter().find(|s| s.connector_name == head.name)
                 {
@@ -3038,6 +3104,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         libinput_devices: Vec::new(),
         libinput: libinput_context,
         output_profiles: config.output_profiles,
+        output_transforms: HashMap::new(),
         disabled_connectors: HashSet::new(),
         session_active: true,
         pending_hotplug: false,
@@ -4129,6 +4196,86 @@ mod tests {
         let empty = plan_drm_outputs_for_connectors(&[], &profiles)
             .expect("empty connected list must return empty Vec");
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn drm_planning_preserves_rotated_logical_dimensions_and_flush_neighbor_position() {
+        use smithay::utils::Transform;
+        use tycho_tiler::{AspectProfile, PixelRect};
+
+        let profiles = vec![
+            OutputProfileConfig {
+                connector: "DP-1".to_string(),
+                physical_px: (1920, 1080),
+                refresh_mhz: 60_000,
+                scale: 1.0,
+                position: Some((0, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
+            },
+            OutputProfileConfig {
+                connector: "HDMI-A-1".to_string(),
+                physical_px: (1920, 1080),
+                refresh_mhz: 60_000,
+                scale: 1.0,
+                position: Some((1080, 0)),
+                vrr: VrrMode::Off,
+                allow_tearing: false,
+            },
+        ];
+        let mode_1080p = vec![DrmModeCandidate {
+            size_px: (1920, 1080),
+            refresh_mhz: 60_000,
+            preferred: true,
+        }];
+        let mut transforms = HashMap::new();
+        transforms.insert("DP-1".to_string(), Transform::_90);
+        transforms.insert("HDMI-A-1".to_string(), Transform::Normal);
+
+        let planned = plan_drm_outputs_for_connectors_with_transforms(
+            &[
+                ("DP-1".to_string(), mode_1080p.clone()),
+                ("HDMI-A-1".to_string(), mode_1080p),
+            ],
+            &profiles,
+            &transforms,
+        )
+        .expect("rotated DP-1 with flush neighbor HDMI-A-1 at (1080, 0) must plan cleanly");
+
+        assert_eq!(planned.len(), 2);
+        let (dp1, dp1_mode, dp1_transform) = &planned[0];
+        assert_eq!(dp1.connector, "DP-1");
+        assert_eq!(dp1.physical_px, (1920, 1080));
+        assert_eq!(dp1_mode.size_px, (1920, 1080));
+        assert_eq!(*dp1_transform, Transform::_90);
+        assert_eq!(
+            dp1.logical_rect,
+            PixelRect {
+                x: 0,
+                y: 0,
+                width: 1080,
+                height: 1920,
+            }
+        );
+        assert_eq!(
+            dp1.aspect_profile,
+            AspectProfile::from_dimensions(1080, 1920)
+        );
+
+        let (hdmi, hdmi_mode, hdmi_transform) = &planned[1];
+        assert_eq!(hdmi.connector, "HDMI-A-1");
+        assert_eq!(hdmi.physical_px, (1920, 1080));
+        assert_eq!(hdmi_mode.size_px, (1920, 1080));
+        assert_eq!(*hdmi_transform, Transform::Normal);
+        assert_eq!(
+            hdmi.logical_rect,
+            PixelRect {
+                x: 1080,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            }
+        );
     }
 
     #[test]

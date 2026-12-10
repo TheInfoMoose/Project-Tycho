@@ -12,7 +12,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
-use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use smithay::wayland::compositor::{with_surface_tree_upward, TraversalAction};
 use smithay::wayland::dmabuf::{
     get_dmabuf, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
@@ -234,7 +234,14 @@ fn output_physical_dimensions_for(state: &TychoCompositorState, output: &Output)
     if let Some(mode) = output.current_mode() {
         let w = u32::try_from(mode.size.w).unwrap_or(1).max(1);
         let h = u32::try_from(mode.size.h).unwrap_or(1).max(1);
-        (w, h)
+        if matches!(
+            output.current_transform(),
+            Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+        ) {
+            (h, w)
+        } else {
+            (w, h)
+        }
     } else {
         let (lw, lh) = output_logical_dimensions(state, output);
         let scale = output.current_scale().fractional_scale();
@@ -1173,7 +1180,11 @@ pub(crate) fn fulfill_pending_screencopies_glow_impl(
             continue;
         };
         let (out_phys_w, out_phys_h) = output_physical_dimensions_for(state, &target_output);
-        let mut capture_tracker = OutputDamageTracker::from_output(&target_output);
+        let mut capture_tracker = OutputDamageTracker::new(
+            (out_phys_w as i32, out_phys_h as i32),
+            target_output.current_scale().fractional_scale(),
+            Transform::Normal,
+        );
         let is_full_output = capture.physical_region.loc.x == 0
             && capture.physical_region.loc.y == 0
             && capture.phys_w == out_phys_w
@@ -3437,10 +3448,10 @@ mod tests {
         layer_wl.commit();
         pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
 
-        // Capture HDMI-A-1 via zwlr_screencopy_manager_v1.
+        // Capture a local sub-region of HDMI-A-1 via zwlr_screencopy_manager_v1.capture_output_region.
         let frame_idx = client.frames.len();
         client.frames.push(FrameRecord::default());
-        let frame = screencopy.capture_output(0, &hdmi_output, &qh, frame_idx);
+        let frame = screencopy.capture_output_region(0, &hdmi_output, 8, 6, 32, 24, &qh, frame_idx);
         pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
 
         assert!(
@@ -3454,15 +3465,15 @@ mod tests {
         assert!(
             client.frames[frame_idx]
                 .buffers
-                .contains(&(wl_shm::Format::Argb8888, 64, 48, 64 * 4)),
-            "secondary output screencopy must advertise HDMI-A-1 physical dimensions 64x48, got {:?}",
+                .contains(&(wl_shm::Format::Argb8888, 32, 24, 32 * 4)),
+            "secondary output region screencopy must advertise local region 32x24, got {:?}",
             client.frames[frame_idx].buffers
         );
 
-        let dst_bytes = vec![0u8; 64 * 48 * 4];
+        let dst_bytes = vec![0u8; 32 * 24 * 4];
         let (dst_path, dst_file) = create_shm_file("secondary-capture", &dst_bytes);
         let dst_pool = shm.create_pool(dst_file.as_fd(), dst_bytes.len() as i32, &qh, ());
-        let dst_buf = dst_pool.create_buffer(0, 64, 48, 64 * 4, wl_shm::Format::Argb8888, &qh, ());
+        let dst_buf = dst_pool.create_buffer(0, 32, 24, 32 * 4, wl_shm::Format::Argb8888, &qh, ());
         frame.copy(&dst_buf);
         pump_secondary(&mut display, &mut state, &conn, &mut queue, &mut client);
 
@@ -3476,17 +3487,443 @@ mod tests {
         assert!(!client.frames[frame_idx].failed);
 
         let captured = std::fs::read(&dst_path).expect("read captured SHM file");
-        assert_eq!(captured.len(), 64 * 48 * 4);
+        assert_eq!(captured.len(), 32 * 24 * 4);
         assert!(
             captured
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .all(|px| *px == magenta_bgra),
-            "captured HDMI-A-1 pixels must match the magenta surface rendered on HDMI-A-1"
+            "captured HDMI-A-1 region pixels must match the magenta surface rendered on HDMI-A-1"
         );
 
         let _ = std::fs::remove_file(src_path);
         let _ = std::fs::remove_file(dst_path);
+    }
+
+    #[test]
+    fn screencopy_captures_rotated_90_output_full_and_subregion_without_truncation() {
+        use std::collections::HashMap;
+        use std::os::unix::net::UnixStream;
+
+        use smithay::utils::Transform;
+        use tycho_tiler::{AspectProfile, PixelRect};
+        use wayland_client::{EventQueue, WEnum};
+
+        use super::CLEAR_BGRA;
+        use crate::output_config::{ResolvedOutput, VrrMode};
+
+        #[derive(Default)]
+        struct RotatedCaptureClient {
+            compositor: Option<wl_compositor::WlCompositor>,
+            shm: Option<wl_shm::WlShm>,
+            layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+            screencopy_manager: Option<client_manager::ZwlrScreencopyManagerV1>,
+            outputs: HashMap<u32, (wl_output::WlOutput, Option<String>)>,
+            layer_configured: Option<(u32, u32)>,
+            frames: Vec<FrameRecord>,
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, ()> for RotatedCaptureClient {
+            fn event(
+                state: &mut Self,
+                registry: &wl_registry::WlRegistry,
+                event: wl_registry::Event,
+                _: &(),
+                _: &Connection,
+                qh: &QueueHandle<Self>,
+            ) {
+                if let wl_registry::Event::Global {
+                    name,
+                    interface,
+                    version,
+                } = event
+                {
+                    match interface.as_str() {
+                        "wl_compositor" => {
+                            state.compositor = Some(registry.bind(name, version.min(5), qh, ()));
+                        }
+                        "wl_shm" => {
+                            state.shm = Some(registry.bind(name, version.min(1), qh, ()));
+                        }
+                        "zwlr_layer_shell_v1" => {
+                            state.layer_shell = Some(registry.bind(name, version.min(4), qh, ()));
+                        }
+                        "zwlr_screencopy_manager_v1" => {
+                            state.screencopy_manager =
+                                Some(registry.bind(name, version.min(3), qh, ()));
+                        }
+                        "wl_output" => {
+                            let out = registry.bind(name, version.min(4), qh, name);
+                            state.outputs.insert(name, (out, None));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_output::WlOutput, u32> for RotatedCaptureClient {
+            fn event(
+                state: &mut Self,
+                _: &wl_output::WlOutput,
+                event: wl_output::Event,
+                global_name: &u32,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let wl_output::Event::Name { name } = event {
+                    if let Some(entry) = state.outputs.get_mut(global_name) {
+                        entry.1 = Some(name);
+                    }
+                }
+            }
+        }
+
+        impl Dispatch<wl_compositor::WlCompositor, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_compositor::WlCompositor,
+                _: wl_compositor::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_surface::WlSurface, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_surface::WlSurface,
+                _: wl_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm::WlShm, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm::WlShm,
+                _: wl_shm::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_shm_pool::WlShmPool, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_shm_pool::WlShmPool,
+                _: wl_shm_pool::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<wl_buffer::WlBuffer, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &wl_buffer::WlBuffer,
+                _: wl_buffer::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+                _: zwlr_layer_shell_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for RotatedCaptureClient {
+            fn event(
+                state: &mut Self,
+                layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+                event: zwlr_layer_surface_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let zwlr_layer_surface_v1::Event::Configure {
+                    serial,
+                    width,
+                    height,
+                } = event
+                {
+                    state.layer_configured = Some((width, height));
+                    layer.ack_configure(serial);
+                }
+            }
+        }
+
+        impl Dispatch<client_manager::ZwlrScreencopyManagerV1, ()> for RotatedCaptureClient {
+            fn event(
+                _: &mut Self,
+                _: &client_manager::ZwlrScreencopyManagerV1,
+                _: client_manager::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        impl Dispatch<client_frame::ZwlrScreencopyFrameV1, usize> for RotatedCaptureClient {
+            fn event(
+                state: &mut Self,
+                _: &client_frame::ZwlrScreencopyFrameV1,
+                event: client_frame::Event,
+                idx: &usize,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                let rec = &mut state.frames[*idx];
+                match event {
+                    client_frame::Event::Buffer {
+                        format: WEnum::Value(fmt),
+                        width,
+                        height,
+                        stride,
+                    } => {
+                        rec.buffers.push((fmt, width, height, stride));
+                    }
+                    client_frame::Event::BufferDone => {
+                        rec.buffer_done = true;
+                    }
+                    client_frame::Event::Flags { flags } => {
+                        rec.flags = Some(flags.into());
+                    }
+                    client_frame::Event::Ready { .. } => {
+                        rec.ready = true;
+                    }
+                    client_frame::Event::Failed => {
+                        rec.failed = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        fn pump_rotated(
+            display: &mut Display<TychoCompositorState>,
+            state: &mut TychoCompositorState,
+            conn: &Connection,
+            queue: &mut EventQueue<RotatedCaptureClient>,
+            client: &mut RotatedCaptureClient,
+        ) {
+            for _ in 0..8 {
+                let _ = conn.flush();
+                display.dispatch_clients(state).expect("dispatch server");
+                display.flush_clients().expect("flush server");
+                if let Some(guard) = conn.prepare_read() {
+                    let _ = guard.read();
+                }
+                queue.dispatch_pending(client).expect("dispatch client");
+            }
+        }
+
+        let mut display: Display<TychoCompositorState> =
+            Display::new().expect("failed to create Display");
+        let mut state = TychoCompositorState::new(display.handle(), 64, 32, None);
+        let dp1 = ResolvedOutput {
+            connector: "DP-1".to_string(),
+            physical_px: (64, 32),
+            refresh_mhz: 60_000,
+            scale: 1.0,
+            logical_rect: PixelRect {
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 32,
+            },
+            aspect_profile: AspectProfile::from_dimensions(64, 32),
+            vrr: VrrMode::Off,
+            allow_tearing: false,
+        };
+        let hdmi1 = ResolvedOutput {
+            connector: "HDMI-A-1".to_string(),
+            physical_px: (32, 16),
+            refresh_mhz: 60_000,
+            scale: 1.0,
+            logical_rect: PixelRect {
+                x: 64,
+                y: 0,
+                width: 16,
+                height: 32,
+            },
+            aspect_profile: AspectProfile::from_dimensions(16, 32),
+            vrr: VrrMode::Off,
+            allow_tearing: false,
+        };
+        state.apply_resolved_outputs_with_transforms(
+            &[(dp1, Transform::Normal), (hdmi1, Transform::_90)],
+            true,
+        );
+
+        let (server_sock, client_sock) = UnixStream::pair().expect("UnixStream::pair");
+        display
+            .handle()
+            .insert_client(server_sock, Arc::new(ClientState::default()))
+            .expect("insert_client");
+        let conn = Connection::from_socket(client_sock).expect("Connection");
+        let mut queue = conn.new_event_queue::<RotatedCaptureClient>();
+        let qh = queue.handle();
+        let mut client = RotatedCaptureClient::default();
+        let _registry = conn.display().get_registry(&qh, ());
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        let compositor = client.compositor.clone().expect("wl_compositor");
+        let shm = client.shm.clone().expect("wl_shm");
+        let layer_shell = client.layer_shell.clone().expect("zwlr_layer_shell_v1");
+        let screencopy = client
+            .screencopy_manager
+            .clone()
+            .expect("zwlr_screencopy_manager_v1");
+        let hdmi_output = client
+            .outputs
+            .values()
+            .find(|(_, name)| name.as_deref() == Some("HDMI-A-1"))
+            .map(|(out, _)| out.clone())
+            .expect("HDMI-A-1 wl_output must exist");
+
+        // Place a solid cyan layer-shell surface covering the lower half (0, 16, 16, 16)
+        // of rotated HDMI-A-1 (logical 16x32).
+        let cyan_bgra: [u8; 4] = [255, 255, 0, 255];
+        let mut src_bytes = Vec::with_capacity(16 * 16 * 4);
+        for _ in 0..(16 * 16) {
+            src_bytes.extend_from_slice(&cyan_bgra);
+        }
+        let (src_path, src_file) = create_shm_file("rotated-lower-half", &src_bytes);
+        let src_pool = shm.create_pool(src_file.as_fd(), src_bytes.len() as i32, &qh, ());
+        let src_buf = src_pool.create_buffer(0, 16, 16, 16 * 4, wl_shm::Format::Argb8888, &qh, ());
+
+        let layer_wl = compositor.create_surface(&qh, ());
+        let layer = layer_shell.get_layer_surface(
+            &layer_wl,
+            Some(&hdmi_output),
+            zwlr_layer_shell_v1::Layer::Top,
+            "rotated-lower-half".to_string(),
+            &qh,
+            (),
+        );
+        layer.set_anchor(
+            zwlr_layer_surface_v1::Anchor::Bottom
+                | zwlr_layer_surface_v1::Anchor::Left
+                | zwlr_layer_surface_v1::Anchor::Right,
+        );
+        layer.set_size(16, 16);
+        layer_wl.commit();
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+        assert_eq!(client.layer_configured, Some((16, 16)));
+
+        layer_wl.attach(Some(&src_buf), 0, 0);
+        layer_wl.damage(0, 0, 16, 16);
+        layer_wl.commit();
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        // 1. Full-output capture on rotated HDMI-A-1 must advertise 16x32 (not truncated to 16x16).
+        let full_idx = client.frames.len();
+        client.frames.push(FrameRecord::default());
+        let full_frame = screencopy.capture_output(0, &hdmi_output, &qh, full_idx);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(!client.frames[full_idx].failed);
+        assert!(client.frames[full_idx].buffer_done);
+        assert!(
+            client.frames[full_idx]
+                .buffers
+                .contains(&(wl_shm::Format::Argb8888, 16, 32, 16 * 4)),
+            "rotated 90deg full capture must advertise 16x32, got {:?}",
+            client.frames[full_idx].buffers
+        );
+
+        let full_dst_bytes = vec![0u8; 16 * 32 * 4];
+        let (full_dst_path, full_dst_file) = create_shm_file("rotated-full-cap", &full_dst_bytes);
+        let full_dst_pool =
+            shm.create_pool(full_dst_file.as_fd(), full_dst_bytes.len() as i32, &qh, ());
+        let full_dst_buf =
+            full_dst_pool.create_buffer(0, 16, 32, 16 * 4, wl_shm::Format::Argb8888, &qh, ());
+        full_frame.copy(&full_dst_buf);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        state.fulfill_pending_screencopies_software(true);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+        assert!(client.frames[full_idx].ready);
+        assert!(!client.frames[full_idx].failed);
+
+        let full_captured = std::fs::read(&full_dst_path).expect("read full captured SHM");
+        assert_eq!(full_captured.len(), 16 * 32 * 4);
+        let (full_pixels, _) = full_captured.as_chunks::<4>();
+        assert!(
+            full_pixels[..(16 * 16)].iter().all(|px| *px == CLEAR_BGRA),
+            "upper half of rotated 16x32 full capture must be background clear color"
+        );
+        assert!(
+            full_pixels[(16 * 16)..].iter().all(|px| *px == cyan_bgra),
+            "lower half of rotated 16x32 full capture must contain the cyan layer surface"
+        );
+
+        // 2. Sub-region capture (0, 16, 16, 16) must advertise 16x16 and return lower-half cyan pixels.
+        let sub_idx = client.frames.len();
+        client.frames.push(FrameRecord::default());
+        let sub_frame =
+            screencopy.capture_output_region(0, &hdmi_output, 0, 16, 16, 16, &qh, sub_idx);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        assert!(!client.frames[sub_idx].failed);
+        assert!(client.frames[sub_idx].buffer_done);
+        assert!(
+            client.frames[sub_idx]
+                .buffers
+                .contains(&(wl_shm::Format::Argb8888, 16, 16, 16 * 4)),
+            "rotated 90deg lower-half subregion capture must advertise 16x16, got {:?}",
+            client.frames[sub_idx].buffers
+        );
+
+        let sub_dst_bytes = vec![0u8; 16 * 16 * 4];
+        let (sub_dst_path, sub_dst_file) = create_shm_file("rotated-sub-cap", &sub_dst_bytes);
+        let sub_dst_pool =
+            shm.create_pool(sub_dst_file.as_fd(), sub_dst_bytes.len() as i32, &qh, ());
+        let sub_dst_buf =
+            sub_dst_pool.create_buffer(0, 16, 16, 16 * 4, wl_shm::Format::Argb8888, &qh, ());
+        sub_frame.copy(&sub_dst_buf);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+
+        state.fulfill_pending_screencopies_software(true);
+        pump_rotated(&mut display, &mut state, &conn, &mut queue, &mut client);
+        assert!(client.frames[sub_idx].ready);
+        assert!(!client.frames[sub_idx].failed);
+
+        let sub_captured = std::fs::read(&sub_dst_path).expect("read subregion captured SHM");
+        assert_eq!(sub_captured.len(), 16 * 16 * 4);
+        assert!(
+            sub_captured
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| *px == cyan_bgra),
+            "subregion (0, 16, 16, 16) on rotated HDMI-A-1 must return the lower-half cyan pixels"
+        );
+
+        let _ = std::fs::remove_file(src_path);
+        let _ = std::fs::remove_file(full_dst_path);
+        let _ = std::fs::remove_file(sub_dst_path);
     }
 }

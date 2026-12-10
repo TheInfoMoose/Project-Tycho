@@ -61,6 +61,7 @@ pub struct WlrOutputHeadDescriptor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WlrOutputReconfigure {
     pub profiles: Vec<OutputProfileConfig>,
+    pub transforms: HashMap<String, Transform>,
     pub disabled_connectors: Vec<String>,
 }
 
@@ -923,6 +924,7 @@ fn evaluate_configuration(
 
     let mut resolved_with_transforms: Vec<(ResolvedOutput, Transform)> = Vec::new();
     let mut reconfig_profiles: Vec<OutputProfileConfig> = Vec::new();
+    let mut reconfig_transforms: HashMap<String, Transform> = HashMap::new();
     let mut disabled_connectors: Vec<String> = Vec::new();
 
     for next in &proposed_heads {
@@ -962,7 +964,9 @@ fn evaluate_configuration(
             vrr: vrr_mode,
             allow_tearing,
         };
-        resolved_with_transforms.push((resolved, wl_transform_to_smithay(next.transform)));
+        let smithay_transform = wl_transform_to_smithay(next.transform);
+        resolved_with_transforms.push((resolved, smithay_transform));
+        reconfig_transforms.insert(next.name.clone(), smithay_transform);
         reconfig_profiles.push(OutputProfileConfig {
             connector: next.name.clone(),
             physical_px: next.current_mode.0,
@@ -978,6 +982,7 @@ fn evaluate_configuration(
     if needs_drm_reconfigure {
         state.queue_wlr_output_reconfigure(WlrOutputReconfigure {
             profiles: reconfig_profiles,
+            transforms: reconfig_transforms,
             disabled_connectors,
         });
     }
@@ -1999,5 +2004,101 @@ mod tests {
             );
             cfg.destroy();
         }
+    }
+
+    #[test]
+    fn wlr_output_reconfigure_carries_rotated_transforms() {
+        use smithay::utils::Transform;
+
+        let mut display: Display<TychoCompositorState> = Display::new().expect("wayland display");
+        let mut comp_state = TychoCompositorState::new(display.handle(), 1920, 1080, None);
+        let dp1_init = ResolvedOutput {
+            connector: "DP-1".to_string(),
+            physical_px: (1920, 1080),
+            refresh_mhz: 60_000,
+            scale: 1.0,
+            logical_rect: PixelRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            aspect_profile: AspectProfile::from_dimensions(1920, 1080),
+            vrr: VrrMode::Off,
+            allow_tearing: false,
+        };
+        let hdmi1_init = ResolvedOutput {
+            connector: "HDMI-A-1".to_string(),
+            physical_px: (1920, 1080),
+            refresh_mhz: 60_000,
+            scale: 1.0,
+            logical_rect: PixelRect {
+                x: 1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            aspect_profile: AspectProfile::from_dimensions(1920, 1080),
+            vrr: VrrMode::Off,
+            allow_tearing: false,
+        };
+        comp_state.apply_resolved_outputs(&[dp1_init, hdmi1_init]);
+
+        let mut client = ConnectedClient::connect(&mut display);
+        pump(&mut display, &mut comp_state, &mut client);
+
+        let serial = client.state.latest_serial();
+        let manager = client.state.manager.clone().expect("manager");
+        let dp1 = client.state.head_by_name("DP-1").expect("DP-1").clone();
+        let hdmi1 = client
+            .state
+            .head_by_name("HDMI-A-1")
+            .expect("HDMI-A-1")
+            .clone();
+        let qh = client.queue.handle();
+
+        let cfg = manager.create_configuration(serial, &qh, 20);
+        let h1 = cfg.enable_head(&dp1.proxy, &qh, ());
+        h1.set_position(0, 0);
+        h1.set_scale(1.0);
+        h1.set_transform(wayland_client::protocol::wl_output::Transform::_90);
+        let h2 = cfg.enable_head(&hdmi1.proxy, &qh, ());
+        h2.set_position(1080, 0);
+        h2.set_scale(1.0);
+        h2.set_transform(wayland_client::protocol::wl_output::Transform::Normal);
+        cfg.apply();
+        pump(&mut display, &mut comp_state, &mut client);
+
+        assert_eq!(
+            client.state.config_results.get(&20),
+            Some(&ConfigResult::Succeeded)
+        );
+        let reconfig = comp_state
+            .take_pending_wlr_output_reconfigure()
+            .expect("rotating DP-1 must queue WlrOutputReconfigure");
+        assert_eq!(reconfig.transforms.get("DP-1"), Some(&Transform::_90));
+        assert_eq!(
+            reconfig.transforms.get("HDMI-A-1"),
+            Some(&Transform::Normal)
+        );
+        assert_eq!(
+            comp_state.output_logical_rect("DP-1"),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: 1080,
+                height: 1920,
+            })
+        );
+        assert_eq!(
+            comp_state.output_logical_rect("HDMI-A-1"),
+            Some(PixelRect {
+                x: 1080,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            })
+        );
+        cfg.destroy();
     }
 }
