@@ -21,13 +21,14 @@ Usage: tycho-tui-suite-verify.sh --self-test | --help
 
 Runs offline validation of the Project-Tycho tui-suite component:
   - Required files, executable bits, sh -n / bash -n, and zero-eval/zero-python/hygiene checks
-  - slots.toml pinned defaults (rio, chromium, tycho-files, btop, bluetui, wiremix,
-    lazygit, nvim) and tycho-control SlotRegistry TOML compatibility
+  - slots.toml canonical 17 defaults (bar, launcher, notifications, osd, display_wallpaper,
+    greeter, power_menu, lock, terminal, browser, file_manager, system_monitor, bluetooth,
+    mixer, network_tui, git_tui, editor) and tycho-control SlotRegistry TOML compatibility
   - chromium-flags.conf, POSIX sh chromium-wayland.sh drop-in sourcing, and
     chromium-policy.json JSON validity and hardening defaults
-  - tycho-slot-launch --dry-run (direct, --in-terminal, custom --slots-file override,
-    single/multi-line args, [slots.<id>.env], partial XDG overlay, user.d/*.toml
-    precedence), real stub execution, and exit 2 on invalid/unknown inputs
+  - tycho-slot-launch --dry-run (direct, --in-terminal exec-flag inference/overrides,
+    custom --slots-file override, single/multi-line args, [slots.<id>.env], partial XDG
+    overlay, user.d/*.toml precedence), real stub execution, and exit 2 on invalid inputs
 EOF
 }
 
@@ -124,12 +125,21 @@ assert_slot_entry() {
     grep -qE "^command[[:space:]]*=[[:space:]]*\"${expected_cmd}\"$" <<<"$block" || fail "slots.$slot_id command mismatch"
 }
 
+assert_slot_entry "bar" "tycho-bar" "shell"
+assert_slot_entry "launcher" "tycho-launcher" "shell"
+assert_slot_entry "notifications" "tycho-notifications" "shell"
+assert_slot_entry "osd" "tycho-osd" "shell"
+assert_slot_entry "display_wallpaper" "tycho-wallpaper-daemon" "shell"
+assert_slot_entry "greeter" "regreet" "session"
+assert_slot_entry "power_menu" "tycho-power-session" "session"
+assert_slot_entry "lock" "tycho-lock" "session"
 assert_slot_entry "terminal" "rio" "app"
 assert_slot_entry "browser" "chromium" "app"
 assert_slot_entry "file_manager" "tycho-files" "app"
 assert_slot_entry "system_monitor" "btop" "tui_suite"
 assert_slot_entry "bluetooth" "bluetui" "tui_suite"
 assert_slot_entry "mixer" "wiremix" "tui_suite"
+assert_slot_entry "network_tui" "tycho-control" "tui_suite"
 assert_slot_entry "git_tui" "lazygit" "tui_suite"
 assert_slot_entry "editor" "nvim" "tui_suite"
 
@@ -172,6 +182,15 @@ grep -qE '"DefaultNotificationsSetting"[[:space:]]*:[[:space:]]*2' "$CHROMIUM_PO
 pass "chromium-flags.conf, chromium-wayland.sh POSIX sourcing, and chromium-policy.json validated"
 
 # 5. Exercise tycho-slot-launch --dry-run (direct, --in-terminal, custom override)
+out_launcher="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run launcher)"
+[[ "$out_launcher" == "tycho-launcher" ]] || fail "expected 'tycho-launcher' for launcher slot, got '$out_launcher'"
+
+out_power_default="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run power_menu)"
+[[ "$out_power_default" == "tycho-power-session --menu" ]] || fail "expected 'tycho-power-session --menu' for power_menu slot, got '$out_power_default'"
+
+out_net_tui="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run network_tui)"
+[[ "$out_net_tui" == "tycho-control tui --tab network" ]] || fail "expected 'tycho-control tui --tab network' for network_tui slot, got '$out_net_tui'"
+
 out_term="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run terminal)"
 [[ "$out_term" == "rio" ]] || fail "expected 'rio' for terminal slot, got '$out_term'"
 
@@ -186,6 +205,102 @@ out_bt="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run
 
 out_extra="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run --in-terminal system_monitor -- --utf-force)"
 [[ "$out_extra" == "rio -e btop --utf-force" ]] || fail "expected 'rio -e btop --utf-force' with extra args, got '$out_extra'"
+
+# 5b. --in-terminal exec-flag inference and override precedence
+EXEC_FLAG_DIR="$TMP_DIR/exec-flag-tests"
+mkdir -p "$EXEC_FLAG_DIR"
+
+cat >"$EXEC_FLAG_DIR/wezterm.toml" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "/usr/bin/wezterm"
+args = []
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+EOF
+
+out_wezterm="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/wezterm.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_wezterm" == "/usr/bin/wezterm start -- btop" ]] || fail "expected '/usr/bin/wezterm start -- btop', got '$out_wezterm'"
+
+cat >"$EXEC_FLAG_DIR/gnome-terminal.toml" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "gnome-terminal"
+args = []
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+EOF
+
+out_gnome_term="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/gnome-terminal.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_gnome_term" == "gnome-terminal -- btop" ]] || fail "expected 'gnome-terminal -- btop', got '$out_gnome_term'"
+
+cat >"$EXEC_FLAG_DIR/kgx.toml" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "kgx"
+args = []
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+EOF
+
+out_kgx="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/kgx.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_kgx" == "kgx -- btop" ]] || fail "expected 'kgx -- btop', got '$out_kgx'"
+
+cat >"$EXEC_FLAG_DIR/slot-env-flag.toml" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "custom-term"
+args = ["--profile", "tycho"]
+
+[slots.terminal.env]
+KEEP_ME = "yes"
+TYCHO_TERMINAL_EXEC_FLAG = "run --"
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+EOF
+
+out_slot_env_flag="$(env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/slot-env-flag.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_slot_env_flag" == "KEEP_ME=yes custom-term --profile tycho run -- btop" ]] || fail "expected [slots.terminal.env] TYCHO_TERMINAL_EXEC_FLAG resolution without leaking into child env, got '$out_slot_env_flag'"
+
+out_proc_env_flag="$(env -i PATH="$PATH" TYCHO_TERMINAL_EXEC_FLAG="--exec" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/slot-env-flag.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_proc_env_flag" == "KEEP_ME=yes custom-term --profile tycho --exec btop" ]] || fail "expected process env TYCHO_TERMINAL_EXEC_FLAG to override slot env, got '$out_proc_env_flag'"
+
+out_proc_env_empty="$(env -i PATH="$PATH" TYCHO_TERMINAL_EXEC_FLAG="" "$LAUNCH_BIN" --slots-file "$EXEC_FLAG_DIR/slot-env-flag.toml" --dry-run --in-terminal system_monitor)"
+[[ "$out_proc_env_empty" == "KEEP_ME=yes custom-term --profile tycho btop" ]] || fail "expected empty process env TYCHO_TERMINAL_EXEC_FLAG to omit exec flag, got '$out_proc_env_empty'"
+
+out_cli_empty="$(env -i PATH="$PATH" TYCHO_TERMINAL_EXEC_FLAG="-e" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run --in-terminal --terminal-exec-flag "" system_monitor)"
+[[ "$out_cli_empty" == "rio btop" ]] || fail "expected '--terminal-exec-flag \"\"' to override env and omit exec flag, got '$out_cli_empty'"
+
+out_cli_eq="$(env -i PATH="$PATH" TYCHO_TERMINAL_EXEC_FLAG="-e" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run --in-terminal --terminal-exec-flag="start --" system_monitor)"
+[[ "$out_cli_eq" == "rio start -- btop" ]] || fail "expected '--terminal-exec-flag=\"start --\"' to split tokens and override env, got '$out_cli_eq'"
 
 CUSTOM_SLOTS="$TMP_DIR/custom-slots.toml"
 cat >"$CUSTOM_SLOTS" <<'EOF'
@@ -354,7 +469,39 @@ grep -qxF 'ARG1=--title' "$STUB_OUT" || fail "stub ARG1 mismatch"
 grep -qxF 'ARG2=Power Menu' "$STUB_OUT" || fail "stub ARG2 (with spaces) mismatch"
 grep -qxF 'ARG3=--flag=a\b' "$STUB_OUT" || fail "stub ARG3 (escaped backslash) mismatch"
 grep -qxF 'ARG4=extra arg' "$STUB_OUT" || fail "stub ARG4 (extra arg with space) mismatch"
-pass "real stub execution with spaced args and env verified"
+
+# 8b. Real stub execution verifying multi-word --terminal-exec-flag splitting without glob expansion
+STUB_TERM_SLOTS="$TMP_DIR/stub-term-slots.toml"
+STUB_TERM_OUT="$TMP_DIR/stub-term-out.txt"
+cat >"$STUB_TERM_SLOTS" <<'EOF'
+version = 1
+
+[slots.terminal]
+id = "terminal"
+category = "app"
+command = "tycho-stub-app"
+args = []
+
+[slots.terminal.env]
+TYCHO_TERMINAL_EXEC_FLAG = "start --"
+
+[slots.system_monitor]
+id = "system_monitor"
+category = "tui_suite"
+command = "btop"
+args = []
+EOF
+
+env -i PATH="$STUB_BIN_DIR:$PATH" "$LAUNCH_BIN" --slots-file "$STUB_TERM_SLOTS" --in-terminal system_monitor >"$STUB_TERM_OUT"
+grep -qxF 'ARGC=3' "$STUB_TERM_OUT" || fail "stub terminal exec-flag split wrong argc: $(cat "$STUB_TERM_OUT")"
+grep -qxF 'ARG1=start' "$STUB_TERM_OUT" || fail "stub terminal ARG1 mismatch"
+grep -qxF 'ARG2=--' "$STUB_TERM_OUT" || fail "stub terminal ARG2 mismatch"
+grep -qxF 'ARG3=btop' "$STUB_TERM_OUT" || fail "stub terminal ARG3 mismatch"
+
+env -i PATH="$STUB_BIN_DIR:$PATH" "$LAUNCH_BIN" --slots-file "$STUB_TERM_SLOTS" --in-terminal --terminal-exec-flag "start * --" system_monitor >"$STUB_TERM_OUT"
+grep -qxF 'ARGC=4' "$STUB_TERM_OUT" || fail "stub terminal noglob check wrong argc: $(cat "$STUB_TERM_OUT")"
+grep -qxF 'ARG2=*' "$STUB_TERM_OUT" || fail "stub terminal glob was expanded instead of literal '*'"
+pass "real stub execution with spaced args, env, and multi-word exec-flag splitting verified"
 
 # 9. Validation rejection checks (expect exit 2)
 expect_exit2() {
@@ -370,6 +517,7 @@ expect_exit2 "leading dash slot ID" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-fi
 expect_exit2 "uppercase slot ID" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run UpperCase
 expect_exit2 "path traversal slot ID" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run ../escape
 expect_exit2 "missing slot ID" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run
+expect_exit2 "missing --terminal-exec-flag value" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --dry-run --in-terminal system_monitor --terminal-exec-flag
 expect_exit2 "unknown flag" env -i PATH="$PATH" "$LAUNCH_BIN" --slots-file "$SLOTS_FILE" --not-a-real-flag terminal
 pass "tycho-slot-launch validation rejection checks (exit 2) verified"
 

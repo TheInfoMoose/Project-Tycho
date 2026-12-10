@@ -1,4 +1,4 @@
-# Project-Tycho Phase 4 Default App & TUI Companion Slots
+# Project-Tycho Canonical Default Slots (Shell, Session, App & TUI Companion)
 #
 # Install target: /etc/tycho/slots.toml
 # Per-user overrides live in ${XDG_CONFIG_HOME:-~/.config}/tycho/slots.toml
@@ -8,6 +8,65 @@
 
 version = 1
 
+# Shell slots
+[slots.bar]
+id = "bar"
+category = "shell"
+command = "tycho-bar"
+args = []
+description = "Status bar and SNI system tray"
+
+[slots.launcher]
+id = "launcher"
+category = "shell"
+command = "tycho-launcher"
+args = []
+description = "Categorized application menu and spotlight launcher"
+
+[slots.notifications]
+id = "notifications"
+category = "shell"
+command = "tycho-notifications"
+args = []
+description = "Desktop notification daemon"
+
+[slots.osd]
+id = "osd"
+category = "shell"
+command = "tycho-osd"
+args = []
+description = "Transient on-screen display pop-ups"
+
+[slots.display_wallpaper]
+id = "display_wallpaper"
+category = "shell"
+command = "tycho-wallpaper-daemon"
+args = []
+description = "Multi-output background wallpaper layer client"
+
+# Session slots
+[slots.greeter]
+id = "greeter"
+category = "session"
+command = "regreet"
+args = []
+description = "Pre-login greetd graphical greeter"
+
+[slots.power_menu]
+id = "power_menu"
+category = "session"
+command = "tycho-power-session"
+args = ["--menu"]
+description = "Power and session lifecycle menu"
+
+[slots.lock]
+id = "lock"
+category = "session"
+command = "tycho-lock"
+args = []
+description = "Wayland session screen locker"
+
+# App slots
 [slots.terminal]
 id = "terminal"
 category = "app"
@@ -29,6 +88,7 @@ command = "tycho-files"
 args = []
 description = "Custom pure-Rust TUI file manager with Miller columns and Kitty Graphics previews (D10)"
 
+# TUI suite slots
 [slots.system_monitor]
 id = "system_monitor"
 category = "tui_suite"
@@ -49,6 +109,13 @@ category = "tui_suite"
 command = "wiremix"
 args = []
 description = "PipeWire/WirePlumber audio mixer TUI"
+
+[slots.network_tui]
+id = "network_tui"
+category = "tui_suite"
+command = "tycho-control"
+args = ["tui", "--tab", "network"]
+description = "Network and VPN management TUI (D14)"
 
 [slots.git_tui]
 id = "git_tui"

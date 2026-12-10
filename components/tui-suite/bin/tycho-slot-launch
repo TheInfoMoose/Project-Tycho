@@ -11,19 +11,29 @@ DEFAULT_FALLBACK_SLOTS="$SCRIPT_DIR/../config/slots.toml"
 
 usage() {
     cat <<'EOF'
-Usage: tycho-slot-launch [--slots-file <PATH>] [--dry-run] [--in-terminal] <SLOT_ID> [-- <EXTRA_ARGS>...]
+Usage: tycho-slot-launch [--slots-file <PATH>] [--dry-run] [--in-terminal] [--terminal-exec-flag <FLAG>] <SLOT_ID> [-- <EXTRA_ARGS>...]
 
 Resolves <SLOT_ID> (command, configured args, and [slots.<id>.env]) from
 tycho-control compatible slots.toml and user.d/*.toml drop-ins and launches
 the configured command (or prints the resolved argv under --dry-run).
 
 Options:
-  --slots-file <PATH>  Explicit path to slots.toml (overrides env and defaults;
-                       when basename is slots.toml, sibling user.d/*.toml
-                       drop-ins take precedence over <PATH>)
-  --dry-run            Print the resolved command line without executing
-  --in-terminal        Launch the slot inside the configured `terminal` slot (`<terminal> [args...] -e ...`)
-  -h, --help           Show this help message and exit 0
+  --slots-file <PATH>           Explicit path to slots.toml (overrides env and defaults;
+                                when basename is slots.toml, sibling user.d/*.toml
+                                drop-ins take precedence over <PATH>)
+  --dry-run                     Print the resolved command line without executing
+  --in-terminal                 Launch the slot inside the configured `terminal` slot
+  --terminal-exec-flag <FLAG>   Override the exec flag inserted before the target command
+                                under --in-terminal (multi-word flags split on whitespace;
+                                pass "" to omit the exec flag entirely)
+  -h, --help                    Show this help message and exit 0
+
+--in-terminal exec-flag precedence (highest to lowest):
+  1. --terminal-exec-flag <FLAG> (or --terminal-exec-flag=<FLAG>)
+  2. TYCHO_TERMINAL_EXEC_FLAG process environment variable (including empty "")
+  3. [slots.terminal.env] TYCHO_TERMINAL_EXEC_FLAG (omitted from child env)
+  4. Built-in default from terminal basename:
+     wezterm -> "start --", gnome-terminal|kgx -> "--", all others -> "-e"
 
 Default layered precedence (highest to lowest, resolved per slot ID):
   1. ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/user.d/*.toml (reverse lexicographical)
@@ -41,6 +51,8 @@ EOF
 SLOTS_FILE_ARG=""
 DRY_RUN=0
 IN_TERMINAL=0
+TERMINAL_EXEC_FLAG_SET=0
+TERMINAL_EXEC_FLAG_ARG=""
 SLOT_ID=""
 EXTRA_ARGS=()
 
@@ -72,6 +84,20 @@ while [[ $# -gt 0 ]]; do
             ;;
         --in-terminal)
             IN_TERMINAL=1
+            shift
+            ;;
+        --terminal-exec-flag)
+            if [[ $# -lt 2 ]]; then
+                echo "tycho-slot-launch: --terminal-exec-flag requires a value argument" >&2
+                exit 2
+            fi
+            TERMINAL_EXEC_FLAG_SET=1
+            TERMINAL_EXEC_FLAG_ARG="$2"
+            shift 2
+            ;;
+        --terminal-exec-flag=*)
+            TERMINAL_EXEC_FLAG_SET=1
+            TERMINAL_EXEC_FLAG_ARG="${1#--terminal-exec-flag=}"
             shift
             ;;
         --)
@@ -477,6 +503,58 @@ if [[ "${#PARSED_ENV_KEYS[@]}" -gt 0 ]]; then
     SLOT_ENV_VALS=("${PARSED_ENV_VALS[@]}")
 fi
 
+infer_terminal_exec_flag() {
+    local term_cmd="$1"
+    local term_base
+    term_base="$(basename -- "$term_cmd")"
+    case "$term_base" in
+        wezterm)
+            printf '%s' "start --"
+            ;;
+        gnome-terminal|kgx)
+            printf '%s' "--"
+            ;;
+        *)
+            printf '%s' "-e"
+            ;;
+    esac
+}
+
+append_exec_flag_tokens() {
+    local flag_str="$1"
+    [[ -n "$flag_str" ]] || return 0
+
+    local old_noglob=0
+    if [[ $- == *f* ]]; then
+        old_noglob=1
+    fi
+    set -f
+
+    local old_ifs="${IFS-}"
+    local had_ifs=0
+    if [[ "${IFS+x}" == "x" ]]; then
+        had_ifs=1
+    fi
+    IFS=$' \t\r\n'
+
+    local tokens=()
+    # shellcheck disable=SC2206
+    tokens=($flag_str)
+
+    if [[ "$had_ifs" -eq 1 ]]; then
+        IFS="$old_ifs"
+    else
+        unset IFS
+    fi
+    if [[ "$old_noglob" -eq 0 ]]; then
+        set +f
+    fi
+
+    if [[ "${#tokens[@]}" -gt 0 ]]; then
+        ARGV+=("${tokens[@]}")
+    fi
+}
+
 declare -A MERGED_ENV=()
 ARGV=()
 
@@ -490,12 +568,32 @@ if [[ "$IN_TERMINAL" -eq 1 ]]; then
     if [[ "${#PARSED_ARGS[@]}" -gt 0 ]]; then
         ARGV+=("${PARSED_ARGS[@]}")
     fi
-    ARGV+=("-e" "$SLOT_CMD")
+
+    TERM_ENV_EXEC_FLAG_SET=0
+    TERM_ENV_EXEC_FLAG=""
     if [[ "${#PARSED_ENV_KEYS[@]}" -gt 0 ]]; then
         for (( i=0; i<${#PARSED_ENV_KEYS[@]}; i++ )); do
-            MERGED_ENV["${PARSED_ENV_KEYS[$i]}"]="${PARSED_ENV_VALS[$i]}"
+            if [[ "${PARSED_ENV_KEYS[$i]}" == "TYCHO_TERMINAL_EXEC_FLAG" ]]; then
+                TERM_ENV_EXEC_FLAG_SET=1
+                TERM_ENV_EXEC_FLAG="${PARSED_ENV_VALS[$i]}"
+            else
+                MERGED_ENV["${PARSED_ENV_KEYS[$i]}"]="${PARSED_ENV_VALS[$i]}"
+            fi
         done
     fi
+
+    if [[ "$TERMINAL_EXEC_FLAG_SET" -eq 1 ]]; then
+        RESOLVED_EXEC_FLAG="$TERMINAL_EXEC_FLAG_ARG"
+    elif [[ "${TYCHO_TERMINAL_EXEC_FLAG+x}" == "x" ]]; then
+        RESOLVED_EXEC_FLAG="$TYCHO_TERMINAL_EXEC_FLAG"
+    elif [[ "$TERM_ENV_EXEC_FLAG_SET" -eq 1 ]]; then
+        RESOLVED_EXEC_FLAG="$TERM_ENV_EXEC_FLAG"
+    else
+        RESOLVED_EXEC_FLAG="$(infer_terminal_exec_flag "$TERM_CMD")"
+    fi
+
+    append_exec_flag_tokens "$RESOLVED_EXEC_FLAG"
+    ARGV+=("$SLOT_CMD")
 else
     ARGV+=("$SLOT_CMD")
 fi
