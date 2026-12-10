@@ -905,6 +905,13 @@ impl DrmScanoutTracker {
             && (dpms_off_retry_pending
                 || (target_power_mode == OutputPowerMode::Off
                     && applied_power_mode == OutputPowerMode::On));
+        if applied_power_mode == OutputPowerMode::Off && target_power_mode == OutputPowerMode::Off {
+            return if has_active_ipc_clients || dpms_retry {
+                Some(backoff_poll)
+            } else {
+                None
+            };
+        }
         let scanout_needs_redraw = applied_power_mode == OutputPowerMode::On
             && target_power_mode == OutputPowerMode::On
             && dirty_or_redraw;
@@ -913,6 +920,10 @@ impl DrmScanoutTracker {
             has_active_ipc_clients || dpms_retry,
             backoff_poll,
         )
+    }
+
+    fn clear_render_failure(&mut self) {
+        self.last_render_failed = false;
     }
 
     fn on_flip_queued(&mut self) -> u64 {
@@ -1033,7 +1044,7 @@ struct DpmsOffState<'a> {
 #[cfg(any(feature = "drm-kms", test))]
 fn try_apply_dpms_off_clear<E>(
     state: DpmsOffState<'_>,
-    tracker: &DrmScanoutTracker,
+    tracker: &mut DrmScanoutTracker,
     clear_surface: impl FnOnce() -> Result<(), E>,
 ) -> DpmsOffOutcome<E> {
     if tracker.has_pending_vblank() {
@@ -1046,6 +1057,7 @@ fn try_apply_dpms_off_clear<E>(
             *state.dirty = false;
             *state.locked_frame_queued = false;
             *state.dpms_off_retry_pending = false;
+            tracker.clear_render_failure();
             DpmsOffOutcome::Applied
         }
         Err(err) => {
@@ -2275,7 +2287,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                                 locked_frame_queued: &mut scanout.locked_frame_queued,
                                 dpms_off_retry_pending: &mut scanout.dpms_off_retry_pending,
                             },
-                            &scanout.tracker,
+                            &mut scanout.tracker,
                             || scanout.gbm_surface.surface().clear(),
                         );
                         match outcome {
@@ -2307,6 +2319,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                         scanout.dirty = true;
                         scanout.locked_frame_queued = false;
                         scanout.dpms_off_retry_pending = false;
+                        scanout.tracker.clear_render_failure();
                         scanout.gbm_surface.reset_async_rejection();
                         any_restored = true;
                     }
@@ -4302,7 +4315,7 @@ mod tests {
                 locked_frame_queued: &mut locked_frame_queued,
                 dpms_off_retry_pending: &mut dpms_off_retry_pending,
             },
-            &tracker,
+            &mut tracker,
             || -> Result<(), &'static str> {
                 clear_calls += 1;
                 Ok(())
@@ -4339,7 +4352,7 @@ mod tests {
                 locked_frame_queued: &mut locked_frame_queued,
                 dpms_off_retry_pending: &mut dpms_off_retry_pending,
             },
-            &tracker,
+            &mut tracker,
             || -> Result<(), &'static str> {
                 clear_calls += 1;
                 Err("DeviceInactive")
@@ -4374,7 +4387,7 @@ mod tests {
                 locked_frame_queued: &mut locked_frame_queued,
                 dpms_off_retry_pending: &mut dpms_off_retry_pending,
             },
-            &tracker,
+            &mut tracker,
             || -> Result<(), &'static str> {
                 clear_calls += 1;
                 Ok(())
@@ -4422,7 +4435,7 @@ mod tests {
                 locked_frame_queued: &mut locked_frame_queued,
                 dpms_off_retry_pending: &mut dpms_off_retry_pending,
             },
-            &tracker,
+            &mut tracker,
             || -> Result<(), &'static str> {
                 clear_calls += 1;
                 Ok(())
@@ -4474,5 +4487,94 @@ mod tests {
             false,
             &[(OutputPowerMode::On, true), (OutputPowerMode::On, true)],
         ));
+    }
+
+    #[test]
+    fn drm_dpms_off_clears_stale_render_failure_and_sleeps_idle() {
+        let backoff = Duration::from_millis(16);
+        let mut tracker = DrmScanoutTracker::new(120_000, true);
+        let mut applied_power_mode = OutputPowerMode::On;
+        let mut needs_dpms_restore_commit = false;
+        let mut dirty = true;
+        let mut locked_frame_queued = false;
+        let mut dpms_off_retry_pending = false;
+
+        tracker.on_flip_failed();
+        let outcome = try_apply_dpms_off_clear(
+            DpmsOffState {
+                applied_power_mode: &mut applied_power_mode,
+                needs_dpms_restore_commit: &mut needs_dpms_restore_commit,
+                dirty: &mut dirty,
+                locked_frame_queued: &mut locked_frame_queued,
+                dpms_off_retry_pending: &mut dpms_off_retry_pending,
+            },
+            &mut tracker,
+            || Ok::<(), ()>(()),
+        );
+        assert_eq!(outcome, DpmsOffOutcome::Applied);
+        assert!(!tracker.has_pending_vblank());
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                OutputPowerMode::Off,
+                OutputPowerMode::Off,
+                false,
+                false,
+                false,
+                backoff,
+            ),
+            None
+        );
+
+        // Even if `last_render_failed` is set again while DPMS-Off, idle panels still sleep
+        // indefinitely unless IPC clients (or DPMS retry) need polling.
+        tracker.on_flip_failed();
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                OutputPowerMode::Off,
+                OutputPowerMode::Off,
+                false,
+                false,
+                false,
+                backoff,
+            ),
+            None
+        );
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                OutputPowerMode::Off,
+                OutputPowerMode::Off,
+                false,
+                false,
+                true,
+                backoff,
+            ),
+            Some(backoff)
+        );
+        // Active DPMS-On still backs off while `last_render_failed` is set.
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                OutputPowerMode::On,
+                OutputPowerMode::On,
+                true,
+                false,
+                false,
+                backoff,
+            ),
+            Some(backoff)
+        );
+
+        // `Off -> On` restore clears `last_render_failure` so the first wake frame commits immediately.
+        tracker.clear_render_failure();
+        assert_eq!(
+            tracker.next_dispatch_timeout_for_power(
+                OutputPowerMode::On,
+                OutputPowerMode::On,
+                true,
+                false,
+                false,
+                backoff,
+            ),
+            Some(Duration::ZERO)
+        );
     }
 }
