@@ -225,6 +225,6 @@ created_at = "2026-12-10T04:54:25Z"
 [[items.tasks]]
 id = "TASK-0194"
 title = "Track non-zero primary output logical origin (output_x/output_y, set_output_rect) in WorkspaceSet & TychoCompositorState so fullscreen/floating windows and resizes stay on-screen (BUG-0206), and fix secondary-output LockSurface rotated logical rect and post-insert fractional scale sync (BUG-0208)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-10T04:54:25Z"

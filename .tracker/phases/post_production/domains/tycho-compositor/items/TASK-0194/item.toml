@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0194"
 type = "task"
 title = "Track non-zero primary output logical origin (output_x/output_y, set_output_rect) in WorkspaceSet & TychoCompositorState so fullscreen/floating windows and resizes stay on-screen (BUG-0206), and fix secondary-output LockSurface rotated logical rect and post-insert fractional scale sync (BUG-0208)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "tycho-compositor"
 created_at = "2026-12-10T04:54:25Z"
-updated_at = "2026-12-10T04:54:25Z"
+updated_at = "2026-12-10T05:22:07Z"
 source_ref = "STEP 5AI"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0194@2026-12-10T05:17:09Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "d38a667"
+summary = "STEP 5AI: Track Non-Zero Primary Output Origin in `WorkspaceSet`/`State` & Fix Secondary-Output `LockSurface` Sizing/Scale (`BUG-0206`, `BUG-0208`) (phased check PASS)"
