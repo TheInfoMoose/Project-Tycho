@@ -7,6 +7,8 @@ use crate::output_config::{
     arrange_outputs, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode,
     VrrSupportState,
 };
+#[cfg(feature = "drm-kms")]
+use crate::output_power::OutputPowerMode;
 use crate::state::CompositorInitError;
 
 /// Resolves whether Adaptive Sync (VRR) should be enabled on a DRM output given the
@@ -1299,6 +1301,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         primary_fb_id_prop: Option<property::Handle>,
         damage: Option<Vec<Rectangle<i32, Physical>>>,
         connector_name: &'a str,
+        force_sync_commit: bool,
     }
 
     impl FlipSubmitter<Slot<GbmBuffer>> for DrmFlipSubmitter<'_> {
@@ -1382,7 +1385,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     fence: None,
                 }),
             };
-            if self.drm.commit_pending() {
+            if self.drm.commit_pending() || self.force_sync_commit {
                 self.drm
                     .commit([plane_state], true)
                     .map_err(SubmitIoOrDrmError::SyncDrm)
@@ -1624,18 +1627,20 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             &mut self,
             damage: Option<Vec<Rectangle<i32, Physical>>>,
             tearing_active: bool,
+            force_sync_commit: bool,
             connector_name: &str,
         ) -> Result<FlipSubmissionOutcome, GbmBufferedSurfaceError<std::io::Error>> {
             if !self.drm.is_active() {
                 return Err(GbmBufferedSurfaceError::DrmError(DrmError::DeviceInactive));
             }
-            let commit_pending = self.drm.commit_pending();
+            let commit_pending = self.drm.commit_pending() || force_sync_commit;
             let mut submitter = DrmFlipSubmitter {
                 swapchain: &mut self.swapchain,
                 drm: &self.drm,
                 primary_fb_id_prop: self.primary_fb_id_prop,
                 damage,
                 connector_name,
+                force_sync_commit,
             };
 
             let result =
@@ -1705,6 +1710,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         drm_mode: DrmControlMode,
         vrr_support: VrrSupportState,
         last_attempted_vrr: Option<bool>,
+        applied_power_mode: OutputPowerMode,
+        needs_dpms_restore_commit: bool,
     }
 
     impl VtSwitchSurfaceReset for ActiveScanout {
@@ -1785,6 +1792,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             drm_mode: selected.drm_mode,
             vrr_support,
             last_attempted_vrr: None,
+            applied_power_mode: OutputPowerMode::On,
+            needs_dpms_restore_commit: false,
         })
     }
 
@@ -1901,6 +1910,8 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 if try_reset_scanout_after_vt_switch(&mut slot) {
                     if let Some(mut active) = slot {
                         active.dirty = true;
+                        active.applied_power_mode = OutputPowerMode::On;
+                        active.needs_dpms_restore_commit = true;
                         kept_scanouts.push(active);
                     }
                 } else {
@@ -1951,8 +1962,10 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
             let mut timeout: Option<Duration> = None;
             for scanout in &self.scanouts {
+                let scanout_needs_redraw = scanout.applied_power_mode == OutputPowerMode::On
+                    && (scanout.dirty || needs_redraw);
                 match scanout.tracker.next_dispatch_timeout_opt(
-                    scanout.dirty || needs_redraw,
+                    scanout_needs_redraw,
                     has_ipc,
                     backoff_poll,
                 ) {
@@ -1964,12 +1977,71 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             timeout
         }
 
+        fn sync_output_power(&mut self) {
+            if !self.session_active {
+                return;
+            }
+            let mut any_restored = false;
+            for scanout in &mut self.scanouts {
+                let target_mode = self
+                    .bootstrap
+                    .state
+                    .output_power_mode(&scanout.connector_name)
+                    .unwrap_or(OutputPowerMode::On);
+                match (scanout.applied_power_mode, target_mode) {
+                    (OutputPowerMode::On, OutputPowerMode::Off) => {
+                        match scanout.gbm_surface.surface().clear() {
+                            Ok(()) => {
+                                scanout.applied_power_mode = OutputPowerMode::Off;
+                                scanout.needs_dpms_restore_commit = true;
+                                scanout.dirty = false;
+                                let _ = scanout.gbm_surface.frame_submitted();
+                                scanout.tracker.on_vblank();
+                            }
+                            Err(DrmError::DeviceInactive) => {
+                                tracing::debug!(
+                                    connector = %scanout.connector_name,
+                                    "deferring DPMS clear while DRM device is inactive"
+                                );
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    connector = %scanout.connector_name,
+                                    error = %err,
+                                    "failed to clear DRM surface for DPMS off; suppressing scanout flips"
+                                );
+                                scanout.applied_power_mode = OutputPowerMode::Off;
+                                scanout.needs_dpms_restore_commit = true;
+                                scanout.dirty = false;
+                                let _ = scanout.gbm_surface.frame_submitted();
+                                scanout.tracker.on_vblank();
+                            }
+                        }
+                    }
+                    (OutputPowerMode::Off, OutputPowerMode::On) => {
+                        scanout.applied_power_mode = OutputPowerMode::On;
+                        scanout.needs_dpms_restore_commit = true;
+                        scanout.dirty = true;
+                        scanout.gbm_surface.reset_async_rejection();
+                        any_restored = true;
+                    }
+                    _ => {}
+                }
+            }
+            if any_restored {
+                self.bootstrap.state.request_redraw();
+            }
+        }
+
         fn sync_vrr_and_tearing(&mut self) {
             let locked = self.bootstrap.state.is_session_locked();
             let has_fullscreen = self.bootstrap.state.has_fullscreen_window();
             let mut any_vrr_changed = false;
 
             for scanout in &mut self.scanouts {
+                if scanout.applied_power_mode == OutputPowerMode::Off {
+                    continue;
+                }
                 let vrr_mode = self
                     .bootstrap
                     .state
@@ -2171,6 +2243,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
 
             self.scanouts = next_scanouts;
             self.bootstrap.state.apply_resolved_outputs(&next_resolved);
+            self.sync_output_power();
             self.sync_vrr_and_tearing();
             self.bootstrap.state.request_redraw();
         }
@@ -2182,6 +2255,17 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             let mut need_reconfigure = false;
 
             for idx in 0..self.scanouts.len() {
+                let target_power = self
+                    .bootstrap
+                    .state
+                    .output_power_mode(&self.scanouts[idx].connector_name)
+                    .unwrap_or(OutputPowerMode::On);
+                if self.scanouts[idx].applied_power_mode == OutputPowerMode::Off
+                    || target_power == OutputPowerMode::Off
+                {
+                    continue;
+                }
+
                 if !self.scanouts[idx]
                     .tracker
                     .can_commit(self.scanouts[idx].dirty)
@@ -2259,7 +2343,9 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 let flip_damaged = render_damage
                     .as_ref()
                     .is_some_and(|rects| !rects.is_empty());
-                let was_modeset_commit = self.scanouts[idx].gbm_surface.surface().commit_pending();
+                let force_sync_commit = self.scanouts[idx].needs_dpms_restore_commit;
+                let was_modeset_commit =
+                    self.scanouts[idx].gbm_surface.surface().commit_pending() || force_sync_commit;
                 let allow_tearing = self
                     .bootstrap
                     .state
@@ -2275,6 +2361,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                 match self.scanouts[idx].gbm_surface.queue_buffer_with_tearing(
                     render_damage,
                     tearing_active,
+                    force_sync_commit,
                     &connector_name,
                 ) {
                     Ok(outcome) => {
@@ -2282,6 +2369,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                             .buffer_state
                             .on_queue_buffer_result(QueueBufferOutcome::Queued);
                         self.scanouts[idx].dirty = false;
+                        self.scanouts[idx].needs_dpms_restore_commit = false;
                         if outcome.fell_back_to_sync {
                             self.bootstrap.state.update_named_output_hardware_caps(
                                 &connector_name,
@@ -2474,6 +2562,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
                     }
                     ActivateDecision::ResetExistingBuffers => {
                         if runtime.reset_existing_scanouts_after_vt_switch() {
+                            runtime.sync_output_power();
                             runtime.sync_vrr_and_tearing();
                             runtime.bootstrap.state.request_redraw();
                         } else {
@@ -2649,6 +2738,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
         session_active: true,
         pending_hotplug: false,
     };
+    runtime.sync_output_power();
     runtime.sync_vrr_and_tearing();
 
     while runtime.bootstrap.state.running {
@@ -2669,6 +2759,7 @@ pub fn run_drm_compositor(config: DrmBackendConfig) -> Result<(), DrmBackendErro
             }
         }
         runtime.bootstrap.state.cleanup_dead_lock_surfaces();
+        runtime.sync_output_power();
         runtime.sync_vrr_and_tearing();
 
         let flip_damaged = runtime.render_and_queue_flips();

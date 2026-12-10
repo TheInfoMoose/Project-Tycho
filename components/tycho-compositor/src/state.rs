@@ -70,6 +70,7 @@ use crate::ipc::{
 };
 use crate::layout_bridge::{BridgeError, OverflowPolicy, WindowMode, WorkspaceSet};
 use crate::output_config::{ResolvedOutput, VrrMode, VrrSupportState};
+use crate::output_power::{OutputPowerManagerState, OutputPowerMode};
 use crate::session::SessionLockStatus;
 use crate::tearing::{TearingControlManagerState, TearingHint};
 use crate::virtual_input::VirtualInputState;
@@ -125,6 +126,7 @@ struct ManagedOutput {
     logical_rect: PixelRect,
     usable_area: PixelRect,
     display: OutputDisplayState,
+    power_mode: OutputPowerMode,
 }
 
 struct ActiveTouchCancelGrab {
@@ -335,6 +337,7 @@ pub struct TychoCompositorState {
     dmabuf_validator: Option<DmabufValidator>,
     pub screencopy_state: ScreencopyManagerState,
     pub tearing_control_state: TearingControlManagerState,
+    pub output_power_state: OutputPowerManagerState,
     pub damage_tracker: OutputDamageTracker,
     pub output: Output,
     managed_outputs: Vec<ManagedOutput>,
@@ -445,6 +448,7 @@ impl TychoCompositorState {
         let dmabuf_state = DmabufState::new();
         let screencopy_state = ScreencopyManagerState::new(&display_handle);
         let tearing_control_state = TearingControlManagerState::new(&display_handle);
+        let output_power_state = OutputPowerManagerState::new(&display_handle);
 
         let output = Output::new(
             "tycho-0".to_string(),
@@ -490,6 +494,7 @@ impl TychoCompositorState {
             logical_rect: initial_logical_rect,
             usable_area: workspaces.usable_area(),
             display: initial_display.clone(),
+            power_mode: OutputPowerMode::On,
         }];
         let keybinds = match crate::input::load_effective_keybinds() {
             Ok(config) => config,
@@ -535,6 +540,7 @@ impl TychoCompositorState {
             dmabuf_validator: None,
             screencopy_state,
             tearing_control_state,
+            output_power_state,
             damage_tracker,
             output,
             managed_outputs,
@@ -768,6 +774,32 @@ impl TychoCompositorState {
             .map(|managed| &managed.display)
     }
 
+    /// Returns the current [`OutputPowerMode`] for the named active output, if present.
+    pub fn output_power_mode(&self, name: &str) -> Option<OutputPowerMode> {
+        self.managed_outputs
+            .iter()
+            .find(|managed| managed.name == name || managed.display.name == name)
+            .map(|managed| managed.power_mode)
+    }
+
+    /// Updates the [`OutputPowerMode`] for the named active output, returning `true` if
+    /// the output exists and `false` otherwise.
+    pub fn set_output_power_mode(&mut self, name: &str, mode: OutputPowerMode) -> bool {
+        let Some(managed) = self
+            .managed_outputs
+            .iter_mut()
+            .find(|managed| managed.name == name || managed.display.name == name)
+        else {
+            return false;
+        };
+        let prev = managed.power_mode;
+        managed.power_mode = mode;
+        if prev != mode && mode == OutputPowerMode::On {
+            self.request_redraw();
+        }
+        true
+    }
+
     /// Updates VRR/tearing policy for a specific active output by connector/output name,
     /// recalculating `tearing_active`, syncing [`IpcServer`], and broadcasting
     /// [`IpcEvent::OutputsChanged`] when the observable state changes.
@@ -954,6 +986,7 @@ impl TychoCompositorState {
                     logical_rect: item.logical_rect,
                     usable_area: item.logical_rect,
                     display,
+                    power_mode: OutputPowerMode::On,
                 });
             }
         }
@@ -963,6 +996,11 @@ impl TychoCompositorState {
             self.display_handle.remove_global::<Self>(removed.global);
             self.lock_surfaces.remove(&removed_name);
             self.lock_surfaces.remove(&removed.output.name());
+            self.output_power_state.notify_output_removed(&removed_name);
+            if removed.output.name() != removed_name {
+                self.output_power_state
+                    .notify_output_removed(&removed.output.name());
+            }
         }
 
         self.managed_outputs = next_managed;

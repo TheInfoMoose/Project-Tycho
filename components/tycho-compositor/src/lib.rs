@@ -8,6 +8,7 @@ pub mod input;
 pub mod ipc;
 pub mod layout_bridge;
 pub mod output_config;
+pub mod output_power;
 pub mod session;
 pub mod shell;
 pub mod state;
@@ -41,6 +42,7 @@ pub use output_config::{
     CommitDecision, FramePacer, OutputConfigError, OutputProfileConfig, ResolvedOutput, VrrMode,
     VrrSupportState, MIN_REFRESH_MHZ, OUTPUTS_CONFIG_ENV, SYSTEM_OUTPUTS_CONFIG_PATH,
 };
+pub use output_power::{OutputPowerManagerState, OutputPowerMode};
 pub use session::SessionLockStatus;
 pub use state::{
     check_init_headless, init_headless_compositor, ClientState, CompositorInitError,
