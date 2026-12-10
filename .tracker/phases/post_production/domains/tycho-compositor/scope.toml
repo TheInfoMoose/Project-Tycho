@@ -155,13 +155,13 @@ created_at = "2026-12-10T02:38:41Z"
 [[items.tasks]]
 id = "TASK-0190"
 title = "Implement zwp_text_input_v3 & zwp_input_method_v2 Wayland IME bridge (TychoImeState, PopupKind::InputMethod, session-lock isolation, and zwp_virtual_keyboard_v1 IME grab pass-through) (TASK-0166)"
-status = "pending"
+status = "open"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"
 
 [[items.tasks]]
 id = "TASK-0191"
 title = "Implement zwlr_output_manager_v1 v4 (wlr-output-management head/mode advertisement, test/apply configuration validation, live DRM/state reconfiguration) and update tycho-compositor/README.md (TASK-0166)"
-status = "pending"
+status = "open"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"

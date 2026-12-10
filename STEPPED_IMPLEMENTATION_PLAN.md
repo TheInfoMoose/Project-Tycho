@@ -8958,6 +8958,7 @@ Halt immediately after POST_GATE exits 0 and report verification status.
 ### STEP 5AE: Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME Bridge (`TASK-0166`)
 
 * **Recommended Command:** `/boost`
+* **Restaged:** 1
 
 ```text
 [STEP_ID]
@@ -8998,7 +8999,7 @@ Contract & Behavior:
        - `parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical>`: return `self.space.element_geometry(&window)` when `self.window_for_wl_surface(parent)` matches a mapped `Window`; otherwise search active managed outputs' `layer_map_for_output(out)` for `layer_for_surface(parent, WindowSurfaceType::ALL)` and return its global logical rectangle `(out_origin + layer_geo.loc, layer_geo.size)` (supporting IME inside layer-shell surfaces like `tycho-launcher`); otherwise `Rectangle::default()`.
   2. `components/tycho-compositor/src/state.rs`:
      - Initialize `pub ime_state: TychoImeState` in `TychoCompositorState::new(&display_handle)` and expose `pub fn active_ime_client_id(&self) -> Option<ClientId>`.
-     - In `refresh_keyboard_focus()`, inside the `if self.is_session_locked()` branch after `keyboard.set_focus(self, target, ...)`, call `self.seat.input_method().deactivate_input_method(self)`, `self.seat.text_input().leave()`, and `self.seat.text_input().set_focus(None)` so `LockSurface` is never exposed as a `zwp_text_input_v3` target.
+     - In `refresh_keyboard_focus()`, inside the `if self.is_session_locked()` branch after `keyboard.set_focus(self, target, ...)` (which already invokes Smithay's internal `pub(crate)` `InputMethodHandle::deactivate_input_method` via `WlSurface` `KeyboardTarget::leave`/`enter`), call `self.seat.text_input().leave()` and `self.seat.text_input().set_focus(None)` so `LockSurface` is never exposed as a `zwp_text_input_v3` target.
   3. `components/tycho-compositor/src/virtual_input.rs` (IME virtual-keyboard pass-through without grab loop):
      - In `Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardData> for TychoCompositorState`:
        - On `Request::Key`: when `!state.is_session_locked()`, `state.seat.input_method().keyboard_grabbed()` is `true`, and `state.active_ime_client_id() == Some(client.id())`, bypass `InputMethodKeyboardGrab` instead of re-entering it — run compositor `InputRouter` hotkey check if needed or deliver unhandled pass-through keys directly to `keyboard.current_focus()` via `KeyboardTarget::key(&focus, &state.seat, state, keycode, key_state, SERIAL_COUNTER.next_serial(), time)` so `fcitx5` synthetic pass-through keys reach the focused client once instead of looping back into `zwp_input_method_keyboard_grab_v2`.
