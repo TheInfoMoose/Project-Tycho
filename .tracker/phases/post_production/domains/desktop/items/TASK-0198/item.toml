@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0198"
 type = "task"
 title = "Harden bar SNI (IconPixmap, NewIcon/NewStatus/NewTitle signals, SecondaryActivate/ContextMenu, hide Passive), add multi-monitor gdk::Monitor layer-shell windows with hotplug sync, and replace 100 ms polling with coalesced event-driven wakeups (BUG-0165)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-10T12:22:39Z"
-updated_at = "2026-12-10T12:22:39Z"
+updated_at = "2026-12-10T12:38:15Z"
 source_ref = "STEP 5AM"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 6
 iteration_count = 1
+last_timer_session = "TASK-0198@2026-12-10T12:31:46Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-10"
+commit = "eb7c115"
+summary = "STEP 5AM: Harden `bar` SNI Tray Protocol, Multi-Monitor Layer-Shell Windows & Event-Driven Wakeups (`BUG-0165`) (phased check PASS)"
