@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0192"
+type = "task"
+title = "Harden DRM DPMS-Off clear() deferral/retry & VT-resume applied_power_mode reset (BUG-0207) and confirm ext_session_lock_v1.locked across zero-output, all-DPMS-Off, and multi-output DRM scanouts (BUG-0203)"
+status = "open"
+severity = "medium"
+scope_ref = "tycho-compositor"
+created_at = "2026-12-10T04:54:25Z"
+updated_at = "2026-12-10T04:54:25Z"
+source_ref = "STEP 5AG"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

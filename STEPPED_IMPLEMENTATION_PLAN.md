@@ -34,18 +34,15 @@
 - **D17:** Set a default PipeWire/WirePlumber idle-suspend timeout (`5s`, `node.pause-on-idle = true`) in base `wireplumber-tycho.conf` for laptop power saving, with an opt-in no-suspend (`0`) gaming/Performance override (`TASK-0175`).
 - **D18:** Run `Carbon` phases (`Phase 5C` and `Phase 5D`) as dedicated whole-phase `Carbon` or standalone `Carbon` sessions (never mixing `Neon` and `Carbon` implementation agents inside the same Orrery phase, since Orrery does not swap implementation agents mid-phase).
 
-**Phase goal (Phase 5D — Compositor Multi-Output Runtime, DPMS, IME & Output Management):** Close all 4 Phase 5C review findings (`BUG-0198`–`BUG-0201`), upgrade `tycho-compositor` from single-output `"tycho-0"` to full multi-output runtime management with `/etc/tycho/outputs.toml` auto-load and strict per-connector hotplug/disconnect profile semantics (`TASK-0166`, `BUG-0082`), and implement the Wayland DPMS (`zwlr_output_power_management_v1`), IME (`zwp_text_input_v3` + `zwp_input_method_v2`), and output-management (`zwlr_output_manager_v1`) protocols required by `lock-idle`, `input-config`, and `display-wallpaper`.
+**Phase goal (Phase 5D.1 — Compositor Multi-Output & DRM Hardening Pass):** Close all 6 Phase 5D review findings (`BUG-0203`–`BUG-0208`) in `tycho-compositor`: fix DRM `ext_session_lock_v1.locked` confirmation across zero-output, all-DPMS-Off, and multi-output scanouts (`BUG-0203`) plus DRM DPMS-Off `clear()` deferral/retry and VT-resume re-apply (`BUG-0207`); preserve `90°`/`270°` rotated output dimensions and flush neighbor positions across `WlrOutputReconfigure` and DRM multi-output planning (`BUG-0204`) alongside rotated screencopy geometry and `capture_output_region` coverage (`BUG-0205`); and track non-zero primary output logical origins in `WorkspaceSet`/`TychoCompositorState` (`BUG-0206`) with rotated/mixed-DPI secondary-output `LockSurface` sizing and fractional scale ordering (`BUG-0208`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5AA** | `/boost` | Close Phase 5C review findings: session-lock `XdgShellHandler::grab` guard & popup keyboard-grab teardown (`BUG-0198`), non-Meta `W`/`A`/`S`/`D` keybind fallthrough (`BUG-0199`), buffered pipelined IPC drain on `WouldBlock` (`BUG-0200`), and transient DRM async-flip `EBUSY`/`EACCES` classification (`BUG-0201`) | `components/tycho-compositor/src/shell.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/input.rs`, `components/tycho-compositor/src/ipc.rs`, `components/tycho-compositor/src/drm_backend.rs` | — |
-| 2 | **STEP 5AB** | `/boost` | Add multi-output `ManagedOutput` registry on `TychoCompositorState`, per-output `IpcServer` `GetOutputs`/`SetOutputVrr`/`SetOutputTearing`, multi-output layer-shell routing, and per-output `zwlr_screencopy_manager_v1` & `GlowRenderer` compositing (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/ipc.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/shell.rs`, `components/tycho-compositor/src/capture.rs` | `STEP 5AA` |
-| 3 | **STEP 5AC** | `/boost` | Auto-load `/etc/tycho/outputs.toml` (`resolve_effective_output_profiles`) and upgrade `drm_backend` + `main` to multi-output CRTC/connector scanout honoring `arrange_outputs()`, strict per-connector hotplug matching, and disconnect telemetry clear (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/output_config.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/src/main.rs` | `STEP 5AB` |
-| 4 | **STEP 5AD** | `/boost` | Implement `zwlr_output_power_management_v1` (`OutputPowerManagerState`, exclusive per-output controller semantics, and DRM/KMS CRTC `DrmSurface::clear` DPMS off/restore) (`TASK-0166`) | `components/tycho-compositor/src/output_power.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/drm_backend.rs` | `STEP 5AC` |
-| 5 | **STEP 5AE** | `/boost` | Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME bridge (`TychoImeState`, `PopupKind::InputMethod`, session-lock isolation, and `zwp_virtual_keyboard_v1` IME grab pass-through) (`TASK-0166`) | `components/tycho-compositor/src/ime.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/virtual_input.rs` | `STEP 5AD` |
-| 6 | **STEP 5AF** | `/boost` | Implement `zwlr_output_manager_v1` v4 (`wlr-output-management` head/mode advertisement, `test`/`apply` configuration validation, live DRM/state reconfiguration) and update `tycho-compositor/README.md` (`TASK-0166`) | `components/tycho-compositor/src/wlr_output_management.rs`, `components/tycho-compositor/src/lib.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/README.md` | `STEP 5AE` |
+| 1 | **STEP 5AG** | `/boost` | Harden DRM DPMS-Off `clear()` deferral/retry & VT-resume `applied_power_mode` reset (`BUG-0207`) and confirm `ext_session_lock_v1.locked` across zero-output, all-DPMS-Off, and multi-output DRM scanouts (`BUG-0203`) | `components/tycho-compositor/src/drm_backend.rs` | — |
+| 2 | **STEP 5AH** | `/boost` | Carry per-connector `Transform` through `WlrOutputReconfigure` and DRM multi-output planning (`plan_drm_outputs_for_connectors_with_transforms`) (`BUG-0204`), and fix `90°`/`270°` rotated screencopy geometry, `GlowRenderer` capture tracker, and rotated secondary-output `capture_output_region` coverage (`BUG-0205`) | `components/tycho-compositor/src/wlr_output_management.rs`, `components/tycho-compositor/src/drm_backend.rs`, `components/tycho-compositor/src/capture.rs` | `STEP 5AG` |
+| 3 | **STEP 5AI** | `/boost` | Track non-zero primary output logical origin (`output_x`/`output_y`, `set_output_rect`) in `WorkspaceSet` & `TychoCompositorState` so fullscreen/floating windows and resizes stay on-screen (`BUG-0206`), and fix secondary-output `LockSurface` rotated logical rect and post-insert fractional scale sync (`BUG-0208`) | `components/tycho-compositor/src/layout_bridge.rs`, `components/tycho-compositor/src/state.rs`, `components/tycho-compositor/src/session.rs` | — |
 
 ### Completed
 
@@ -177,6 +174,12 @@
 | 124 | **STEP 5X** | `COMPLETED (2026-12-09)` | Wire `input-config` (`TYCHO_KB_*` repeat info, XKB reload, `libinput` pointer/touchpad config, and `IpcCommand::ReloadInputConfig`) in `tycho-compositor` (`BUG-0173`) | `components/tycho-compositor/src/{lib,input,ipc,state,drm_backend}.rs` |
 | 125 | **STEP 5Y** | `COMPLETED (2026-12-09)` | Implement real DRM async pageflip path (`PAGE_FLIP_ASYNC` / `PageFlipFlags::ASYNC` with `FramePacer` bypass & sync fallback) for `wp-tearing-control-v1` (`BUG-0174`) | `components/tycho-compositor/src/{output_config,drm_backend}.rs`, `components/tycho-compositor/README.md` |
 | 126 | **STEP 5Z** | `COMPLETED (2026-12-09)` | Fix compositor protocol/state gaps (stale `floating_drag`, live `EdgeBond` resize, `XdgShellHandler::grab`, headless frames, `import_dmabuf`, XWayland sandbox guard) and replace 62.5 Hz IPC polling with `calloop` FD source + hoisted z-order (`BUG-0175`, `TASK-0167`) | `components/tycho-compositor/src/{ipc,layout_bridge,state,shell,capture,xwayland_bridge,drm_backend,main}.rs` |
+| 127 | **STEP 5AA** | `COMPLETED (2026-12-09)` | Close Phase 5C review findings: session-lock `XdgShellHandler::grab` guard & popup keyboard-grab teardown (`BUG-0198`), non-Meta `W`/`A`/`S`/`D` keybind fallthrough (`BUG-0199`), buffered pipelined IPC drain on `WouldBlock` (`BUG-0200`), and transient DRM async-flip `EBUSY`/`EACCES` classification (`BUG-0201`) | `components/tycho-compositor/src/{shell,state,input,ipc,drm_backend}.rs` |
+| 128 | **STEP 5AB** | `COMPLETED (2026-12-09)` | Add multi-output `ManagedOutput` registry on `TychoCompositorState`, per-output `IpcServer` `GetOutputs`/`SetOutputVrr`/`SetOutputTearing`, multi-output layer-shell routing, and per-output `zwlr_screencopy_manager_v1` & `GlowRenderer` compositing (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/{ipc,state,shell,capture}.rs` |
+| 129 | **STEP 5AC** | `COMPLETED (2026-12-09)` | Auto-load `/etc/tycho/outputs.toml` (`resolve_effective_output_profiles`) and upgrade `drm_backend` + `main` to multi-output CRTC/connector scanout honoring `arrange_outputs()`, strict per-connector hotplug matching, and disconnect telemetry clear (`TASK-0166`, `BUG-0082`) | `components/tycho-compositor/src/{lib,output_config,drm_backend,main}.rs` |
+| 130 | **STEP 5AD** | `COMPLETED (2026-12-09)` | Implement `zwlr_output_power_management_v1` (`OutputPowerManagerState`, exclusive per-output controller semantics, and DRM/KMS CRTC `DrmSurface::clear` DPMS off/restore) (`TASK-0166`) | `components/tycho-compositor/src/{output_power,lib,state,drm_backend}.rs` |
+| 131 | **STEP 5AE** | `COMPLETED (2026-12-09)` | Implement `zwp_text_input_v3` & `zwp_input_method_v2` Wayland IME bridge (`TychoImeState`, `PopupKind::InputMethod`, session-lock isolation, and `zwp_virtual_keyboard_v1` IME grab pass-through) (`TASK-0166`) | `components/tycho-compositor/src/{ime,lib,state,virtual_input}.rs` |
+| 132 | **STEP 5AF** | `COMPLETED (2026-12-09)` | Implement `zwlr_output_manager_v1` v4 (`wlr-output-management` head/mode advertisement, `test`/`apply` configuration validation, live DRM/state reconfiguration) and update `tycho-compositor/README.md` (`TASK-0166`) | `components/tycho-compositor/src/{wlr_output_management,lib,state,drm_backend}.rs`, `components/tycho-compositor/README.md` |
 
 ### Future phases
 
@@ -9082,6 +9085,191 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub struct WlrOutputManagerState' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'fn wlr_output_manager_advertises_heads_validates_test_and_applies_multi_head_config' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'fn wlr_output_manager_enforces_protocol_errors_and_session_lock_gate' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'zwlr_output_manager_v1' components/tycho-compositor/README.md
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+
+---
+
+### STEP 5AG: Fix DRM DPMS-Off `clear()` Retry, VT-Resume Reset & Zero-Output / All-DPMS-Off Session Lock Confirmation (`BUG-0203`, `BUG-0207`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AG: Harden DRM DPMS-Off `DrmSurface::clear()` deferral/retry + VT-resume `applied_power_mode` reset (`BUG-0207`) and confirm `ext_session_lock_v1.locked` across zero-output, all-DPMS-Off, and multi-output DRM scanouts (`BUG-0203`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/drm_backend.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_power.rs:1-60 (OutputPowerMode)
+  - components/tycho-compositor/src/output_config.rs:385-435 (FramePacer::pending_vblank)
+  - components/tycho-compositor/src/state.rs:1395-1435 (confirm_pending_session_lock)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not alter `OutputPowerManagerState` Wayland protocol behavior or non-DRM backends.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Guarantee that DRM/KMS DPMS-Off transitions never strand a monitor lit after a transient `DrmSurface::clear()` error or VT resume, and that `ext_session_lock_v1.locked` never deadlocks when all outputs are DPMS-Off or zero outputs are connected while still waiting for all DPMS-On outputs to queue a locked frame.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/drm_backend.rs` — DPMS-Off deferral, retry & VT-resume reset (`BUG-0207`):
+     - Import `OutputPowerMode` under `#[cfg(any(feature = "drm-kms", test))]` so pure DPMS and session-lock helpers compile and run under both default features and `--all-features`.
+     - Add a pure `#[cfg(any(feature = "drm-kms", test))]` transition helper (e.g. `try_apply_dpms_off_clear` / `DpmsOffOutcome`) and `DrmScanoutTracker::has_pending_vblank(&self) -> bool` (delegating to `self.pacer.pending_vblank()`):
+       - When `applied_power_mode == OutputPowerMode::On` and `target_mode == OutputPowerMode::Off`:
+         - If `tracker.has_pending_vblank()` is `true`, defer calling `DrmSurface::clear()` until VBlank settles, keeping `applied_power_mode = OutputPowerMode::On` and leaving `gbm_surface` and `tracker` untouched.
+         - Otherwise call `scanout.gbm_surface.surface().clear()`:
+           - On `Ok(())`: set `applied_power_mode = OutputPowerMode::Off`, `needs_dpms_restore_commit = true`, `dirty = false`, `locked_frame_queued = false`, and clear any DPMS retry flag (do not fabricate `frame_submitted()` or `tracker.on_vblank()` when no page-flip was in flight).
+           - On `Err(DrmError::DeviceInactive)` or any other `Err(err)`: log the error and **keep** `applied_power_mode = OutputPowerMode::On` without calling `frame_submitted()` or `tracker.on_vblank()`, and mark a DPMS-Off retry pending so `DrmRuntime::next_dispatch_timeout()` returns `Some(backoff_poll)` (avoiding both indefinite `epoll_wait` sleep and a `Duration::ZERO` busy-spin) and `sync_output_power()` retries `clear()` on subsequent wakeups/VBlanks.
+     - In `DrmRuntime::reconfigure_scanout()`, inside `UnchangedScanoutAction::ResetAfterVtSwitch` (matching `reset_existing_scanouts_after_vt_switch()`), reset `reset_active.applied_power_mode = OutputPowerMode::On`, `reset_active.needs_dpms_restore_commit = true`, and `reset_active.locked_frame_queued = false` so the trailing `self.sync_output_power()` re-applies `DrmSurface::clear()` for any panel whose target power mode remains `OutputPowerMode::Off`.
+     - In `DrmRuntime::next_dispatch_timeout()`, check whether any scanout has `target_power == OutputPowerMode::Off && applied_power_mode == OutputPowerMode::On` with `!tracker.has_pending_vblank()` (pending retry after `clear()` error) and ensure the returned timeout is at most `Some(backoff_poll)`.
+  2. `components/tycho-compositor/src/drm_backend.rs` — DRM session-lock confirmation across zero-output, all-DPMS-Off, and multi-output scanouts (`BUG-0203`):
+     - Track `locked_frame_queued: bool` on `ActiveScanout` (initialized `false`, reset to `false` whenever `!state.is_session_locked()`, on scanout rebuild, and on `OutputPowerMode::Off -> OutputPowerMode::On` restore).
+     - Add a pure `#[cfg(any(feature = "drm-kms", test))]` predicate `fn drm_can_confirm_session_lock(session_active: bool, scanout_states: &[(OutputPowerMode, bool)]) -> bool`:
+       - Returns `false` if `!session_active`.
+       - Otherwise returns `true` iff every `(applied_power_mode, locked_frame_queued)` entry in `scanout_states` satisfies `applied_power_mode == OutputPowerMode::Off || locked_frame_queued` (vacuously `true` when `scanout_states` is empty).
+     - In `DrmRuntime::render_and_queue_flips()`:
+       - If `!self.bootstrap.state.is_session_locked()`, reset `locked_frame_queued = false` on all scanouts.
+       - Inside the per-scanout loop, on successful `queue_buffer_with_tearing()` while `self.bootstrap.state.is_session_locked()`, set `self.scanouts[idx].locked_frame_queued = true` instead of calling `confirm_pending_session_lock()` immediately on the first output.
+       - After the per-scanout loop, if `self.bootstrap.state.is_session_locked()` and `drm_can_confirm_session_lock(self.session_active, ...)` is `true`, call `self.bootstrap.state.confirm_pending_session_lock()`. (Because a scanout with failed/deferred DPMS-Off `clear()` still has `applied_power_mode == OutputPowerMode::On` and `locked_frame_queued == false`, lock confirmation waits until `clear()` actually succeeds or a blackout frame is queued.)
+
+Must still work:
+  - Existing DRM VBlank pacing, async page-flip (`PAGE_FLIP_ASYNC`) fallback and transient `EBUSY`/`EACCES` classification, VT pause/activate recovery, and `ext-session-lock-v1` blackout rendering across single and multiple monitors.
+
+Drops: none
+
+Tests:
+  - `drm_dpms_off_defers_while_flip_pending_retries_after_clear_error_and_reapplies_on_vt_reset`: drive the DPMS-Off transition helper through (a) `pending_vblank == true` -> defers without calling `clear()` and retains `OutputPowerMode::On`; (b) `pending_vblank == false` with `clear()` returning `Err` -> retains `OutputPowerMode::On`, requests `Some(backoff_poll)` retry wakeup, and does not fabricate VBlank completion; (c) retry with `clear()` returning `Ok(())` -> sets `OutputPowerMode::Off` and `needs_dpms_restore_commit = true`; (d) VT-switch reset restores `applied_power_mode = OutputPowerMode::On` so `target_mode == OutputPowerMode::Off` triggers a fresh `clear()` on resume.
+  - `drm_session_lock_confirmation_handles_zero_outputs_all_dpms_off_and_multi_output`: verify `drm_can_confirm_session_lock` returns `true` for active session with `&[]` (0 connected outputs) and all `(OutputPowerMode::Off, false)`; returns `false` when `!session_active`; returns `false` for `[(OutputPowerMode::On, false), (OutputPowerMode::Off, false)]` and `[(OutputPowerMode::On, true), (OutputPowerMode::On, false)]`; and returns `true` once all `OutputPowerMode::On` scanouts have `locked_frame_queued == true`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'fn drm_can_confirm_session_lock' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn drm_dpms_off_defers_while_flip_pending_retries_after_clear_error_and_reapplies_on_vt_reset' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn drm_session_lock_confirmation_handles_zero_outputs_all_dpms_off_and_multi_output' components/tycho-compositor/src/drm_backend.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AH: Preserve `90°`/`270°` Rotated Output Dimensions Across `WlrOutputReconfigure`, DRM Planning & Screencopy (`BUG-0204`, `BUG-0205`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AH: Propagate per-connector `Transform` through `WlrOutputReconfigure` and DRM multi-output planning (`BUG-0204`), and fix `90°`/`270°` rotated `zwlr_screencopy_manager_v1` geometry, `GlowRenderer` capture tracking, and secondary-output `capture_output_region` coverage (`BUG-0205`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/wlr_output_management.rs
+  - components/tycho-compositor/src/drm_backend.rs
+  - components/tycho-compositor/src/capture.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/output_config.rs:45-75,190-260 (OutputProfileConfig, ResolvedOutput, arrange_outputs)
+  - components/tycho-compositor/src/state.rs:1002-1135 (apply_resolved_outputs_with_transforms)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not add breaking fields to `OutputProfileConfig` or change `outputs.toml` schema.
+
+[PRE_GATE]
+grep -qE 'fn drm_can_confirm_session_lock' components/tycho-compositor/src/drm_backend.rs
+
+[MUTATION_SPEC]
+Goal: Ensure `90°`/`270°` rotated outputs configured via `zwlr_output_manager_v1` retain their rotated logical dimensions and flush neighbor positions across DRM reconfiguration, and capture full-frame and sub-region screencopies without portrait truncation.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/wlr_output_management.rs` (`BUG-0204`):
+     - Add `pub transforms: HashMap<String, Transform>` (using `smithay::utils::Transform`, preserving `Debug, Clone, PartialEq`) to `WlrOutputReconfigure`.
+     - In `handle_apply_or_test`, populate `transforms` for every enabled head in `proposed_heads` using `wl_transform_to_smithay(next.transform)` when queuing `WlrOutputReconfigure`.
+  2. `components/tycho-compositor/src/drm_backend.rs` (`BUG-0204`):
+     - Add `pub fn plan_drm_outputs_for_connectors_with_transforms(connected: &[(String, Vec<DrmModeCandidate>)], profiles: &[OutputProfileConfig], transforms: &HashMap<String, smithay::utils::Transform>) -> Result<Vec<(ResolvedOutput, DrmModeCandidate, smithay::utils::Transform)>, OutputConfigError>`:
+       - Matches each connector strictly by `profile.connector == connector_name` (identical to `plan_drm_outputs_for_connectors`).
+       - Looks up each connector's `Transform` (default `Transform::Normal`). When the transform is `Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270`, passes swapped `(chosen.size_px.1, chosen.size_px.0)` as `physical_px` into `arrange_outputs(...)` so rotated `logical_rect`, `aspect_profile`, explicit overlap validation against flush neighbors, and auto-placement offsets all reflect rotated dimensions, then restores `resolved.physical_px = chosen.size_px` on each returned `ResolvedOutput`.
+       - Preserve `pub fn plan_drm_outputs_for_connectors` with its exact existing signature by delegating to `plan_drm_outputs_for_connectors_with_transforms(connected, profiles, &HashMap::new())`.
+     - Store `output_transforms: HashMap<String, Transform>` on `DrmRuntime`, update it from `reconfig.transforms` in `apply_wlr_output_reconfigure`, pass `&self.output_transforms` into `select_connected_drm_outputs`, carry `transform: Transform` on `SelectedDrmOutput` (and emit `smithay_transform_to_wl(transform)` on `all_connected_heads`), and call `self.bootstrap.state.apply_resolved_outputs_with_transforms(&next_resolved_with_transforms, false)` inside `reconfigure_scanout` so DRM reconfigure never clobbers rotated `logical_rect`, `Output::current_transform()`, or flush neighbor positions.
+  3. `components/tycho-compositor/src/capture.rs` (`BUG-0205`):
+     - Update `output_physical_dimensions_for(state, output)` to swap `(w, h)` to `(h, w)` whenever `output.current_transform()` is `Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270`, so `compute_capture_geometry` clamps rotated logical dimensions against the rotated physical bounds `(h, w)` rather than truncating portrait captures to `min(w, h)`.
+     - In `fulfill_pending_screencopies_glow_impl`, initialize `capture_tracker` with `OutputDamageTracker::new((out_phys_w as i32, out_phys_h as i32).into(), target_output.current_scale().fractional_scale(), Transform::Normal)` so offscreen GL capture buffers and damage tracking match `capture.physical_region` for both normal and `90°`/`270°` rotated outputs.
+     - Ensure `screencopy_captures_secondary_output_region_in_local_coordinates` (or the new rotated capture test) genuinely exercises `capture_output_region` on a secondary output in output-local coordinates.
+
+Must still work:
+  - All existing `plan_drm_outputs_for_connectors`, `zwlr_output_manager_v1`, and `zwlr_screencopy_manager_v1` SHM/DMA-BUF/session-lock tests, plus unrotated DRM hotplug and scanout rendering.
+
+Drops: none
+
+Tests:
+  - `wlr_output_reconfigure_carries_rotated_transforms`: in `wlr_output_management.rs`, apply a `zwlr_output_configuration_v1` rotating `DP-1` (`1920x1080`, scale `1.0`) to `Transform::_90` at `(0, 0)` with flush neighbor `HDMI-A-1` (`1920x1080`, `Transform::Normal`) at `(1080, 0)` -> `state.take_pending_wlr_output_reconfigure()` returns `Some(reconfig)` with `reconfig.transforms.get("DP-1") == Some(&Transform::_90)` and `reconfig.transforms.get("HDMI-A-1") == Some(&Transform::Normal)`, and `DP-1` logical rect is `(0, 0, 1080, 1920)` while `HDMI-A-1` remains at `(1080, 0, 1920, 1080)`.
+  - `drm_planning_preserves_rotated_logical_dimensions_and_flush_neighbor_position`: in `drm_backend.rs`, call `plan_drm_outputs_for_connectors_with_transforms` with `DP-1` (`1920x1080`, `Transform::_90`, `position: Some((0, 0))`) and `HDMI-A-1` (`1920x1080`, `Transform::Normal`, `position: Some((1080, 0))`) -> succeeds without `OverlappingExplicitOutputs` fallback, preserving `DP-1` `physical_px == (1920, 1080)`, `logical_rect == PixelRect { x: 0, y: 0, width: 1080, height: 1920 }`, and `HDMI-A-1` at `(1080, 0, 1920, 1080)`.
+  - `screencopy_captures_rotated_90_output_full_and_subregion_without_truncation`: in `capture.rs`, configure a secondary output `HDMI-A-1` (`32x16` hardware mode, `Transform::_90`, scale `1.0` -> logical `16x32` at `(64, 0)`) with a colored layer surface spanning the lower half `(0, 16, 16, 16)`; invoke both `capture_output` and `capture_output_region(..., 0, 16, 16, 16)` on `HDMI-A-1` -> full-output capture advertises `16x32` (not truncated to `16x16`), and `capture_output_region` advertises `16x16` and returns the lower-half pixels accurately.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub fn plan_drm_outputs_for_connectors_with_transforms' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn wlr_output_reconfigure_carries_rotated_transforms' components/tycho-compositor/src/wlr_output_management.rs && grep -qE 'fn drm_planning_preserves_rotated_logical_dimensions_and_flush_neighbor_position' components/tycho-compositor/src/drm_backend.rs && grep -qE 'fn screencopy_captures_rotated_90_output_full_and_subregion_without_truncation' components/tycho-compositor/src/capture.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AI: Track Non-Zero Primary Output Origin in `WorkspaceSet`/`State` & Fix Secondary-Output `LockSurface` Sizing/Scale (`BUG-0206`, `BUG-0208`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AI: Track primary output logical origin (`output_x`/`output_y`, `set_output_rect`) across `WorkspaceSet` and `TychoCompositorState` (`BUG-0206`), and fix secondary-output `LockSurface` rotated logical dimensions and post-insert fractional scale sync (`BUG-0208`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/tycho-compositor/src/layout_bridge.rs
+  - components/tycho-compositor/src/state.rs
+  - components/tycho-compositor/src/session.rs
+READ_ONLY_REFS:
+  - components/tycho-compositor/src/state.rs:795-820,2910-3020 (output_logical_rect, resize_output, scale_for_surface, sync_surface_fractional_scale)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not alter `tycho-tiler` crate code or IPC wire schemas.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Ensure promoting or positioning the primary output at a non-zero logical origin keeps fullscreen, tiled, and floating windows on-screen across resizes, and ensure secondary-output `ext-session-lock-v1` `LockSurface`s receive their own rotated logical dimensions and `wp_fractional_scale_v1` preferred scale.
+
+Contract & Behavior:
+  1. `components/tycho-compositor/src/layout_bridge.rs` (`BUG-0206`):
+     - Track `output_x: i32` and `output_y: i32` on `WorkspaceSet` (initialized to `(0, 0)` in `WorkspaceSet::new`) and expose `pub const fn output_origin(&self) -> (i32, i32)`.
+     - Update `full_output_rect(&self) -> PixelRect` to return `PixelRect { x: self.output_x, y: self.output_y, width: self.output_width, height: self.output_height }`.
+     - Add `pub fn set_output_rect(&mut self, x: i32, y: i32, width: u32, height: u32) -> Vec<(TileId, u32, PixelRect)>`:
+       - Clamps `width`/`height` to `>= 1`.
+       - Records `old_usable_x = self.usable_x` and `old_usable_y = self.usable_y`.
+       - When `usable_area == (self.output_x, self.output_y, self.output_width, self.output_height)`, updates `usable_area` to `(x, y, clamped_w, clamped_h)`.
+       - Otherwise computes relative insets `(rel_x, rel_y) = (self.usable_x.saturating_sub(self.output_x), self.usable_y.saturating_sub(self.output_y))`, clamps `rel_x` into `0..=clamped_w - 1` and `rel_y` into `0..=clamped_h - 1`, anchors `usable_x = x.saturating_add(clamped_rel_x)` and `usable_y = y.saturating_add(clamped_rel_y)`, and clamps `usable_width`/`usable_height` to fit inside `(x, y, clamped_w, clamped_h)`.
+       - Updates `output_x`/`output_y`/`output_width`/`output_height`, migrates workspace lattices to `AspectProfile::from_dimensions(clamped_w, clamped_h)`, translates existing floating window rects across workspaces by `(self.usable_x.saturating_sub(old_usable_x), self.usable_y.saturating_sub(old_usable_y))` clamped via `clamp_floating_rect`, and returns `self.all_window_commits()`.
+     - Update `set_output_dimensions(&mut self, width: u32, height: u32)` to delegate to `self.set_output_rect(self.output_x, self.output_y, width, height)` so resizes preserve non-zero output origins and relative layer insets.
+  2. `components/tycho-compositor/src/state.rs` (`BUG-0206`):
+     - In `apply_resolved_outputs_with_transforms`, call `self.workspaces.set_output_rect(primary_rect.x, primary_rect.y, primary_rect.width, primary_rect.height)` instead of `set_output_dimensions(primary_rect.width, primary_rect.height)`.
+     - In `arrange_layers_and_collect_commits`, use `self.workspaces.output_origin()` instead of `(0, 0)` in the fallback branch when `output` is not found in `managed_outputs`.
+  3. `components/tycho-compositor/src/session.rs` (`BUG-0208`):
+     - In `SessionLockHandler::new_surface(&mut self, surface: LockSurface, output: WlOutput)`:
+       - Resolve `(logical_w, logical_h)` from `self.output_logical_rect(&output_name)` first (honoring `90°`/`270°` rotated dimensions on both primary and secondary outputs), falling back to `self.workspaces.output_dimensions()` or `target_output.current_mode()` only when `output_logical_rect` is `None`.
+       - Capture `let wl_surface = surface.wl_surface().clone();`, insert `surface` into `self.lock_surfaces` **before** calling `self.sync_surface_fractional_scale(&wl_surface)` so `scale_for_surface` resolves the secondary output's `ManagedOutput` scale instead of falling back to the primary output's scale.
+
+Must still work:
+  - Existing zero-origin `WorkspaceSet` placement/resize/fullscreen/Sticky tests, layer-shell exclusive zone resnapping, `resize_output`, `ext-session-lock-v1` primary-output lock/unlock/dead-locker cleanup, and `wp_fractional_scale_v1` propagation.
+
+Drops: none
+
+Tests:
+  - `workspace_set_non_zero_output_origin_fullscreen_floating_and_resize`: in `layout_bridge.rs`, map tiled, floating, and fullscreen windows, call `set_output_rect(2560, 100, 1920, 1080)` -> `full_output_rect()` equals `(2560, 100, 1920, 1080)`, fullscreen commits at `(2560, 100, 1920, 1080)`, floating window translates inside `[2560..4480, 100..1180]`; apply a 40px top inset (`set_usable_area(2560, 140, 1920, 1040)`) then call `set_output_dimensions(1600, 900)` -> preserves `output_origin() == (2560, 100)` and `usable_area() == PixelRect { x: 2560, y: 140, width: 1600, height: 860 }`.
+  - `secondary_promoted_to_primary_at_nonzero_origin_places_fullscreen_on_screen`: in `state.rs`, apply a managed output `HDMI-A-1` at logical origin `(2560, 0)` (`1920x1080`) with a mapped fullscreen `xdg_toplevel` -> `workspaces.full_output_rect()` equals `(2560, 0, 1920, 1080)` and `space.element_location(&window)` equals `Some(Point::from((2560, 0)))`.
+  - `secondary_lock_surface_receives_rotated_dimensions_and_secondary_fractional_scale`: in `session.rs`, configure primary `DP-1` (`1920x1080`, scale `1.0`, `Transform::Normal` at `(0, 0)`) and secondary `HDMI-A-1` (`3840x2160`, scale `2.0`, `Transform::_90` -> logical `1080x1920` at `(1920, 0)`), connect a client binding `ext_session_lock_manager_v1` and `wp_fractional_scale_manager_v1`, create a `get_lock_surface` for `HDMI-A-1` -> the secondary `LockSurface` receives `configure(width = 1080, height = 1920)` and `wp_fractional_scale_v1::Event::PreferredScale(240)`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/tycho-compositor && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && (cd components/tycho-compositor && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace --all-features) && grep -qE 'pub fn set_output_rect' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn workspace_set_non_zero_output_origin_fullscreen_floating_and_resize' components/tycho-compositor/src/layout_bridge.rs && grep -qE 'fn secondary_promoted_to_primary_at_nonzero_origin_places_fullscreen_on_screen' components/tycho-compositor/src/state.rs && grep -qE 'fn secondary_lock_surface_receives_rotated_dimensions_and_secondary_fractional_scale' components/tycho-compositor/src/session.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.

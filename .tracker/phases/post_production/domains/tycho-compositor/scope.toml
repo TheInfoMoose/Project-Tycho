@@ -207,3 +207,24 @@ title = "Implement zwlr_output_manager_v1 v4 (wlr-output-management head/mode ad
 status = "closed"
 severity = "medium"
 created_at = "2026-12-10T02:38:41Z"
+
+[[items.tasks]]
+id = "TASK-0192"
+title = "Harden DRM DPMS-Off clear() deferral/retry & VT-resume applied_power_mode reset (BUG-0207) and confirm ext_session_lock_v1.locked across zero-output, all-DPMS-Off, and multi-output DRM scanouts (BUG-0203)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-10T04:54:25Z"
+
+[[items.tasks]]
+id = "TASK-0193"
+title = "Carry per-connector Transform through WlrOutputReconfigure and DRM multi-output planning (plan_drm_outputs_for_connectors_with_transforms) (BUG-0204), and fix 90°/270° rotated screencopy geometry, GlowRenderer capture tracker, and rotated secondary-output capture_output_region coverage (BUG-0205)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-10T04:54:25Z"
+
+[[items.tasks]]
+id = "TASK-0194"
+title = "Track non-zero primary output logical origin (output_x/output_y, set_output_rect) in WorkspaceSet & TychoCompositorState so fullscreen/floating windows and resizes stay on-screen (BUG-0206), and fix secondary-output LockSurface rotated logical rect and post-insert fractional scale sync (BUG-0208)"
+status = "open"
+severity = "medium"
+created_at = "2026-12-10T04:54:25Z"
