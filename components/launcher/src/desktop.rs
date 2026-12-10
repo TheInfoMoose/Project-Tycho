@@ -1,6 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +65,14 @@ impl Category {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopAction {
+    pub id: String,
+    pub name: String,
+    pub exec: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopEntry {
     pub id: String,
     pub path: PathBuf,
@@ -74,6 +84,8 @@ pub struct DesktopEntry {
     pub terminal: bool,
     pub categories: Vec<String>,
     pub keywords: Vec<String>,
+    #[serde(default)]
+    pub actions: Vec<DesktopAction>,
 }
 
 impl DesktopEntry {
@@ -213,21 +225,82 @@ fn matches_any_desktop(list: &[String], active_desktops: &[String]) -> bool {
     })
 }
 
+fn unescape_desktop_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('s') => out.push(' '),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_executable_regular_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
+}
+
+fn try_exec_available(try_exec: &str, search_path: Option<&OsStr>) -> bool {
+    let trimmed = try_exec.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute() || trimmed.contains('/') {
+        return is_executable_regular_file(candidate);
+    }
+    let Some(paths) = search_path else {
+        return false;
+    };
+    env::split_paths(paths).any(|dir| is_executable_regular_file(&dir.join(trimmed)))
+}
+
+enum DesktopSection {
+    Other,
+    DesktopEntry,
+    DesktopAction(String),
+}
+
+#[derive(Default)]
+struct RawDesktopAction {
+    name: Option<String>,
+    exec: Option<String>,
+    icon: String,
+}
+
 /// Parses a single `.desktop` file's contents, filtering `OnlyShowIn` / `NotShowIn`
-/// case-insensitively against `active_desktops`.
-pub fn parse_desktop_str(
+/// case-insensitively against `active_desktops` and verifying `TryExec=` against `search_path`.
+pub fn parse_desktop_str_with_path(
     content: &str,
     id: String,
     path: PathBuf,
     active_desktops: &[String],
+    search_path: Option<&OsStr>,
 ) -> Option<DesktopEntry> {
-    let mut in_desktop_entry = false;
+    let mut section = DesktopSection::Other;
     let mut entry_type: Option<String> = None;
     let mut name: Option<String> = None;
     let mut comment: Option<String> = None;
     let mut generic_name: Option<String> = None;
     let mut icon = String::new();
     let mut exec: Option<String> = None;
+    let mut try_exec: Option<String> = None;
     let mut working_dir: Option<PathBuf> = None;
     let mut terminal = false;
     let mut no_display = false;
@@ -236,6 +309,8 @@ pub fn parse_desktop_str(
     let mut not_show_in: Vec<String> = Vec::new();
     let mut categories: Vec<String> = Vec::new();
     let mut keywords: Vec<String> = Vec::new();
+    let mut action_ids: Vec<String> = Vec::new();
+    let mut raw_actions: BTreeMap<String, RawDesktopAction> = BTreeMap::new();
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -243,37 +318,66 @@ pub fn parse_desktop_str(
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            in_desktop_entry = line == "[Desktop Entry]";
+            if line == "[Desktop Entry]" {
+                section = DesktopSection::DesktopEntry;
+            } else if let Some(action_id) = line
+                .strip_prefix("[Desktop Action ")
+                .and_then(|rest| rest.strip_suffix(']'))
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                section = DesktopSection::DesktopAction(action_id.to_owned());
+            } else {
+                section = DesktopSection::Other;
+            }
             continue;
         }
-        if !in_desktop_entry {
-            continue;
-        }
+
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
         let key = key.trim();
         let value = value.trim();
-        match key {
-            "Type" => entry_type = Some(value.to_string()),
-            "Name" => name = Some(value.to_string()),
-            "Comment" => comment = Some(value.to_string()),
-            "GenericName" => generic_name = Some(value.to_string()),
-            "Icon" => icon = value.to_string(),
-            "Exec" => exec = Some(value.to_string()),
-            "Path" => {
-                if !value.is_empty() {
-                    working_dir = Some(PathBuf::from(value));
+
+        match &section {
+            DesktopSection::DesktopEntry => match key {
+                "Type" => entry_type = Some(value.to_string()),
+                "Name" => name = Some(unescape_desktop_string(value)),
+                "Comment" => comment = Some(unescape_desktop_string(value)),
+                "GenericName" => generic_name = Some(unescape_desktop_string(value)),
+                "Icon" => icon = value.to_string(),
+                "Exec" => exec = Some(value.to_string()),
+                "TryExec" => try_exec = Some(value.to_string()),
+                "Path" => {
+                    if !value.is_empty() {
+                        working_dir = Some(PathBuf::from(value));
+                    }
+                }
+                "Terminal" => terminal = value.eq_ignore_ascii_case("true"),
+                "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
+                "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
+                "OnlyShowIn" => only_show_in = split_semicolon_list(value),
+                "NotShowIn" => not_show_in = split_semicolon_list(value),
+                "Categories" => categories = split_semicolon_list(value),
+                "Keywords" => {
+                    keywords = split_semicolon_list(value)
+                        .into_iter()
+                        .map(|kw| unescape_desktop_string(&kw))
+                        .collect();
+                }
+                "Actions" => action_ids = split_semicolon_list(value),
+                _ => {}
+            },
+            DesktopSection::DesktopAction(action_id) => {
+                let entry = raw_actions.entry(action_id.clone()).or_default();
+                match key {
+                    "Name" => entry.name = Some(unescape_desktop_string(value)),
+                    "Exec" => entry.exec = Some(value.to_string()),
+                    "Icon" => entry.icon = value.to_string(),
+                    _ => {}
                 }
             }
-            "Terminal" => terminal = value.eq_ignore_ascii_case("true"),
-            "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
-            "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
-            "OnlyShowIn" => only_show_in = split_semicolon_list(value),
-            "NotShowIn" => not_show_in = split_semicolon_list(value),
-            "Categories" => categories = split_semicolon_list(value),
-            "Keywords" => keywords = split_semicolon_list(value),
-            _ => {}
+            DesktopSection::Other => {}
         }
     }
 
@@ -282,6 +386,11 @@ pub fn parse_desktop_str(
     }
     if no_display || hidden {
         return None;
+    }
+    if let Some(ref try_exec_val) = try_exec {
+        if !try_exec_val.is_empty() && !try_exec_available(try_exec_val, search_path) {
+            return None;
+        }
     }
     if !only_show_in.is_empty() && !matches_any_desktop(&only_show_in, active_desktops) {
         return None;
@@ -297,6 +406,25 @@ pub fn parse_desktop_str(
         .or_else(|| generic_name.filter(|s| !s.is_empty()))
         .unwrap_or_default();
 
+    let mut actions = Vec::new();
+    for action_id in action_ids {
+        let Some(raw) = raw_actions.remove(&action_id) else {
+            continue;
+        };
+        let Some(action_name) = raw.name.filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(action_exec) = raw.exec.filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        actions.push(DesktopAction {
+            id: action_id,
+            name: action_name,
+            exec: action_exec,
+            icon: raw.icon,
+        });
+    }
+
     Some(DesktopEntry {
         id,
         path,
@@ -308,7 +436,20 @@ pub fn parse_desktop_str(
         terminal,
         categories,
         keywords,
+        actions,
     })
+}
+
+/// Parses a single `.desktop` file's contents, filtering `OnlyShowIn` / `NotShowIn`
+/// case-insensitively against `active_desktops`.
+pub fn parse_desktop_str(
+    content: &str,
+    id: String,
+    path: PathBuf,
+    active_desktops: &[String],
+) -> Option<DesktopEntry> {
+    let search_path = env::var_os("PATH");
+    parse_desktop_str_with_path(content, id, path, active_desktops, search_path.as_deref())
 }
 
 /// Reads and parses a `.desktop` file from disk.
@@ -573,6 +714,118 @@ Categories=System;Monitor;
         assert_eq!(
             plan.env.get("TERM_PROFILE").map(String::as_str),
             Some("gaming")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn desktop_parser_honors_try_exec_escapes_and_desktop_actions() {
+        let root = unique_temp_dir("try-exec-actions");
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).expect("create temp bin dir");
+
+        let exec_bin = bin_dir.join("tycho-sample-bin");
+        fs::write(&exec_bin, "#!/bin/sh\nexit 0\n").expect("write executable");
+        fs::set_permissions(&exec_bin, fs::Permissions::from_mode(0o755))
+            .expect("set executable mode");
+
+        let non_exec_bin = bin_dir.join("non-exec-bin");
+        fs::write(&non_exec_bin, "not executable").expect("write non-executable");
+        fs::set_permissions(&non_exec_bin, fs::Permissions::from_mode(0o644))
+            .expect("set non-exec mode");
+
+        let desktops = current_desktop_names(Some("Tycho"));
+        let search_path = bin_dir.as_os_str();
+
+        // Missing TryExec binary -> None
+        let missing_try_exec = r#"
+[Desktop Entry]
+Type=Application
+Name=Missing Tool
+TryExec=definitely-missing-tool
+Exec=definitely-missing-tool
+"#;
+        assert!(parse_desktop_str_with_path(
+            missing_try_exec,
+            "missing.desktop".to_string(),
+            root.join("missing.desktop"),
+            &desktops,
+            Some(search_path),
+        )
+        .is_none());
+
+        // Non-executable TryExec binary -> None
+        let non_exec_desktop = format!(
+            "[Desktop Entry]\nType=Application\nName=NonExec\nTryExec={}\nExec=non-exec-bin\n",
+            non_exec_bin.display()
+        );
+        assert!(parse_desktop_str_with_path(
+            &non_exec_desktop,
+            "non-exec.desktop".to_string(),
+            root.join("non-exec.desktop"),
+            &desktops,
+            Some(search_path),
+        )
+        .is_none());
+
+        // Executable TryExec in search_path + Freedesktop escapes + Desktop Actions
+        let valid_desktop = r#"
+[Desktop Entry]
+Type=Application
+Name=Tycho\sBrowser\\Next
+Comment=Fast\sweb\nbrowser\twith\r\nlines\\escaped
+Keywords=web\sbrowser;fast\\net;
+TryExec=tycho-sample-bin
+Exec=tycho-sample-bin --flag "hello\ world" %U
+Icon=web-browser
+Actions=new-window;missing-exec;private-window;
+
+[Desktop Action new-window]
+Name=New\sWindow
+Exec=tycho-sample-bin --new-window
+Icon=window-new
+
+[Desktop Action missing-exec]
+Name=Incomplete Action
+
+[Desktop Action private-window]
+Name=Private\sWindow
+Exec=tycho-sample-bin --incognito
+"#;
+        let entry = parse_desktop_str_with_path(
+            valid_desktop,
+            "tycho-browser.desktop".to_string(),
+            root.join("tycho-browser.desktop"),
+            &desktops,
+            Some(search_path),
+        )
+        .expect("executable TryExec should parse");
+
+        assert_eq!(entry.name, "Tycho Browser\\Next");
+        assert_eq!(entry.comment, "Fast web\nbrowser\twith\r\nlines\\escaped");
+        assert_eq!(entry.keywords, vec!["web browser", "fast\\net"]);
+        // Exec escapes are preserved for parse_exec_tokens rather than unescaped here.
+        assert_eq!(entry.exec, r#"tycho-sample-bin --flag "hello\ world" %U"#);
+
+        assert_eq!(entry.actions.len(), 2);
+        assert_eq!(
+            entry.actions[0],
+            DesktopAction {
+                id: "new-window".to_string(),
+                name: "New Window".to_string(),
+                exec: "tycho-sample-bin --new-window".to_string(),
+                icon: "window-new".to_string(),
+            }
+        );
+        assert_eq!(
+            entry.actions[1],
+            DesktopAction {
+                id: "private-window".to_string(),
+                name: "Private Window".to_string(),
+                exec: "tycho-sample-bin --incognito".to_string(),
+                icon: String::new(),
+            }
         );
 
         let _ = fs::remove_dir_all(&root);

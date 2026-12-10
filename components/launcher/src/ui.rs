@@ -430,6 +430,7 @@ pub fn build_spotlight_launch_plan(
                 working_dir: None,
             })
         }
+        SpotlightItem::RunHint(_) => Err(LauncherError::EmptyCommand),
     }
 }
 
@@ -1459,6 +1460,7 @@ mod tests {
             terminal: false,
             categories: categories.iter().map(|c| (*c).to_owned()).collect(),
             keywords: Vec::new(),
+            actions: Vec::new(),
         }
     }
 

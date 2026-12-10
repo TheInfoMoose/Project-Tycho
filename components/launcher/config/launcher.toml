@@ -1,0 +1,21 @@
+# Project-Tycho Launcher default configuration
+# Installed to /etc/tycho/launcher.toml and optionally overridden by
+# ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/launcher.toml or --config <PATH>.
+
+# Desktop entry IDs pinned to the top of the Pinned category and empty Spotlight view.
+pinned_ids = [
+  "chromium.desktop",
+  "rio.desktop",
+  "tycho-control.desktop",
+]
+
+# Maximum number of results displayed in Spotlight mode (must be >= 1).
+max_spotlight_results = 14
+
+# App Menu window dimensions in pixels (must be positive).
+menu_width_px = 600
+menu_height_px = 560
+
+# Spotlight window width and maximum height in pixels (must be positive).
+spotlight_width_px = 620
+spotlight_max_height_px = 420

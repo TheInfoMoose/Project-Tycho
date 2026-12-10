@@ -3,6 +3,7 @@ pub mod spotlight;
 pub mod ui;
 
 use std::collections::BTreeMap;
+use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -21,6 +22,7 @@ use thiserror::Error;
 
 pub const LAUNCHER_CONTRACT_VERSION: u32 = 1;
 pub const DEFAULT_DESKTOP_NAME: &str = "Tycho";
+pub const SYSTEM_LAUNCHER_CONFIG_PATH: &str = "/etc/tycho/launcher.toml";
 
 const TOGGLE_IO_TIMEOUT: Duration = Duration::from_secs(2);
 const TOGGLE_READ_TIMEOUT: Duration = Duration::from_millis(250);
@@ -108,6 +110,81 @@ impl LauncherConfig {
         }
         Ok(())
     }
+}
+
+fn default_user_launcher_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("tycho").join("launcher.toml"));
+    }
+    env::var_os("HOME").filter(|v| !v.is_empty()).map(|home| {
+        PathBuf::from(home)
+            .join(".config")
+            .join("tycho")
+            .join("launcher.toml")
+    })
+}
+
+/// Loads effective `LauncherConfig` with precedence:
+/// `explicit` > `user_path` (if file exists) > `system_path` (if file exists) > `LauncherConfig::default()`.
+pub fn load_effective_launcher_config_with_paths(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Result<LauncherConfig, LauncherError> {
+    if let Some(path) = explicit {
+        return LauncherConfig::load_from_path(path);
+    }
+    if let Some(path) = user_path {
+        if path.is_file() {
+            return LauncherConfig::load_from_path(path);
+        }
+    }
+    if system_path.is_file() {
+        return LauncherConfig::load_from_path(system_path);
+    }
+    Ok(LauncherConfig::default())
+}
+
+/// Loads effective `LauncherConfig` using standard user and system paths:
+/// `explicit` > `${XDG_CONFIG_HOME:-$HOME/.config}/tycho/launcher.toml` > `/etc/tycho/launcher.toml` > defaults.
+pub fn load_effective_launcher_config(
+    explicit: Option<&Path>,
+) -> Result<LauncherConfig, LauncherError> {
+    let user_path = default_user_launcher_config_path();
+    load_effective_launcher_config_with_paths(
+        explicit,
+        user_path.as_deref(),
+        Path::new(SYSTEM_LAUNCHER_CONFIG_PATH),
+    )
+}
+
+/// Filters arbitrary stdin lines for `--dmenu` mode, preserving original indices.
+///
+/// - Empty or whitespace-only query returns all items with original indices in order.
+/// - Non-empty query matches case-insensitively, ranking prefix matches ahead of interior
+///   substring matches while preserving original index order within each rank.
+pub fn filter_dmenu_items(items: &[String], query: &str) -> Vec<(usize, String)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (idx, item.clone()))
+            .collect();
+    }
+
+    let mut prefixes = Vec::new();
+    let mut substrings = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let lower = item.to_lowercase();
+        if lower.starts_with(&q) {
+            prefixes.push((idx, item.clone()));
+        } else if lower.contains(&q) {
+            substrings.push((idx, item.clone()));
+        }
+    }
+    prefixes.extend(substrings);
+    prefixes
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,6 +826,87 @@ TYCHO_TERM = "20"
             slots.get("power_menu").map(|s| s.args.as_slice()),
             Some(&["--menu".to_string()][..])
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_effective_config_precedence_default_file_and_dmenu_filter() {
+        // 1. Default shipped config/launcher.toml parses and matches LauncherConfig::default()
+        let shipped_toml = include_str!("../config/launcher.toml");
+        let parsed_shipped =
+            LauncherConfig::from_toml_str(shipped_toml).expect("parse shipped launcher.toml");
+        assert_eq!(parsed_shipped, LauncherConfig::default());
+        assert!(!shipped_toml.contains("/home/"));
+        assert!(!shipped_toml.to_lowercase().contains("sway"));
+        assert!(!shipped_toml.to_lowercase().contains("cosmic"));
+
+        // 2. Effective config precedence: explicit > user > system > default
+        let dir = unique_temp_dir("config-precedence");
+        let sys_cfg = dir.join("system-launcher.toml");
+        let user_cfg = dir.join("user-launcher.toml");
+        let explicit_cfg = dir.join("explicit-launcher.toml");
+
+        // None exist -> default
+        let default_loaded =
+            load_effective_launcher_config_with_paths(None, Some(&user_cfg), &sys_cfg)
+                .expect("fallback to default");
+        assert_eq!(default_loaded, LauncherConfig::default());
+
+        // System exists -> system wins over default
+        fs::write(&sys_cfg, "max_spotlight_results = 10\n").expect("write system config");
+        let sys_loaded = load_effective_launcher_config_with_paths(None, Some(&user_cfg), &sys_cfg)
+            .expect("load system config");
+        assert_eq!(sys_loaded.max_spotlight_results, 10);
+
+        // User exists -> user wins over system
+        fs::write(&user_cfg, "max_spotlight_results = 20\n").expect("write user config");
+        let user_loaded =
+            load_effective_launcher_config_with_paths(None, Some(&user_cfg), &sys_cfg)
+                .expect("load user config");
+        assert_eq!(user_loaded.max_spotlight_results, 20);
+
+        // Explicit provided -> explicit wins over user and system
+        fs::write(&explicit_cfg, "max_spotlight_results = 30\n").expect("write explicit config");
+        let explicit_loaded = load_effective_launcher_config_with_paths(
+            Some(&explicit_cfg),
+            Some(&user_cfg),
+            &sys_cfg,
+        )
+        .expect("load explicit config");
+        assert_eq!(explicit_loaded.max_spotlight_results, 30);
+
+        // 3. filter_dmenu_items: empty, prefix-before-substring, case-insensitive, empty result
+        let items: Vec<String> = vec![
+            "Clipboard: Alpha".to_string(),
+            "alpha item".to_string(),
+            "Beta Alpha".to_string(),
+            "ALPHA SECOND".to_string(),
+            "Gamma".to_string(),
+        ];
+
+        assert_eq!(
+            filter_dmenu_items(&items, "   "),
+            vec![
+                (0, "Clipboard: Alpha".to_string()),
+                (1, "alpha item".to_string()),
+                (2, "Beta Alpha".to_string()),
+                (3, "ALPHA SECOND".to_string()),
+                (4, "Gamma".to_string()),
+            ]
+        );
+
+        assert_eq!(
+            filter_dmenu_items(&items, "AlPhA"),
+            vec![
+                (1, "alpha item".to_string()),
+                (3, "ALPHA SECOND".to_string()),
+                (0, "Clipboard: Alpha".to_string()),
+                (2, "Beta Alpha".to_string()),
+            ]
+        );
+
+        assert!(filter_dmenu_items(&items, "nonexistent-match").is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

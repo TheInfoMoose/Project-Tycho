@@ -1,9 +1,15 @@
 use std::collections::BTreeMap;
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::DesktopEntry;
-use crate::{LoadedSlots, SlotCommand};
+use crate::{parse_exec_tokens, LauncherError, LoadedSlots, SlotCommand};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpotlightKind {
@@ -38,6 +44,7 @@ pub enum SpotlightItem {
     App(DesktopEntry),
     Action(SpotlightAction),
     ShellCmd(String),
+    RunHint(String),
 }
 
 impl SpotlightItem {
@@ -46,6 +53,7 @@ impl SpotlightItem {
             SpotlightItem::App(entry) => &entry.name,
             SpotlightItem::Action(action) => &action.name,
             SpotlightItem::ShellCmd(cmd) => cmd,
+            SpotlightItem::RunHint(_) => "Type a command to run...",
         }
     }
 
@@ -54,6 +62,13 @@ impl SpotlightItem {
             SpotlightItem::App(entry) => &entry.comment,
             SpotlightItem::Action(action) => &action.comment,
             SpotlightItem::ShellCmd(_) => "Run shell command",
+            SpotlightItem::RunHint(hint) => {
+                if hint.is_empty() {
+                    "Run a shell command with > <command>"
+                } else {
+                    hint.as_str()
+                }
+            }
         }
     }
 
@@ -67,7 +82,7 @@ impl SpotlightItem {
                 }
             }
             SpotlightItem::Action(action) => &action.icon,
-            SpotlightItem::ShellCmd(_) => "utilities-terminal-symbolic",
+            SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => "utilities-terminal-symbolic",
         }
     }
 
@@ -75,8 +90,133 @@ impl SpotlightItem {
         match self {
             SpotlightItem::App(_) => SpotlightKind::App,
             SpotlightItem::Action(_) => SpotlightKind::Action,
-            SpotlightItem::ShellCmd(_) => SpotlightKind::Run,
+            SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => SpotlightKind::Run,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrecencyEntry {
+    pub count: u32,
+    pub last_used_epoch_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrecencyStore {
+    #[serde(default)]
+    entries: BTreeMap<String, FrecencyEntry>,
+}
+
+impl FrecencyStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Loads frecency state from `path`, gracefully returning an empty store if missing or corrupt.
+    pub fn load_from_path(path: &Path) -> Self {
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::new();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    /// Atomically persists frecency state to `path` via a same-directory temp file (`0o600`) and rename.
+    pub fn save_atomic(&self, path: &Path) -> Result<(), LauncherError> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("launcher-frecency.json");
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{nanos}", std::process::id()));
+
+        let payload = serde_json::to_vec_pretty(self)?;
+        let write_result = (|| -> Result<(), LauncherError> {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp_path)?;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            file.write_all(&payload)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp_path, path)?;
+            Ok(())
+        })();
+
+        if write_result.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        write_result
+    }
+
+    /// Records a launch for `key` at `now_epoch_secs`.
+    pub fn record_launch(&mut self, key: &str, now_epoch_secs: u64) {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let entry = self
+            .entries
+            .entry(trimmed.to_owned())
+            .or_insert(FrecencyEntry {
+                count: 0,
+                last_used_epoch_secs: now_epoch_secs,
+            });
+        entry.count = entry.count.saturating_add(1);
+        entry.last_used_epoch_secs = entry.last_used_epoch_secs.max(now_epoch_secs);
+    }
+
+    /// Computes a frequency * recency-decay score for `key` at `now_epoch_secs`.
+    pub fn score(&self, key: &str, now_epoch_secs: u64) -> u64 {
+        let Some(entry) = self.entries.get(key) else {
+            return 0;
+        };
+        if entry.count == 0 {
+            return 0;
+        }
+        let age_secs = now_epoch_secs.saturating_sub(entry.last_used_epoch_secs);
+        let recency_weight: u64 = if age_secs <= 4 * 3600 {
+            100
+        } else if age_secs <= 24 * 3600 {
+            80
+        } else if age_secs <= 7 * 24 * 3600 {
+            60
+        } else if age_secs <= 30 * 24 * 3600 {
+            40
+        } else if age_secs <= 90 * 24 * 3600 {
+            20
+        } else {
+            10
+        };
+        u64::from(entry.count).saturating_mul(recency_weight)
+    }
+
+    /// Returns `${XDG_STATE_HOME:-$HOME/.local/state}/tycho/launcher-frecency.json`.
+    pub fn default_frecency_path() -> Option<PathBuf> {
+        if let Some(xdg_state) = env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+            return Some(
+                PathBuf::from(xdg_state)
+                    .join("tycho")
+                    .join("launcher-frecency.json"),
+            );
+        }
+        env::var_os("HOME").filter(|v| !v.is_empty()).map(|home| {
+            PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("tycho")
+                .join("launcher-frecency.json")
+        })
     }
 }
 
@@ -265,17 +405,21 @@ fn match_rank(
     None
 }
 
-/// Searches apps and builtin actions for Spotlight mode.
+/// Searches apps, desktop actions, and builtin actions for Spotlight mode with frecency ranking.
 ///
+/// - Bare `>` returns a 1-element `[SpotlightItem::RunHint(_)]` prompting `> <command>`.
 /// - Prefix `> <cmd>` returns a single `SpotlightItem::ShellCmd`.
 /// - Empty query returns up to 5 pinned apps followed by up to 3 builtin actions, truncated to
 ///   `max_results`.
 /// - Non-empty query ranks matches `0..=4` (exact < prefix < word-prefix < substring <
-///   comment/keyword/id) with alphabetical tie-breaking, truncated to `max_results`.
-pub fn search_spotlight(
+///   comment/keyword/id), sorting higher `frecency.score(...)` ahead of lower score within the
+///   same match rank before alphabetical tie-breaking, truncated to `max_results`.
+pub fn search_spotlight_with_frecency(
     apps: &[DesktopEntry],
     actions: &[SpotlightItem],
     pinned_ids: &[String],
+    frecency: &FrecencyStore,
+    now_epoch_secs: u64,
     raw_query: &str,
     max_results: usize,
 ) -> Vec<SpotlightItem> {
@@ -287,7 +431,9 @@ pub fn search_spotlight(
     if let Some(rest) = query.strip_prefix('>') {
         let cmd = rest.trim();
         if cmd.is_empty() {
-            return Vec::new();
+            return vec![SpotlightItem::RunHint(
+                "Run a shell command with > <command>".to_string(),
+            )];
         }
         return vec![SpotlightItem::ShellCmd(cmd.to_string())];
     }
@@ -313,7 +459,7 @@ pub fn search_spotlight(
     }
 
     let query_lower = query.to_lowercase();
-    let mut ranked: Vec<(u8, String, u8, SpotlightItem)> = Vec::new();
+    let mut ranked: Vec<(u8, u64, String, u8, SpotlightItem)> = Vec::new();
 
     for app in apps {
         if let Some(rank) = match_rank(
@@ -323,45 +469,110 @@ pub fn search_spotlight(
             Some(&app.id),
             &query_lower,
         ) {
+            let score = frecency.score(&app.id, now_epoch_secs);
             ranked.push((
                 rank,
+                score,
                 app.name.to_lowercase(),
                 0,
                 SpotlightItem::App(app.clone()),
             ));
         }
+
+        for desktop_action in &app.actions {
+            let tokens = parse_exec_tokens(&desktop_action.exec);
+            let mut iter = tokens.into_iter();
+            let Some(program) = iter.next().filter(|p| !p.trim().is_empty()) else {
+                continue;
+            };
+            let args: Vec<String> = iter.collect();
+            let title = format!("{} — {}", app.name, desktop_action.name);
+            let icon = if !desktop_action.icon.is_empty() {
+                desktop_action.icon.clone()
+            } else if !app.icon.is_empty() {
+                app.icon.clone()
+            } else {
+                "application-x-executable".to_string()
+            };
+            let action_key = format!("{}::{}", app.id, desktop_action.id);
+            if let Some(rank) = match_rank(
+                &title,
+                &app.comment,
+                &app.keywords,
+                Some(&action_key),
+                &query_lower,
+            ) {
+                let score = frecency.score(&action_key, now_epoch_secs);
+                let item = SpotlightItem::Action(SpotlightAction {
+                    name: title.clone(),
+                    comment: app.comment.clone(),
+                    icon,
+                    keywords: app.keywords.clone(),
+                    program,
+                    args,
+                    env: BTreeMap::new(),
+                });
+                ranked.push((rank, score, title.to_lowercase(), 1, item));
+            }
+        }
     }
 
     for item in actions {
-        let (title, subtitle, keywords) = match item {
+        let (title, subtitle, keywords, frecency_key) = match item {
             SpotlightItem::Action(action) => (
                 action.name.as_str(),
                 action.comment.as_str(),
                 action.keywords.as_slice(),
+                action.name.as_str(),
             ),
             SpotlightItem::App(entry) => (
                 entry.name.as_str(),
                 entry.comment.as_str(),
                 entry.keywords.as_slice(),
+                entry.id.as_str(),
             ),
-            SpotlightItem::ShellCmd(cmd) => (cmd.as_str(), "", &[][..]),
+            SpotlightItem::ShellCmd(cmd) => (cmd.as_str(), "", &[][..], cmd.as_str()),
+            SpotlightItem::RunHint(hint) => (item.title(), hint.as_str(), &[][..], item.title()),
         };
         if let Some(rank) = match_rank(title, subtitle, keywords, None, &query_lower) {
-            ranked.push((rank, title.to_lowercase(), 1, item.clone()));
+            let score = frecency.score(frecency_key, now_epoch_secs);
+            ranked.push((rank, score, title.to_lowercase(), 2, item.clone()));
         }
     }
 
     ranked.sort_by(|a, b| {
         a.0.cmp(&b.0)
-            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| b.1.cmp(&a.1))
             .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
     });
 
     ranked
         .into_iter()
         .take(max_results)
-        .map(|(_, _, _, item)| item)
+        .map(|(_, _, _, _, item)| item)
         .collect()
+}
+
+/// Searches apps and builtin actions for Spotlight mode (delegates to
+/// `search_spotlight_with_frecency` with an empty `FrecencyStore`).
+pub fn search_spotlight(
+    apps: &[DesktopEntry],
+    actions: &[SpotlightItem],
+    pinned_ids: &[String],
+    raw_query: &str,
+    max_results: usize,
+) -> Vec<SpotlightItem> {
+    let empty_frecency = FrecencyStore::new();
+    search_spotlight_with_frecency(
+        apps,
+        actions,
+        pinned_ids,
+        &empty_frecency,
+        0,
+        raw_query,
+        max_results,
+    )
 }
 
 #[cfg(test)]
@@ -381,6 +592,7 @@ mod tests {
             terminal: false,
             categories: vec!["Utility".to_string()],
             keywords: keywords.iter().map(|k| (*k).to_string()).collect(),
+            actions: Vec::new(),
         }
     }
 
@@ -488,5 +700,101 @@ args = []
         assert_eq!(overridden_fm.args, vec!["-e", "lf"]);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn spotlight_bare_run_prefix_returns_hint_and_frecency_boosts_rank() {
+        use crate::desktop::DesktopAction;
+
+        let mut browser = sample_app("chromium.desktop", "Chromium", "Web browser", &[]);
+        browser.actions.push(DesktopAction {
+            id: "incognito".to_string(),
+            name: "New Incognito Window".to_string(),
+            exec: "chromium --incognito %U".to_string(),
+            icon: "window-new".to_string(),
+        });
+
+        let apps = vec![
+            sample_app("alpha-code.desktop", "Code Alpha", "Editor A", &[]),
+            sample_app("zeta-code.desktop", "Code Zeta", "Editor Z", &[]),
+            browser,
+        ];
+
+        // 1. Bare `>` returns a 1-element RunHint list with badge == "Run"
+        let hint_results = search_spotlight(&apps, &[], &[], ">", 10);
+        assert_eq!(hint_results.len(), 1);
+        assert!(matches!(hint_results[0], SpotlightItem::RunHint(_)));
+        assert_eq!(hint_results[0].kind(), SpotlightKind::Run);
+        assert_eq!(hint_results[0].kind().badge(), "Run");
+        assert_eq!(hint_results[0].title(), "Type a command to run...");
+        assert!(hint_results[0].subtitle().contains("> <command>"));
+
+        // 2. FrecencyStore atomic round-trip + permissions + recency decay
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-launcher-frecency-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let frecency_path = temp_dir.join("launcher-frecency.json");
+
+        // Missing file loads cleanly as empty store
+        assert_eq!(
+            FrecencyStore::load_from_path(&frecency_path),
+            FrecencyStore::new()
+        );
+
+        let now = 1_700_000_000_u64;
+        let mut store = FrecencyStore::new();
+        store.record_launch("zeta-code.desktop", now - 60);
+        store.record_launch("alpha-code.desktop", now - 40 * 24 * 3600);
+        assert!(
+            store.score("zeta-code.desktop", now) > store.score("alpha-code.desktop", now),
+            "recent launch should outscore older launch with equal count"
+        );
+
+        store
+            .save_atomic(&frecency_path)
+            .expect("save frecency atomically");
+        let mode = fs::metadata(&frecency_path)
+            .expect("frecency metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "frecency file must have 0o600 permissions");
+
+        let reloaded = FrecencyStore::load_from_path(&frecency_path);
+        assert_eq!(reloaded, store);
+
+        // Corrupt JSON gracefully returns empty store
+        fs::write(&frecency_path, "{corrupt json").expect("write corrupt json");
+        assert_eq!(
+            FrecencyStore::load_from_path(&frecency_path),
+            FrecencyStore::new()
+        );
+
+        // 3. Frecency boosts equal-rank alphabetical peer ("Code Zeta" ahead of "Code Alpha")
+        let ranked = search_spotlight_with_frecency(&apps, &[], &[], &reloaded, now, "code", 10);
+        let titles: Vec<&str> = ranked.iter().map(SpotlightItem::title).collect();
+        assert_eq!(titles, vec!["Code Zeta", "Code Alpha"]);
+
+        // 4. DesktopEntry.actions surfaced in non-empty query as "<App Name> — <Action Name>"
+        let action_results =
+            search_spotlight_with_frecency(&apps, &[], &[], &reloaded, now, "incognito", 10);
+        assert_eq!(action_results.len(), 1);
+        match &action_results[0] {
+            SpotlightItem::Action(action) => {
+                assert_eq!(action.name, "Chromium — New Incognito Window");
+                assert_eq!(action.program, "chromium");
+                assert_eq!(action.args, vec!["--incognito"]);
+                assert_eq!(action.icon, "window-new");
+            }
+            other => panic!("expected SpotlightItem::Action, got {other:?}"),
+        }
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
