@@ -11,9 +11,13 @@ Standalone desktop notification daemon implementing `org.freedesktop.Notificatio
 - Implement the D-Bus `org.freedesktop.Notifications` (spec v1.2) service at `/org/freedesktop/Notifications` via `zbus`:
   - Methods: `GetCapabilities`, `Notify`, `CloseNotification`, `GetServerInformation`.
   - Signals: `NotificationClosed`, `ActionInvoked`.
-- Manage urgency (`Low`, `Normal`, `Critical`), in-place `replaces_id` updates, per-urgency expiration timeouts, interactive action buttons, bounded notification history, and Do Not Disturb (DND) mode (suppressing `Low`/`Normal` popups while still displaying `Critical` alerts and recording all notifications in history).
-- Render notification cards on a zero-animation GTK 4 `gtk4-layer-shell` (`Layer::Overlay`, `Edge::Top | Edge::Right`, `KeyboardMode::None`, namespace `tycho-notifications`) stack, slot-swappable via `tycho-control` with off-the-shelf daemons or a future Phase 5 pure-Rust UI evaluation.
-- Expose a hardened `0o600` Unix domain control socket (`$XDG_RUNTIME_DIR/tycho-notifications.sock`) supporting `Status`, `SetDnd`, `ToggleDnd`, `DismissAll`, and `History` JSON line requests.
+  - Icon hints: supports Freedesktop 1.2 `image-data` (and legacy `icon_data` `(iiibiiay)` RGBA/RGB payloads) and `image-path` (including `file://` URIs) with spec precedence (`image-data` > `image-path` > `app_icon`).
+- Manage urgency (`Low`, `Normal`, `Critical`), in-place `replaces_id` updates, event-driven one-shot expiration timers (0 Hz wakeups when idle), interactive action buttons, bounded notification history, and Do Not Disturb (DND) mode (suppressing `Low`/`Normal` popups while still displaying `Critical` alerts and recording all notifications in history).
+- Render notification cards on a zero-animation GTK 4 `gtk4-layer-shell` (`Layer::Overlay`, `Edge::Top | Edge::Right`, `KeyboardMode::None`, namespace `tycho-notifications`) stack with diff-gated card rebuilds and `present()` calls, plus an on-demand zero-animation history drawer (`Layer::Overlay`, `Edge::Top | Edge::Right`, `KeyboardMode::Exclusive`, namespace `tycho-notifications-history`, `Escape` to close), slot-swappable via `tycho-control` with off-the-shelf daemons or a future Phase 5 pure-Rust UI evaluation.
+- Expose a hardened `0o600` Unix domain control socket (`$XDG_RUNTIME_DIR/tycho-notifications.sock`) supporting `Status`, `SetDnd`, `ToggleDnd`, `DismissAll`, `History`, `ToggleHistory`, and `ClearHistory` JSON line requests.
+- Provide session activation units:
+  - `systemd/tycho-notifications.service` (`Type=dbus`, `BusName=org.freedesktop.Notifications`, bound to `tycho-session.target`)
+  - `dbus/org.freedesktop.Notifications.service` (session D-Bus activation pointing to `tycho-notifications.service`)
 
 ## Out of Scope
 
@@ -28,6 +32,9 @@ tycho-notifications --dry-run
 tycho-notifications --status
 tycho-notifications --dnd on|off|toggle
 tycho-notifications --dismiss-all
+tycho-notifications --history
+tycho-notifications --history-drawer
+tycho-notifications --clear-history
 tycho-notifications --notify-test "Summary" "Optional body"
 ```
 
