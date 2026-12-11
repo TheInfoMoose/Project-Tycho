@@ -1,0 +1,19 @@
+# Default system configuration for tycho-power-session (/etc/tycho/power-session.toml).
+# User overrides live in ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/power-session.toml.
+
+lock_command = ["tycho-lock"]
+# full_power_menu_command = ["wlogout"]
+audio_ctl_command = "tycho-audio-ctl"
+brightness_ctl_command = "brightnessctl"
+player_ctl_command = "playerctl"
+volume_step_pct = 5
+volume_max_pct = 150
+brightness_step_pct = 5
+lid_close_action = "suspend"
+power_profile_backend = "auto"
+power_profiles_ctl_command = "powerprofilesctl"
+platform_profile_sysfs_path = "/sys/firmware/acpi/platform_profile"
+platform_profile_choices_sysfs_path = "/sys/firmware/acpi/platform_profile_choices"
+confirm_destructive_actions = true
+# osd_socket_path = "/run/user/1000/tycho-osd.sock"
+platform_profile_helper_command = "/usr/libexec/tycho-power-profile-helper"

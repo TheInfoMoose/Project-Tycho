@@ -101,6 +101,11 @@ impl PowerAction {
         }
     }
 
+    /// Returns `true` when this action is destructive and should prompt for confirmation.
+    pub const fn requires_confirmation(self) -> bool {
+        matches!(self, Self::Suspend | Self::Reboot | Self::Shutdown)
+    }
+
     /// Returns descriptors for every power action in canonical menu order.
     pub fn all_descriptors() -> Vec<PowerActionDescriptor> {
         Self::ALL.into_iter().map(Self::descriptor).collect()
@@ -701,8 +706,22 @@ impl<R: ActionRunner> PowerDispatcher<R> {
             }
         }
         let payload = format!("{}\n", profile.as_sysfs_name());
-        self.runner
-            .write_file(&self.config.platform_profile_sysfs_path, &payload)?;
+        match self
+            .runner
+            .write_file(&self.config.platform_profile_sysfs_path, &payload)
+        {
+            Ok(()) => {}
+            Err(PowerError::Io(ref err)) if err.kind() == ErrorKind::PermissionDenied => {
+                self.runner.run_output(
+                    "pkexec",
+                    &[
+                        &self.config.platform_profile_helper_command,
+                        profile.as_id(),
+                    ],
+                )?;
+            }
+            Err(err) => return Err(err),
+        }
         let available = choices
             .filter(|list| !list.is_empty())
             .unwrap_or_else(|| PowerProfile::ALL.to_vec());
@@ -1264,5 +1283,123 @@ mod tests {
         );
         assert!(!profile_path.exists());
         assert!(!choices_path.exists());
+    }
+
+    #[test]
+    fn power_profile_sysfs_permission_denied_falls_back_to_pkexec_helper() {
+        assert!(!PowerAction::Lock.requires_confirmation());
+        assert!(PowerAction::Suspend.requires_confirmation());
+        assert!(!PowerAction::Logout.requires_confirmation());
+        assert!(PowerAction::Reboot.requires_confirmation());
+        assert!(PowerAction::Shutdown.requires_confirmation());
+        assert!(!PowerAction::FullPowerMenu.requires_confirmation());
+
+        struct SysfsPermissionRunner {
+            write_error: Option<ErrorKind>,
+            writes: Vec<(PathBuf, String)>,
+            commands: Vec<(String, Vec<String>)>,
+        }
+
+        impl ActionRunner for SysfsPermissionRunner {
+            fn run_output(&mut self, program: &str, args: &[&str]) -> Result<String, PowerError> {
+                self.commands.push((
+                    program.to_owned(),
+                    args.iter().map(|s| (*s).to_owned()).collect(),
+                ));
+                Ok(String::new())
+            }
+
+            fn spawn_detached(&mut self, _program: &str, _args: &[&str]) -> Result<(), PowerError> {
+                panic!("unexpected spawn_detached");
+            }
+
+            fn exit_compositor(&mut self, _socket_path: &Path) -> Result<(), PowerError> {
+                panic!("unexpected exit_compositor");
+            }
+
+            fn read_file(&mut self, _path: &Path) -> Result<String, PowerError> {
+                Ok("low-power balanced performance\n".to_owned())
+            }
+
+            fn write_file(&mut self, path: &Path, content: &str) -> Result<(), PowerError> {
+                self.writes.push((path.to_path_buf(), content.to_owned()));
+                if let Some(kind) = self.write_error {
+                    return Err(PowerError::Io(io::Error::new(
+                        kind,
+                        "simulated write error",
+                    )));
+                }
+                Ok(())
+            }
+        }
+
+        // 1) Direct sysfs write succeeds without invoking pkexec.
+        let direct_cfg = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            ..PowerSessionConfig::default()
+        };
+        let direct_runner = SysfsPermissionRunner {
+            write_error: None,
+            writes: Vec::new(),
+            commands: Vec::new(),
+        };
+        let mut direct_dispatcher = PowerDispatcher::new(direct_cfg, direct_runner);
+        let direct_status = direct_dispatcher
+            .set_power_profile(PowerProfile::PowerSaver)
+            .expect("direct sysfs write succeeds");
+        assert_eq!(direct_status.profile, PowerProfile::PowerSaver);
+        assert_eq!(direct_status.backend, "sysfs");
+        let direct_runner = direct_dispatcher.into_runner();
+        assert_eq!(direct_runner.writes.len(), 1);
+        assert_eq!(direct_runner.writes[0].1, "low-power\n");
+        assert!(direct_runner.commands.is_empty());
+
+        // 2) PermissionDenied falls back to pkexec helper with profile ID.
+        let fallback_cfg = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            ..PowerSessionConfig::default()
+        };
+        let fallback_runner = SysfsPermissionRunner {
+            write_error: Some(ErrorKind::PermissionDenied),
+            writes: Vec::new(),
+            commands: Vec::new(),
+        };
+        let mut fallback_dispatcher = PowerDispatcher::new(fallback_cfg, fallback_runner);
+        let fallback_status = fallback_dispatcher
+            .set_power_profile(PowerProfile::PowerSaver)
+            .expect("PermissionDenied falls back to pkexec helper");
+        assert_eq!(fallback_status.profile, PowerProfile::PowerSaver);
+        assert_eq!(fallback_status.backend, "sysfs");
+        let fallback_runner = fallback_dispatcher.into_runner();
+        assert_eq!(
+            fallback_runner.commands,
+            vec![(
+                "pkexec".to_owned(),
+                vec![
+                    "/usr/libexec/tycho-power-profile-helper".to_owned(),
+                    "power-saver".to_owned(),
+                ],
+            )]
+        );
+
+        // 3) Non-PermissionDenied I/O error propagates unchanged without pkexec.
+        let err_cfg = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::Sysfs,
+            ..PowerSessionConfig::default()
+        };
+        let err_runner = SysfsPermissionRunner {
+            write_error: Some(ErrorKind::NotFound),
+            writes: Vec::new(),
+            commands: Vec::new(),
+        };
+        let mut err_dispatcher = PowerDispatcher::new(err_cfg, err_runner);
+        let err = err_dispatcher
+            .set_power_profile(PowerProfile::PowerSaver)
+            .expect_err("NotFound must propagate without pkexec");
+        assert!(matches!(
+            err,
+            PowerError::Io(ref io_err) if io_err.kind() == ErrorKind::NotFound
+        ));
+        assert!(err_dispatcher.into_runner().commands.is_empty());
     }
 }

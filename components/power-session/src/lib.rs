@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod ui;
 
+use std::env;
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -24,8 +25,12 @@ pub use actions::{
 /// Current version of the `OsdEnvelope` JSON contract consumed by `osd`.
 pub const OSD_EVENT_VERSION: u32 = 1;
 
+/// Default system-wide configuration path for `tycho-power-session`.
+pub const DEFAULT_SYSTEM_CONFIG_PATH: &str = "/etc/tycho/power-session.toml";
+
 const TOGGLE_IO_TIMEOUT: Duration = Duration::from_secs(2);
 const TOGGLE_READ_TIMEOUT: Duration = Duration::from_millis(250);
+const OSD_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Typed OSD payload emitted by hardware key handlers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,12 +122,15 @@ pub struct PowerSessionConfig {
     pub power_profiles_ctl_command: String,
     pub platform_profile_sysfs_path: PathBuf,
     pub platform_profile_choices_sysfs_path: PathBuf,
+    pub confirm_destructive_actions: bool,
+    pub osd_socket_path: Option<PathBuf>,
+    pub platform_profile_helper_command: String,
 }
 
 impl Default for PowerSessionConfig {
     fn default() -> Self {
         Self {
-            lock_command: vec!["swaylock".to_owned(), "-f".to_owned()],
+            lock_command: vec!["tycho-lock".to_owned()],
             full_power_menu_command: None,
             audio_ctl_command: "tycho-audio-ctl".to_owned(),
             brightness_ctl_command: "brightnessctl".to_owned(),
@@ -137,6 +145,9 @@ impl Default for PowerSessionConfig {
             platform_profile_choices_sysfs_path: PathBuf::from(
                 "/sys/firmware/acpi/platform_profile_choices",
             ),
+            confirm_destructive_actions: true,
+            osd_socket_path: None,
+            platform_profile_helper_command: "/usr/libexec/tycho-power-profile-helper".to_owned(),
         }
     }
 }
@@ -152,6 +163,95 @@ impl PowerSessionConfig {
         let content = fs::read_to_string(path)?;
         Self::from_toml_str(&content)
     }
+}
+
+/// Loads the effective [`PowerSessionConfig`] with precedence:
+/// `explicit > user_path > system_path > PowerSessionConfig::default()`.
+pub fn load_effective_power_config_with_paths(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Result<PowerSessionConfig, PowerError> {
+    if let Some(path) = explicit {
+        return PowerSessionConfig::load_from_path(path);
+    }
+
+    if let Some(path) = user_path {
+        match PowerSessionConfig::load_from_path(path) {
+            Ok(config) => return Ok(config),
+            Err(PowerError::Io(ref err)) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    match PowerSessionConfig::load_from_path(system_path) {
+        Ok(config) => Ok(config),
+        Err(PowerError::Io(ref err)) if err.kind() == ErrorKind::NotFound => {
+            Ok(PowerSessionConfig::default())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Loads the effective [`PowerSessionConfig`] using standard XDG and system paths:
+/// `explicit > ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/power-session.toml > /etc/tycho/power-session.toml > default`.
+pub fn load_effective_power_config(
+    explicit: Option<&Path>,
+) -> Result<PowerSessionConfig, PowerError> {
+    let user_path = default_user_config_path();
+    load_effective_power_config_with_paths(
+        explicit,
+        user_path.as_deref(),
+        Path::new(DEFAULT_SYSTEM_CONFIG_PATH),
+    )
+}
+
+fn default_user_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|val| !val.is_empty()) {
+        return Some(PathBuf::from(xdg).join("tycho").join("power-session.toml"));
+    }
+    env::var_os("HOME")
+        .filter(|val| !val.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("tycho")
+                .join("power-session.toml")
+        })
+}
+
+/// Resolves the default `tycho-osd` Unix socket path (`$XDG_RUNTIME_DIR/tycho-osd.sock`).
+#[must_use]
+pub fn default_osd_socket_path() -> PathBuf {
+    if let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR").filter(|val| !val.is_empty()) {
+        return PathBuf::from(runtime_dir).join("tycho-osd.sock");
+    }
+
+    let uid_or_pid = env::var("UID")
+        .ok()
+        .filter(|val| !val.trim().is_empty())
+        .unwrap_or_else(|| std::process::id().to_string());
+
+    env::temp_dir().join(format!("tycho-osd-{uid_or_pid}.sock"))
+}
+
+/// Transmits an [`OsdEnvelope`] as a newline-delimited JSON frame to a hardened `tycho-osd` socket.
+///
+/// Refuses non-sockets and symlinks with [`PowerError::NotASocket`].
+pub fn send_osd_envelope(socket_path: &Path, envelope: &OsdEnvelope) -> Result<(), PowerError> {
+    let meta = fs::symlink_metadata(socket_path)?;
+    if !meta.file_type().is_socket() {
+        return Err(PowerError::NotASocket(socket_path.to_path_buf()));
+    }
+
+    let mut payload = serde_json::to_string(envelope)?;
+    payload.push('\n');
+
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.set_write_timeout(Some(OSD_WRITE_TIMEOUT))?;
+    stream.write_all(payload.as_bytes())?;
+    stream.flush()?;
+    Ok(())
 }
 
 /// RAII guard owning a hardened `0o600` single-instance toggle Unix domain socket.
@@ -334,9 +434,15 @@ mod tests {
     fn config_defaults_and_osd_envelope_round_trip() {
         let cfg = PowerSessionConfig::from_toml_str("").expect("empty TOML uses defaults");
         assert_eq!(cfg, PowerSessionConfig::default());
-        assert_eq!(cfg.lock_command, vec!["swaylock", "-f"]);
+        assert_eq!(cfg.lock_command, vec!["tycho-lock"]);
         assert_eq!(cfg.full_power_menu_command, None);
         assert_eq!(cfg.lid_close_action, PowerAction::Suspend);
+        assert!(cfg.confirm_destructive_actions);
+        assert_eq!(cfg.osd_socket_path, None);
+        assert_eq!(
+            cfg.platform_profile_helper_command,
+            "/usr/libexec/tycho-power-profile-helper"
+        );
 
         let envelope = OsdEvent::Volume {
             volume_pct: 80,
@@ -362,5 +468,90 @@ mod tests {
         let decoded_profile: OsdEnvelope =
             serde_json::from_str(&profile_json).expect("deserialize PowerProfile OsdEnvelope");
         assert_eq!(decoded_profile, profile_envelope);
+    }
+
+    #[test]
+    fn power_config_autoload_osd_socket_send_and_tycho_lock_default() {
+        use std::io::{BufRead, BufReader};
+
+        let defaults = PowerSessionConfig::default();
+        assert_eq!(defaults.lock_command, vec!["tycho-lock"]);
+
+        let bundled =
+            PowerSessionConfig::from_toml_str(include_str!("../config/power-session.toml"))
+                .expect("bundled power-session.toml must parse cleanly");
+        assert_eq!(bundled, defaults);
+
+        let dir = unique_temp_dir("autoload-osd");
+        let explicit_path = dir.join("explicit.toml");
+        let user_path = dir.join("user.toml");
+        let system_path = dir.join("system.toml");
+
+        // 1) Neither user nor system exists -> falls back to defaults.
+        let loaded_default =
+            load_effective_power_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("fallback to default");
+        assert_eq!(loaded_default, defaults);
+
+        // 2) System exists -> system wins over default.
+        fs::write(&system_path, "volume_step_pct = 7\n").expect("write system config");
+        let loaded_system =
+            load_effective_power_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("load system config");
+        assert_eq!(loaded_system.volume_step_pct, 7);
+
+        // 3) User exists -> user wins over system.
+        fs::write(&user_path, "volume_step_pct = 11\n").expect("write user config");
+        let loaded_user =
+            load_effective_power_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("load user config");
+        assert_eq!(loaded_user.volume_step_pct, 11);
+
+        // 4) Explicit exists -> explicit wins over user and system.
+        fs::write(&explicit_path, "volume_step_pct = 13\n").expect("write explicit config");
+        let loaded_explicit = load_effective_power_config_with_paths(
+            Some(&explicit_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("load explicit config");
+        assert_eq!(loaded_explicit.volume_step_pct, 13);
+
+        // 5) send_osd_envelope delivers v1 JSON line to UnixListener.
+        let osd_sock = dir.join("tycho-osd.sock");
+        let listener = UnixListener::bind(&osd_sock).expect("bind temp OSD socket");
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept OSD client");
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read OSD line");
+            line
+        });
+
+        let envelope = OsdEvent::PowerProfile {
+            profile: PowerProfile::Balanced,
+        }
+        .into_envelope();
+        send_osd_envelope(&osd_sock, &envelope).expect("send OSD envelope");
+        let received = server.join().expect("join OSD listener");
+        assert!(received.ends_with('\n'));
+        let decoded: OsdEnvelope =
+            serde_json::from_str(received.trim()).expect("decode received OsdEnvelope");
+        assert_eq!(decoded, envelope);
+
+        // 6) send_osd_envelope rejects regular files and symlinks with PowerError::NotASocket.
+        let regular_file = dir.join("not-osd.sock");
+        fs::write(&regular_file, "plain").expect("write regular file");
+        let file_err =
+            send_osd_envelope(&regular_file, &envelope).expect_err("regular file must be rejected");
+        assert!(matches!(file_err, PowerError::NotASocket(ref p) if p == &regular_file));
+
+        let link_file = dir.join("link-osd.sock");
+        symlink(&osd_sock, &link_file).expect("create symlink to socket");
+        let link_err =
+            send_osd_envelope(&link_file, &envelope).expect_err("symlink must be rejected");
+        assert!(matches!(link_err, PowerError::NotASocket(ref p) if p == &link_file));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
