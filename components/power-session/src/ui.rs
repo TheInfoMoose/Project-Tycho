@@ -32,6 +32,8 @@ window,
 .tycho-power-frame,
 .power-item,
 .power-item.danger,
+.power-confirm-box,
+.power-confirm-label,
 separator {
     transition: none;
     animation: none;
@@ -69,6 +71,11 @@ window {
 .power-item.danger:focus {
     background-color: #3c222a;
     color: #ff9db8;
+}
+
+.power-confirm-label {
+    color: #e6e9ef;
+    padding: 4px 6px;
 }
 
 separator {
@@ -137,6 +144,57 @@ pub enum MenuDisposition {
     NavigateNext,
     NavigatePrev,
     Ignore,
+}
+
+/// Active view rendered inside the power popup menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuViewState {
+    List,
+    Confirm(PowerAction),
+}
+
+/// Decision made when activating a power menu action item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuActivationResult {
+    Execute(PowerAction),
+    PromptConfirm(PowerAction),
+}
+
+/// Decides whether activating `action` executes immediately or prompts for in-popup confirmation.
+pub const fn decide_menu_activation(
+    action: PowerAction,
+    confirm_destructive: bool,
+) -> MenuActivationResult {
+    if confirm_destructive && action.requires_confirmation() {
+        MenuActivationResult::PromptConfirm(action)
+    } else {
+        MenuActivationResult::Execute(action)
+    }
+}
+
+/// Formats the in-popup confirmation prompt text for a destructive action.
+pub fn confirmation_prompt_text(action: PowerAction) -> String {
+    format!("Confirm {}?", action.descriptor().label)
+}
+
+/// Performs wrapping cyclic stepping over `0..len`, returning `None` when `len == 0`.
+pub fn step_focus_index(current: Option<usize>, len: usize, delta: isize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+
+    let len_i128 = len as i128;
+    let next = match current {
+        Some(idx) => ((idx % len) as i128 + delta as i128).rem_euclid(len_i128) as usize,
+        None => {
+            if delta < 0 {
+                (delta as i128).rem_euclid(len_i128) as usize
+            } else {
+                0
+            }
+        }
+    };
+    Some(next)
 }
 
 /// Maps a pressed [`MenuKey`] to its menu disposition.
@@ -349,6 +407,55 @@ pub fn run_power_menu(
         .build();
 
     let selected_action: Rc<Cell<Option<PowerAction>>> = Rc::new(Cell::new(None));
+    let view_state: Rc<Cell<MenuViewState>> = Rc::new(Cell::new(MenuViewState::List));
+    let last_list_focus: Rc<Cell<usize>> = Rc::new(Cell::new(0));
+    let confirm_destructive = config.confirm_destructive_actions;
+
+    let confirm_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .visible(false)
+        .build();
+    confirm_box.add_css_class("power-confirm-box");
+
+    let confirm_label = gtk4::Label::new(None);
+    confirm_label.add_css_class("power-confirm-label");
+    confirm_label.set_xalign(0.0);
+    confirm_label.set_wrap(true);
+    confirm_label.set_wrap_mode(pango::WrapMode::WordChar);
+    confirm_label.set_max_width_chars(24);
+
+    let confirm_actions = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .homogeneous(true)
+        .build();
+
+    let cancel_btn = gtk4::Button::builder()
+        .label("Cancel")
+        .has_frame(false)
+        .hexpand(true)
+        .build();
+    cancel_btn.add_css_class("power-item");
+
+    let confirm_btn = gtk4::Button::builder()
+        .label("Confirm")
+        .has_frame(false)
+        .hexpand(true)
+        .build();
+    confirm_btn.add_css_class("power-item");
+    confirm_btn.add_css_class("danger");
+
+    confirm_actions.append(&cancel_btn);
+    confirm_actions.append(&confirm_btn);
+    confirm_box.append(&confirm_label);
+    confirm_box.append(&confirm_actions);
+
+    let mut list_buttons: Vec<gtk4::Button> = Vec::new();
     let entries = build_menu_items(&config);
     for entry in entries {
         match entry {
@@ -376,34 +483,99 @@ pub fn run_power_menu(
                 }
                 button.set_child(Some(&row));
 
+                let button_idx = list_buttons.len();
                 let action_id = desc.id;
                 let selected_slot = Rc::clone(&selected_action);
+                let view_slot = Rc::clone(&view_state);
+                let focus_slot = Rc::clone(&last_list_focus);
+                let inner_ref = inner.clone();
+                let confirm_box_ref = confirm_box.clone();
+                let confirm_label_ref = confirm_label.clone();
+                let cancel_btn_ref = cancel_btn.clone();
                 let window_weak = window.downgrade();
 
                 button.connect_clicked(move |_| {
-                    if let Ok(action) = PowerAction::from_str(action_id) {
-                        if selected_slot.get().is_none() {
-                            selected_slot.set(Some(action));
+                    focus_slot.set(button_idx);
+                    match PowerAction::from_str(action_id) {
+                        Ok(action) => match decide_menu_activation(action, confirm_destructive) {
+                            MenuActivationResult::Execute(action) => {
+                                if selected_slot.get().is_none() {
+                                    selected_slot.set(Some(action));
+                                }
+                                if let Some(win) = window_weak.upgrade() {
+                                    win.close();
+                                }
+                            }
+                            MenuActivationResult::PromptConfirm(action) => {
+                                inner_ref.set_visible(false);
+                                confirm_label_ref.set_text(&confirmation_prompt_text(action));
+                                confirm_box_ref.set_visible(true);
+                                view_slot.set(MenuViewState::Confirm(action));
+                                cancel_btn_ref.grab_focus();
+                            }
+                        },
+                        Err(_) => {
+                            eprintln!("error: unknown power action `{action_id}`");
+                            if let Some(win) = window_weak.upgrade() {
+                                win.close();
+                            }
                         }
-                    } else {
-                        eprintln!("error: unknown power action `{action_id}`");
-                    }
-
-                    if let Some(win) = window_weak.upgrade() {
-                        win.close();
                     }
                 });
 
+                list_buttons.push(button.clone());
                 inner.append(&button);
             }
         }
     }
 
+    {
+        let inner_ref = inner.clone();
+        let confirm_box_ref = confirm_box.clone();
+        let view_slot = Rc::clone(&view_state);
+        let focus_slot = Rc::clone(&last_list_focus);
+        let list_buttons_ref = list_buttons.clone();
+        cancel_btn.connect_clicked(move |_| {
+            confirm_box_ref.set_visible(false);
+            inner_ref.set_visible(true);
+            view_slot.set(MenuViewState::List);
+            if let Some(btn) = list_buttons_ref
+                .get(focus_slot.get())
+                .or_else(|| list_buttons_ref.first())
+            {
+                btn.grab_focus();
+            }
+        });
+    }
+
+    {
+        let selected_slot = Rc::clone(&selected_action);
+        let view_slot = Rc::clone(&view_state);
+        let window_weak = window.downgrade();
+        confirm_btn.connect_clicked(move |_| {
+            if let MenuViewState::Confirm(action) = view_slot.get() {
+                if selected_slot.get().is_none() {
+                    selected_slot.set(Some(action));
+                }
+            }
+            if let Some(win) = window_weak.upgrade() {
+                win.close();
+            }
+        });
+    }
+
     root.append(&inner);
+    root.append(&confirm_box);
     window.set_child(Some(&root));
 
     let key_controller = gtk4::EventControllerKey::new();
     let window_for_key = window.downgrade();
+    let view_for_key = Rc::clone(&view_state);
+    let focus_for_key = Rc::clone(&last_list_focus);
+    let inner_for_key = inner.clone();
+    let confirm_box_for_key = confirm_box.clone();
+    let list_buttons_for_key = list_buttons.clone();
+    let confirm_buttons_for_key = vec![cancel_btn.clone(), confirm_btn.clone()];
     key_controller.connect_key_pressed(move |_, key, _, _| {
         let mapped = match key {
             gdk::Key::Escape => MenuKey::Escape,
@@ -413,13 +585,54 @@ pub fn run_power_menu(
             gdk::Key::Down => MenuKey::Down,
             _ => MenuKey::Other,
         };
-        if handle_menu_key(mapped) == MenuDisposition::Close {
-            if let Some(win) = window_for_key.upgrade() {
-                win.close();
+        let active_buttons: &[gtk4::Button] = match view_for_key.get() {
+            MenuViewState::List => &list_buttons_for_key,
+            MenuViewState::Confirm(_) => &confirm_buttons_for_key,
+        };
+        match handle_menu_key(mapped) {
+            MenuDisposition::Close => {
+                match view_for_key.get() {
+                    MenuViewState::Confirm(_) => {
+                        confirm_box_for_key.set_visible(false);
+                        inner_for_key.set_visible(true);
+                        view_for_key.set(MenuViewState::List);
+                        if let Some(btn) = list_buttons_for_key
+                            .get(focus_for_key.get())
+                            .or_else(|| list_buttons_for_key.first())
+                        {
+                            btn.grab_focus();
+                        }
+                    }
+                    MenuViewState::List => {
+                        if let Some(win) = window_for_key.upgrade() {
+                            win.close();
+                        }
+                    }
+                }
+                glib::Propagation::Stop
             }
-            return glib::Propagation::Stop;
+            MenuDisposition::NavigateNext => {
+                let current = active_buttons.iter().position(|btn| btn.has_focus());
+                if let Some(next_idx) = step_focus_index(current, active_buttons.len(), 1) {
+                    active_buttons[next_idx].grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+            MenuDisposition::NavigatePrev => {
+                let current = active_buttons.iter().position(|btn| btn.has_focus());
+                if let Some(prev_idx) = step_focus_index(current, active_buttons.len(), -1) {
+                    active_buttons[prev_idx].grab_focus();
+                }
+                glib::Propagation::Stop
+            }
+            MenuDisposition::ActivateFocused => {
+                if let Some(btn) = active_buttons.iter().find(|btn| btn.has_focus()) {
+                    btn.emit_clicked();
+                }
+                glib::Propagation::Stop
+            }
+            MenuDisposition::Ignore => glib::Propagation::Proceed,
         }
-        glib::Propagation::Proceed
     });
     window.add_controller(key_controller);
 
@@ -669,5 +882,70 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn menu_confirmation_flow_and_wrap_focus_navigation() {
+        for destructive in [
+            PowerAction::Suspend,
+            PowerAction::Reboot,
+            PowerAction::Shutdown,
+        ] {
+            assert_eq!(
+                decide_menu_activation(destructive, true),
+                MenuActivationResult::PromptConfirm(destructive)
+            );
+            assert_eq!(
+                decide_menu_activation(destructive, false),
+                MenuActivationResult::Execute(destructive)
+            );
+        }
+
+        for non_destructive in [
+            PowerAction::Lock,
+            PowerAction::Logout,
+            PowerAction::FullPowerMenu,
+        ] {
+            assert_eq!(
+                decide_menu_activation(non_destructive, true),
+                MenuActivationResult::Execute(non_destructive)
+            );
+            assert_eq!(
+                decide_menu_activation(non_destructive, false),
+                MenuActivationResult::Execute(non_destructive)
+            );
+        }
+
+        assert_eq!(
+            confirmation_prompt_text(PowerAction::Suspend),
+            "Confirm Suspend?"
+        );
+        assert_eq!(
+            confirmation_prompt_text(PowerAction::Reboot),
+            "Confirm Reboot?"
+        );
+        assert_eq!(
+            confirmation_prompt_text(PowerAction::Shutdown),
+            "Confirm Shut Down?"
+        );
+
+        assert_eq!(step_focus_index(None, 0, 1), None);
+        assert_eq!(step_focus_index(Some(0), 0, -1), None);
+
+        assert_eq!(step_focus_index(None, 5, 1), Some(0));
+        assert_eq!(step_focus_index(None, 5, -1), Some(4));
+
+        assert_eq!(step_focus_index(Some(0), 5, 1), Some(1));
+        assert_eq!(step_focus_index(Some(4), 5, 1), Some(0));
+        assert_eq!(step_focus_index(Some(0), 5, -1), Some(4));
+        assert_eq!(step_focus_index(Some(2), 5, -1), Some(1));
+
+        assert_eq!(step_focus_index(Some(0), 2, 1), Some(1));
+        assert_eq!(step_focus_index(Some(1), 2, 1), Some(0));
+        assert_eq!(step_focus_index(Some(0), 2, -1), Some(1));
+        assert_eq!(step_focus_index(Some(1), 2, -1), Some(0));
+
+        assert_eq!(step_focus_index(Some(0), 1, 1), Some(0));
+        assert_eq!(step_focus_index(Some(0), 1, -1), Some(0));
     }
 }

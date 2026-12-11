@@ -7,7 +7,8 @@ use tycho_power_session::ui::{
     default_toggle_socket_path, format_menu_dry_run_summary, run_power_menu,
 };
 use tycho_power_session::{
-    ActionRunner, HardwareKey, PowerAction, PowerDispatcher, PowerError, PowerProfile,
+    default_osd_socket_path, load_effective_power_config, send_osd_envelope, ActionRunner,
+    HardwareKey, OsdEnvelope, OsdEvent, PowerAction, PowerDispatcher, PowerError, PowerProfile,
     PowerProfileStatus, PowerSessionConfig, SystemActionRunner, IPC_SOCKET_ENV,
     POWER_PROFILE_CONTRACT_VERSION,
 };
@@ -34,6 +35,7 @@ struct CliOptions {
     mode: CliMode,
     socket: Option<PathBuf>,
     toggle_socket: Option<PathBuf>,
+    osd_socket: Option<PathBuf>,
     config: Option<PathBuf>,
     dry_run: bool,
 }
@@ -60,7 +62,8 @@ Modes (specify one):
 Options:
   --socket <PATH>          Compositor IPC socket path (defaults to ${IPC_SOCKET_ENV}).
   --toggle-socket <PATH>   Single-instance toggle Unix socket path for --menu.
-  --config <PATH>          TOML configuration file path.
+  --osd-socket <PATH>      OSD Unix socket path for live --key/--profile notifications.
+  --config <PATH>          TOML configuration file path (auto-loads user/system config if unset).
   --dry-run                Print planned operations without executing system commands or IPC."
     );
 }
@@ -72,6 +75,7 @@ where
     let mut mode: Option<CliMode> = None;
     let mut socket: Option<PathBuf> = None;
     let mut toggle_socket: Option<PathBuf> = None;
+    let mut osd_socket: Option<PathBuf> = None;
     let mut config: Option<PathBuf> = None;
     let mut dry_run = false;
 
@@ -94,6 +98,7 @@ where
                     mode: CliMode::Help,
                     socket,
                     toggle_socket,
+                    osd_socket,
                     config,
                     dry_run,
                 });
@@ -149,6 +154,12 @@ where
                     .ok_or_else(|| "--toggle-socket requires a path".to_owned())?;
                 toggle_socket = Some(PathBuf::from(raw));
             }
+            "--osd-socket" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "--osd-socket requires a path".to_owned())?;
+                osd_socket = Some(PathBuf::from(raw));
+            }
             "--config" => {
                 let raw = iter
                     .next()
@@ -175,6 +186,7 @@ where
         mode,
         socket,
         toggle_socket,
+        osd_socket,
         config,
         dry_run,
     })
@@ -257,16 +269,40 @@ fn resolve_socket(cli_socket: Option<PathBuf>) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn resolve_osd_socket(cli_osd_socket: Option<PathBuf>, config: &PowerSessionConfig) -> PathBuf {
+    cli_osd_socket
+        .or_else(|| config.osd_socket_path.clone())
+        .unwrap_or_else(default_osd_socket_path)
+}
+
+fn deliver_osd_event_best_effort(envelope: &OsdEnvelope, osd_socket: &Path, dry_run: bool) {
+    if dry_run {
+        eprintln!("[dry-run] osd -> {}", osd_socket.display());
+        return;
+    }
+
+    if let Err(err) = send_osd_envelope(osd_socket, envelope) {
+        eprintln!(
+            "warning: failed to deliver OSD event to {}: {err}",
+            osd_socket.display()
+        );
+    }
+}
+
 fn run_with_dispatcher<R: ActionRunner>(
     dispatcher: &mut PowerDispatcher<R>,
     mode: CliMode,
     socket: Option<&Path>,
+    osd_socket: &Path,
+    dry_run: bool,
 ) -> Result<(), PowerError> {
     match mode {
         CliMode::Action(action) => dispatcher.execute_action(action, socket),
         CliMode::Key(key) => {
             if let Some(event) = dispatcher.handle_key(key, socket)? {
-                let json = serde_json::to_string(&event.into_envelope())?;
+                let envelope = event.into_envelope();
+                deliver_osd_event_best_effort(&envelope, osd_socket, dry_run);
+                let json = serde_json::to_string(&envelope)?;
                 println!("{json}");
             }
             Ok(())
@@ -277,6 +313,13 @@ fn run_with_dispatcher<R: ActionRunner>(
                 ProfileCommand::Set(profile) => dispatcher.set_power_profile(profile)?,
                 ProfileCommand::Cycle => dispatcher.cycle_power_profile()?,
             };
+            if matches!(cmd, ProfileCommand::Set(_) | ProfileCommand::Cycle) {
+                let envelope = OsdEvent::PowerProfile {
+                    profile: status.profile,
+                }
+                .into_envelope();
+                deliver_osd_event_best_effort(&envelope, osd_socket, dry_run);
+            }
             let json = serde_json::to_string(&status)?;
             println!("{json}");
             Ok(())
@@ -312,18 +355,16 @@ fn main() -> ExitCode {
         CliMode::Action(_) | CliMode::Key(_) | CliMode::Profile(_) | CliMode::Menu => {}
     }
 
-    let config = match opts.config.as_deref() {
-        Some(path) => match PowerSessionConfig::load_from_path(path) {
-            Ok(cfg) => cfg,
-            Err(err) => {
-                eprintln!("error: {err}");
-                return ExitCode::FAILURE;
-            }
-        },
-        None => PowerSessionConfig::default(),
+    let config = match load_effective_power_config(opts.config.as_deref()) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
+        }
     };
 
     let socket = resolve_socket(opts.socket);
+    let osd_socket = resolve_osd_socket(opts.osd_socket, &config);
 
     if opts.mode == CliMode::Menu {
         let toggle_socket = opts
@@ -377,6 +418,13 @@ fn main() -> ExitCode {
                     }
                 }
             };
+            if matches!(cmd, ProfileCommand::Set(_) | ProfileCommand::Cycle) {
+                let envelope = OsdEvent::PowerProfile {
+                    profile: status.profile,
+                }
+                .into_envelope();
+                deliver_osd_event_best_effort(&envelope, &osd_socket, true);
+            }
             return match serde_json::to_string(&status) {
                 Ok(json) => {
                     println!("{json}");
@@ -393,10 +441,22 @@ fn main() -> ExitCode {
     let result = if opts.dry_run {
         let runner = DryRunActionRunner::from_config(&config);
         let mut dispatcher = PowerDispatcher::new(config, runner);
-        run_with_dispatcher(&mut dispatcher, opts.mode, socket.as_deref())
+        run_with_dispatcher(
+            &mut dispatcher,
+            opts.mode,
+            socket.as_deref(),
+            &osd_socket,
+            true,
+        )
     } else {
         let mut dispatcher = PowerDispatcher::new(config, SystemActionRunner);
-        run_with_dispatcher(&mut dispatcher, opts.mode, socket.as_deref())
+        run_with_dispatcher(
+            &mut dispatcher,
+            opts.mode,
+            socket.as_deref(),
+            &osd_socket,
+            false,
+        )
     };
 
     match result {
@@ -432,6 +492,7 @@ mod tests {
                 mode: CliMode::Action(PowerAction::Logout),
                 socket: Some(PathBuf::from("/tmp/tycho.sock")),
                 toggle_socket: None,
+                osd_socket: None,
                 config: None,
                 dry_run: true,
             }
@@ -456,6 +517,7 @@ mod tests {
                 mode: CliMode::Menu,
                 socket: None,
                 toggle_socket: None,
+                osd_socket: None,
                 config: None,
                 dry_run: false,
             }
@@ -474,6 +536,7 @@ mod tests {
                 mode: CliMode::Menu,
                 socket: None,
                 toggle_socket: Some(PathBuf::from("/tmp/test.sock")),
+                osd_socket: None,
                 config: None,
                 dry_run: true,
             }
@@ -565,10 +628,13 @@ mod tests {
         let runner = DryRunActionRunner::from_config(&config);
         let mut dispatcher = PowerDispatcher::new(config, runner);
 
+        let osd_sock = dir.join("dry-run-osd.sock");
         run_with_dispatcher(
             &mut dispatcher,
             CliMode::Key(HardwareKey::PowerProfileCycle),
             None,
+            &osd_sock,
+            true,
         )
         .expect("dry-run power-profile-cycle succeeds");
 
@@ -589,9 +655,150 @@ mod tests {
             &mut missing_dispatcher,
             CliMode::Key(HardwareKey::PowerProfileCycle),
             None,
+            &osd_sock,
+            true,
         )
         .expect("dry-run power-profile-cycle succeeds with nonexistent sysfs paths");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_key_and_profile_deliver_osd_envelope_to_socket_and_degrade_when_missing() {
+        use std::fs;
+        use std::io::{BufRead, BufReader, ErrorKind};
+        use std::os::unix::net::UnixListener;
+        use std::thread;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use tycho_power_session::{PowerProfileBackendKind, OSD_EVENT_VERSION};
+
+        let parsed = parse_args(to_strings(&[
+            "--key",
+            "volume-up",
+            "--osd-socket",
+            "/tmp/custom-tycho-osd.sock",
+        ]))
+        .expect("parse --osd-socket");
+        assert_eq!(
+            parsed.osd_socket,
+            Some(PathBuf::from("/tmp/custom-tycho-osd.sock"))
+        );
+        assert!(parse_args(to_strings(&["--key", "volume-up", "--osd-socket"])).is_err());
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after UNIX_EPOCH")
+            .as_nanos();
+        let dir = env::temp_dir().join(format!(
+            "tycho-power-osd-delivery-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let osd_sock = dir.join("tycho-osd.sock");
+        let listener = UnixListener::bind(&osd_sock).expect("bind temp osd listener");
+
+        let reader = thread::spawn(move || {
+            let mut envelopes = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("accept osd connection");
+                let mut line = String::new();
+                let mut buf = BufReader::new(stream);
+                buf.read_line(&mut line).expect("read osd json line");
+                assert!(line.ends_with('\n'), "OSD frame must be newline-delimited");
+                let env: OsdEnvelope =
+                    serde_json::from_str(line.trim()).expect("parse OsdEnvelope JSON");
+                envelopes.push(env);
+            }
+            listener
+                .set_nonblocking(true)
+                .expect("set listener nonblocking");
+            (listener, envelopes)
+        });
+
+        let config = PowerSessionConfig {
+            power_profile_backend: PowerProfileBackendKind::PowerProfilesCtl,
+            ..PowerSessionConfig::default()
+        };
+        let runner = DryRunActionRunner::from_config(&config);
+        let mut dispatcher = PowerDispatcher::new(config.clone(), runner);
+
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Key(HardwareKey::VolumeUp),
+            None,
+            &osd_sock,
+            false,
+        )
+        .expect("volume-up succeeds and delivers OSD");
+
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Profile(ProfileCommand::Cycle),
+            None,
+            &osd_sock,
+            false,
+        )
+        .expect("profile cycle succeeds and delivers OSD");
+
+        let (listener, envelopes) = reader.join().expect("join osd reader thread");
+        assert_eq!(envelopes.len(), 2);
+        assert_eq!(envelopes[0].version, OSD_EVENT_VERSION);
+        assert_eq!(
+            envelopes[0].event,
+            OsdEvent::Volume {
+                volume_pct: 50,
+                muted: false,
+            }
+        );
+        assert_eq!(envelopes[1].version, OSD_EVENT_VERSION);
+        assert_eq!(
+            envelopes[1].event,
+            OsdEvent::PowerProfile {
+                profile: PowerProfile::PowerSaver,
+            }
+        );
+
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Key(HardwareKey::VolumeUp),
+            None,
+            &osd_sock,
+            true,
+        )
+        .expect("dry-run volume-up succeeds without connecting");
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Profile(ProfileCommand::Cycle),
+            None,
+            &osd_sock,
+            true,
+        )
+        .expect("dry-run profile cycle succeeds without connecting");
+
+        match listener.accept() {
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {}
+            other => panic!("expected no connection during dry_run, got {other:?}"),
+        }
+
+        let missing_sock = dir.join("missing-tycho-osd.sock");
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Key(HardwareKey::VolumeUp),
+            None,
+            &missing_sock,
+            false,
+        )
+        .expect("missing OSD socket degrades without error for --key");
+        run_with_dispatcher(
+            &mut dispatcher,
+            CliMode::Profile(ProfileCommand::Cycle),
+            None,
+            &missing_sock,
+            false,
+        )
+        .expect("missing OSD socket degrades without error for --profile cycle");
+
+        drop(listener);
         let _ = fs::remove_dir_all(&dir);
     }
 }
