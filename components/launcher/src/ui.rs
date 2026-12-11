@@ -719,11 +719,7 @@ fn current_epoch_secs() -> u64 {
 
 #[cfg(feature = "gtk4-ui")]
 fn spotlight_frecency_key(item: &SpotlightItem) -> Option<String> {
-    match item {
-        SpotlightItem::App(entry) => Some(entry.id.clone()),
-        SpotlightItem::Action(action) => Some(action.name.clone()),
-        SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => None,
-    }
+    item.frecency_key().map(str::to_owned)
 }
 
 #[cfg(feature = "gtk4-ui")]

@@ -37,6 +37,8 @@ pub struct SpotlightAction {
     pub program: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frecency_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +93,19 @@ impl SpotlightItem {
             SpotlightItem::App(_) => SpotlightKind::App,
             SpotlightItem::Action(_) => SpotlightKind::Action,
             SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => SpotlightKind::Run,
+        }
+    }
+
+    pub fn frecency_key(&self) -> Option<&str> {
+        match self {
+            SpotlightItem::App(entry) => Some(entry.id.as_str()),
+            SpotlightItem::Action(action) => Some(
+                action
+                    .frecency_key
+                    .as_deref()
+                    .unwrap_or(action.name.as_str()),
+            ),
+            SpotlightItem::ShellCmd(_) | SpotlightItem::RunHint(_) => None,
         }
     }
 }
@@ -246,6 +261,7 @@ fn direct_action(
         program: slot.command,
         args,
         env: slot.env,
+        frecency_key: None,
     })
 }
 
@@ -275,6 +291,7 @@ fn terminal_wrapped_action(
         program: terminal.command.clone(),
         args,
         env,
+        frecency_key: None,
     })
 }
 
@@ -511,6 +528,7 @@ pub fn search_spotlight_with_frecency(
                     program,
                     args,
                     env: BTreeMap::new(),
+                    frecency_key: Some(action_key),
                 });
                 ranked.push((rank, score, title.to_lowercase(), 1, item));
             }
@@ -518,24 +536,25 @@ pub fn search_spotlight_with_frecency(
     }
 
     for item in actions {
-        let (title, subtitle, keywords, frecency_key) = match item {
+        let (title, subtitle, keywords) = match item {
             SpotlightItem::Action(action) => (
                 action.name.as_str(),
                 action.comment.as_str(),
                 action.keywords.as_slice(),
-                action.name.as_str(),
             ),
             SpotlightItem::App(entry) => (
                 entry.name.as_str(),
                 entry.comment.as_str(),
                 entry.keywords.as_slice(),
-                entry.id.as_str(),
             ),
-            SpotlightItem::ShellCmd(cmd) => (cmd.as_str(), "", &[][..], cmd.as_str()),
-            SpotlightItem::RunHint(hint) => (item.title(), hint.as_str(), &[][..], item.title()),
+            SpotlightItem::ShellCmd(cmd) => (cmd.as_str(), "", &[][..]),
+            SpotlightItem::RunHint(hint) => (item.title(), hint.as_str(), &[][..]),
         };
         if let Some(rank) = match_rank(title, subtitle, keywords, None, &query_lower) {
-            let score = frecency.score(frecency_key, now_epoch_secs);
+            let score = item
+                .frecency_key()
+                .map(|key| frecency.score(key, now_epoch_secs))
+                .unwrap_or(0);
             ranked.push((rank, score, title.to_lowercase(), 2, item.clone()));
         }
     }
@@ -796,5 +815,45 @@ args = []
         }
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn spotlight_desktop_action_frecency_round_trip() {
+        use crate::desktop::DesktopAction;
+
+        let mut browser = sample_app("browser.desktop", "Browser", "Web browser", &[]);
+        browser.actions.push(DesktopAction {
+            id: "alpha".to_string(),
+            name: "Alpha Window".to_string(),
+            exec: "browser --alpha".to_string(),
+            icon: "window-new".to_string(),
+        });
+        browser.actions.push(DesktopAction {
+            id: "beta".to_string(),
+            name: "Beta Window".to_string(),
+            exec: "browser --beta".to_string(),
+            icon: "window-new".to_string(),
+        });
+        let apps = vec![browser];
+        let now = 1_700_000_000_u64;
+        let mut store = FrecencyStore::new();
+
+        let initial = search_spotlight_with_frecency(&apps, &[], &[], &store, now, "window", 10);
+        let initial_titles: Vec<&str> = initial.iter().map(SpotlightItem::title).collect();
+        assert_eq!(
+            initial_titles,
+            vec!["Browser — Alpha Window", "Browser — Beta Window"]
+        );
+
+        let beta_key = initial[1].frecency_key();
+        assert_eq!(beta_key, Some("browser.desktop::beta"));
+        store.record_launch(beta_key.expect("beta action frecency key"), now);
+
+        let reranked = search_spotlight_with_frecency(&apps, &[], &[], &store, now, "window", 10);
+        let reranked_titles: Vec<&str> = reranked.iter().map(SpotlightItem::title).collect();
+        assert_eq!(
+            reranked_titles,
+            vec!["Browser — Beta Window", "Browser — Alpha Window"]
+        );
     }
 }

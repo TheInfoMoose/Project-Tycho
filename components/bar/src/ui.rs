@@ -141,6 +141,15 @@ pub fn resolve_effective_bar_width(allocated_width: i32, monitor_width: Option<i
     WIDE_BAR_WIDTH_PX
 }
 
+/// Returns `true` only when a non-programmatic bar window close leaves zero live monitor bars.
+#[must_use]
+pub fn should_quit_after_bar_window_close(
+    programmatic_close: bool,
+    remaining_entries: usize,
+) -> bool {
+    !programmatic_close && remaining_entries == 0
+}
+
 /// Formats a deterministic multi-line dry-run layout and binding summary for `--dry-run`.
 #[must_use]
 pub fn format_bar_dry_run_summary(
@@ -423,6 +432,7 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         audio_in_flight: Rc<Cell<bool>>,
         power_in_flight: Rc<Cell<bool>>,
         full_refresh_slot: RefreshCallback,
+        entries: Rc<RefCell<Vec<MonitorBarEntry>>>,
         stop_events: Arc<AtomicBool>,
         main_loop: glib::MainLoop,
     }
@@ -655,28 +665,42 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
 
         let closing = Rc::new(Cell::new(false));
         {
+            let entries_for_close = Rc::clone(&ctx.entries);
             let loop_for_close = ctx.main_loop.clone();
             let stop_for_close = Arc::clone(&ctx.stop_events);
             let closing_flag = Rc::clone(&closing);
-            window.connect_close_request(move |_| {
+            window.connect_close_request(move |win| {
                 if !closing_flag.get() {
-                    stop_for_close.store(true, Ordering::Release);
-                    if loop_for_close.is_running() {
-                        loop_for_close.quit();
+                    closing_flag.set(true);
+                    if let Ok(mut list) = entries_for_close.try_borrow_mut() {
+                        list.retain(|entry| entry.window != *win);
+                        if should_quit_after_bar_window_close(false, list.len()) {
+                            stop_for_close.store(true, Ordering::Release);
+                            if loop_for_close.is_running() {
+                                loop_for_close.quit();
+                            }
+                        }
                     }
                 }
                 glib::Propagation::Proceed
             });
         }
         {
+            let entries_for_destroy = Rc::clone(&ctx.entries);
             let loop_for_destroy = ctx.main_loop.clone();
             let stop_for_destroy = Arc::clone(&ctx.stop_events);
             let closing_flag = Rc::clone(&closing);
-            window.connect_destroy(move |_| {
+            window.connect_destroy(move |win| {
                 if !closing_flag.get() {
-                    stop_for_destroy.store(true, Ordering::Release);
-                    if loop_for_destroy.is_running() {
-                        loop_for_destroy.quit();
+                    closing_flag.set(true);
+                    if let Ok(mut list) = entries_for_destroy.try_borrow_mut() {
+                        list.retain(|entry| entry.window != *win);
+                        if should_quit_after_bar_window_close(false, list.len()) {
+                            stop_for_destroy.store(true, Ordering::Release);
+                            if loop_for_destroy.is_running() {
+                                loop_for_destroy.quit();
+                            }
+                        }
                     }
                 }
             });
@@ -1211,6 +1235,7 @@ pub fn run_bar_ui(config: BarConfig, compositor_socket: Option<PathBuf>) -> Resu
         audio_in_flight: Rc::clone(&audio_in_flight),
         power_in_flight: Rc::clone(&power_in_flight),
         full_refresh_slot: Rc::clone(&full_refresh_slot),
+        entries: Rc::clone(&entries),
         stop_events: Arc::clone(&stop_events),
         main_loop: main_loop.clone(),
     });
@@ -1652,5 +1677,13 @@ mod tests {
         // Verify JSON serialization omits icon_pixmap cleanly.
         let serialized = serde_json::to_string(&snapshot).expect("snapshot should serialize");
         assert!(!serialized.contains("icon_pixmap"));
+    }
+
+    #[test]
+    fn bar_window_close_quits_only_when_no_live_monitors_remain() {
+        assert!(!should_quit_after_bar_window_close(false, 1));
+        assert!(should_quit_after_bar_window_close(false, 0));
+        assert!(!should_quit_after_bar_window_close(true, 0));
+        assert!(!should_quit_after_bar_window_close(true, 2));
     }
 }
