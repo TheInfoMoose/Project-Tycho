@@ -1,0 +1,20 @@
+schema_version = 2
+
+[item]
+id = "TASK-0208"
+type = "task"
+title = "Update power-session core: default tycho-lock, requires_confirmation/confirm_destructive_actions, /etc/tycho/power-session.toml auto-load, send_osd_envelope + default_osd_socket_path, and privileged tycho-power-profile-helper + Polkit policy with PermissionDenied fallback (BUG-0179, BUG-0180)"
+status = "open"
+severity = "medium"
+scope_ref = "desktop"
+created_at = "2026-12-11T12:08:00Z"
+updated_at = "2026-12-11T12:08:00Z"
+source_ref = "STEP 5AV"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []

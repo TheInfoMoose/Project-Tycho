@@ -34,19 +34,19 @@
 - **D17:** Set a default PipeWire/WirePlumber idle-suspend timeout (`5s`, `node.pause-on-idle = true`) in base `wireplumber-tycho.conf` for laptop power saving, with an opt-in no-suspend (`0`) gaming/Performance override (`TASK-0175`).
 - **D18:** Run `Carbon` phases (`Phase 5C` and `Phase 5D`) as dedicated whole-phase `Carbon` or standalone `Carbon` sessions (never mixing `Neon` and `Carbon` implementation agents inside the same Orrery phase, since Orrery does not swap implementation agents mid-phase).
 
-**Phase goal (Phase 5E — Session Autostart, Slot Parity, Shell Chrome Part 1 & DRM DPMS Regression Fix):** Close the Phase 5D.1 DRM DPMS-Off `last_render_failed` polling regression (`BUG-0211`), align `tui-suite` `/etc/tycho/slots.toml` to all 17 canonical `tycho-control` slots with configurable `--in-terminal` exec flags (`BUG-0166`), fix `bar` `SwitchWorkspace` `GeometryCommits` wire deserialization (`BUG-0164`), ship `systemd/tycho-bar.service` + `/etc/tycho/bar.toml` auto-load (`TASK-0163`), harden `bar` SNI (`IconPixmap`, signals, `SecondaryActivate`/`ContextMenu`, hidden `Passive` items), multi-monitor layer-shell windows, and event-driven wakeups (`BUG-0165`), harden `launcher` `.desktop` parsing, Spotlight bare `>` hint/frecency, `/etc/tycho/launcher.toml`, `--dmenu` mode, capture-phase arrow fix, visible error/empty-state UI, incremental `ListBoxRow` reuse, `Layer::Overlay`, and deferred `.desktop` scanning (`BUG-0176`, `TASK-0168`), and complete `session-entry` full `tycho-session.target` autostart, `--xwayland`, `--outputs-config`, `/etc/tycho/startup.toml`, workspace-map sync, `SIGTERM`/`SIGHUP`/`SIGINT` teardown, and crate metadata reconciliation (`BUG-0168`, `BUG-0169`, `BUG-0170`).
+**Phase goal (Phase 5F — Shell Chrome Part 2, Live Event Wiring & Phase 5E Follow-Ups):** Close the two Phase 5E review follow-ups (`BUG-0214` multi-monitor `bar` close race and `BUG-0215` `launcher` Spotlight `[Desktop Action]` frecency key mismatch); ship systemd user activation (`tycho-notifications.service`) & `org.freedesktop.Notifications` D-Bus activation (`TASK-0169`) and harden `notifications` (`replaces_id` history dedup, `image-data`/`image-path` hints, `--history`/`--history-drawer`/`--clear-history`, leading-hyphen `--notify-test`, `connect_destroy`, zero-animation history drawer, diff-gated card updates, and one-shot zero-idle expiry scheduling) (`BUG-0177`); ship `osd` `systemd/tycho-osd.service` & `/etc/tycho/osd.toml` auto-load with `NumLock` modifier tracking (`TASK-0170`) and fix GTK 4 `main_loop.quit()`, 0 Hz idle wakeups across both `gtk4-ui` and `rust-ui`, plus lowercase 5x7 glyphs and symbolic icons in `rust-ui` (`BUG-0178`); and harden `power-session` with default `tycho-lock`, destructive action confirmation (`suspend`/`reboot`/`shutdown`), active `key_controller` wrap navigation, live `--key`/`--profile` delivery to `tycho-osd.sock`, `/etc/tycho/power-session.toml` auto-load, and privileged `tycho-power-profile-helper` + Polkit policy (`BUG-0179`, `BUG-0180`, completes `TASK-0170`).
 
 ### Up Next
 
 | # | Step | Command | Scope | Target Files | Waits on |
 |---|---|---|---|---|---|
-| 1 | **STEP 5AJ** | `/goal` | Clear `DrmScanoutTracker::last_render_failed` on DPMS-Off `Applied` and `Off -> On` restore and ignore `last_render_failed` while DPMS-Off in `next_dispatch_timeout_for_power()` (`BUG-0211`) | `components/tycho-compositor/src/drm_backend.rs` | — |
-| 2 | **STEP 5AK** | `/goal` | Align `tui-suite` `config/slots.toml` to all 17 canonical `tycho-control` default slots (fixing `bar` `"Apps"` exit `2` and wiring D14 `network_tui`) and make `--in-terminal` exec flag configurable (`--terminal-exec-flag`, `TYCHO_TERMINAL_EXEC_FLAG`, terminal-basename inference) (`BUG-0166`) | `components/tui-suite/{config/slots.toml,bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` | — |
-| 3 | **STEP 5AL** | `/goal` | Fix `bar` `SwitchWorkspace` `GeometryCommits` IPC deserialization & real compositor mock (`BUG-0164`), ship `systemd/tycho-bar.service` & `config/bar.toml`, and add `/etc/tycho/bar.toml` default config auto-load (`TASK-0163`) | `components/bar/{src/lib.rs,src/main.rs,config/bar.toml,systemd/tycho-bar.service,README.md}` | — |
-| 4 | **STEP 5AM** | `/boost` | Harden `bar` SNI (`IconPixmap`, `NewIcon`/`NewStatus`/`NewTitle` signals, `SecondaryActivate`/`ContextMenu`, hide `Passive`), add multi-monitor `gdk::Monitor` layer-shell windows with hotplug sync, and replace 100 ms polling with coalesced event-driven wakeups (`BUG-0165`) | `components/bar/src/{sni.rs,ui.rs,lib.rs}` | `STEP 5AL` |
-| 5 | **STEP 5AN** | `/boost` | Harden `launcher` `.desktop` parser (`TryExec`, escape unescaping, `[Desktop Action]`), add Spotlight bare `>` hint & `FrecencyStore` ranking, ship `config/launcher.toml` + `/etc/tycho/launcher.toml` auto-load, and add pure-Rust `filter_dmenu_items` (`BUG-0176`) | `components/launcher/{src/desktop.rs,src/spotlight.rs,src/lib.rs,config/launcher.toml}` | — |
-| 6 | **STEP 5AO** | `/boost` | Fix `launcher` capture-phase arrow trap, add visible launch error banner & empty-state UI, reuse `ListBoxRow` widgets incrementally, switch to `Layer::Overlay`, defer `.desktop` scan past toggle check, and wire `--dmenu` CLI + GTK 4 picker (`BUG-0176`, `TASK-0168`) | `components/launcher/{src/ui.rs,src/main.rs,README.md}` | `STEP 5AN` |
-| 7 | **STEP 5AP** | `/boost` | Wire `session-entry` full `tycho-session.target` autostart, `tycho.desktop --xwayland`, `--outputs-config` & `/etc/tycho/startup.toml` fallback (`BUG-0168`), startup workspace-map sync & `SIGTERM`/`SIGHUP`/`SIGINT` teardown (`BUG-0169`), and `nebulous.component.toml`/`.rocket/` Rust-crate metadata fix (`BUG-0170`) | `components/session-entry/{src/ipc.rs,src/lib.rs,src/main.rs,systemd/tycho-session.target,wayland-sessions/tycho.desktop,config/startup.toml,nebulous.component.toml,README.md}`, `.rocket/components/session-entry.toml` | `STEP 5AL` |
+| 1 | **STEP 5AQ** | `/goal` | Fix multi-monitor `bar` close race so closing one output does not exit remaining bars (`BUG-0214`) and unify `launcher` Spotlight `[Desktop Action]` frecency read/write keys (`BUG-0215`) | `components/bar/src/ui.rs`, `components/launcher/src/{spotlight.rs,ui.rs}` | — |
+| 2 | **STEP 5AR** | `/goal` | Ship `notifications` `systemd/tycho-notifications.service` & `dbus/org.freedesktop.Notifications.service` (`TASK-0169`), deduplicate `replaces_id` history, parse `image-data`/`image-path` hints, add `next_expiry_ms` & `ToggleHistory`/`ClearHistory` IPC, and wire `--history`/`--history-drawer`/`--clear-history` & leading-hyphen `--notify-test` (`BUG-0177`) | `components/notifications/{src/lib.rs,src/main.rs,src/ui.rs,systemd/tycho-notifications.service,dbus/org.freedesktop.Notifications.service}` | — |
+| 3 | **STEP 5AS** | `/boost` | Harden `notifications` GTK 4 UI: connect `window.connect_destroy`, render `image-data`/`image-path` icons, add zero-animation history drawer, replace 4 Hz idle timer with one-shot expiry scheduling, gate redundant card rebuilds/`present()`, and update README (`BUG-0177`) | `components/notifications/{src/ui.rs,README.md}` | `STEP 5AR` |
+| 4 | **STEP 5AT** | `/goal` | Ship `osd` `systemd/tycho-osd.service` & `config/osd.toml` auto-load, add `OsdEvent::NumLock` + `ModifierLockTracker` (`TASK-0170`), and fix GTK 4 `main_loop.quit()` + event-driven zero-idle wakeups (`BUG-0178`) | `components/osd/{src/lib.rs,src/ui.rs,src/main.rs,systemd/tycho-osd.service,config/osd.toml}` | — |
+| 5 | **STEP 5AU** | `/boost` | Eliminate 40 Hz idle polling in `osd` pure-Rust `rust_ui` backend via `poll(2)` + wakeup pair, add lowercase 5x7 glyphs and symbolic vector icons to `render_osd_pill_argb8888`, and update README (`BUG-0178`) | `components/osd/{Cargo.toml,Cargo.lock,src/rust_ui.rs,README.md}` | `STEP 5AT` |
+| 6 | **STEP 5AV** | `/goal` | Update `power-session` core: default `tycho-lock`, `requires_confirmation`/`confirm_destructive_actions`, `/etc/tycho/power-session.toml` auto-load, `send_osd_envelope` + `default_osd_socket_path`, and privileged `tycho-power-profile-helper` + Polkit policy with `PermissionDenied` fallback (`BUG-0179`, `BUG-0180`) | `components/power-session/{Cargo.toml,Cargo.lock,src/lib.rs,src/actions.rs,src/bin/tycho-power-profile-helper.rs,polkit/org.tycho.power-profile.policy,config/power-session.toml}` | — |
+| 7 | **STEP 5AW** | `/boost` | Wire `power-session` UI & CLI: in-popup destructive confirmation (`suspend`/`reboot`/`shutdown`), active `key_controller` wrap navigation, live `--key`/`--profile` best-effort delivery to `tycho-osd.sock` (`--osd-socket`), config auto-load in `main.rs`, and README (`BUG-0179`, `BUG-0180`, completes `TASK-0170`) | `components/power-session/{src/ui.rs,src/main.rs,README.md}` | `STEP 5AV` |
 
 ### Completed
 
@@ -187,6 +187,13 @@
 | 133 | **STEP 5AG** | `COMPLETED (2026-12-10)` | Harden DRM DPMS-Off `clear()` deferral/retry & VT-resume `applied_power_mode` reset (`BUG-0207`) and confirm `ext_session_lock_v1.locked` across zero-output, all-DPMS-Off, and multi-output DRM scanouts (`BUG-0203`) | `components/tycho-compositor/src/drm_backend.rs` |
 | 134 | **STEP 5AH** | `COMPLETED (2026-12-10)` | Carry per-connector `Transform` through `WlrOutputReconfigure` and DRM multi-output planning (`plan_drm_outputs_for_connectors_with_transforms`) (`BUG-0204`), and fix `90°`/`270°` rotated screencopy geometry, `GlowRenderer` capture tracker, and rotated secondary-output `capture_output_region` coverage (`BUG-0205`) | `components/tycho-compositor/src/{wlr_output_management,drm_backend,capture}.rs` |
 | 135 | **STEP 5AI** | `COMPLETED (2026-12-10)` | Track non-zero primary output logical origin (`output_x`/`output_y`, `set_output_rect`) in `WorkspaceSet` & `TychoCompositorState` so fullscreen/floating windows and resizes stay on-screen (`BUG-0206`), and fix secondary-output `LockSurface` rotated logical rect and post-insert fractional scale sync (`BUG-0208`) | `components/tycho-compositor/src/{layout_bridge,state,session}.rs` |
+| 136 | **STEP 5AJ** | `COMPLETED (2026-12-10)` | Clear `DrmScanoutTracker::last_render_failed` on DPMS-Off `Applied` and `Off -> On` restore and ignore `last_render_failed` while DPMS-Off in `next_dispatch_timeout_for_power()` (`BUG-0211`) | `components/tycho-compositor/src/drm_backend.rs` |
+| 137 | **STEP 5AK** | `COMPLETED (2026-12-10)` | Align `tui-suite` `config/slots.toml` to all 17 canonical `tycho-control` default slots (fixing `bar` `"Apps"` exit `2` and wiring D14 `network_tui`) and make `--in-terminal` exec flag configurable (`BUG-0166`) | `components/tui-suite/{config/slots.toml,bin/tycho-slot-launch,bin/tycho-tui-suite-verify.sh,README.md}` |
+| 138 | **STEP 5AL** | `COMPLETED (2026-12-10)` | Fix `bar` `SwitchWorkspace` `GeometryCommits` IPC deserialization & real compositor mock (`BUG-0164`), ship `systemd/tycho-bar.service` & `config/bar.toml`, and add `/etc/tycho/bar.toml` default config auto-load (`TASK-0163`) | `components/bar/{src/lib.rs,src/main.rs,config/bar.toml,systemd/tycho-bar.service,README.md}` |
+| 139 | **STEP 5AM** | `COMPLETED (2026-12-10)` | Harden `bar` SNI (`IconPixmap`, `NewIcon`/`NewStatus`/`NewTitle` signals, `SecondaryActivate`/`ContextMenu`, hide `Passive`), add multi-monitor `gdk::Monitor` layer-shell windows with hotplug sync, and replace 100 ms polling with coalesced event-driven wakeups (`BUG-0165`) | `components/bar/src/{sni.rs,ui.rs,lib.rs}` |
+| 140 | **STEP 5AN** | `COMPLETED (2026-12-10)` | Harden `launcher` `.desktop` parser (`TryExec`, escape unescaping, `[Desktop Action]`), add Spotlight bare `>` hint & `FrecencyStore` ranking, ship `config/launcher.toml` + `/etc/tycho/launcher.toml` auto-load, and add pure-Rust `filter_dmenu_items` (`BUG-0176`) | `components/launcher/{src/desktop.rs,src/spotlight.rs,src/lib.rs,src/ui.rs,config/launcher.toml}` |
+| 141 | **STEP 5AO** | `COMPLETED (2026-12-10)` | Fix `launcher` capture-phase arrow trap, add visible launch error banner & empty-state UI, reuse `ListBoxRow` widgets incrementally, switch to `Layer::Overlay`, defer `.desktop` scan past toggle check, and wire `--dmenu` CLI + GTK 4 picker (`BUG-0176`, `TASK-0168`) | `components/launcher/{src/ui.rs,src/main.rs,README.md}` |
+| 142 | **STEP 5AP** | `COMPLETED (2026-12-10)` | Wire `session-entry` full `tycho-session.target` autostart, `tycho.desktop --xwayland`, `--outputs-config` & `/etc/tycho/startup.toml` fallback (`BUG-0168`), startup workspace-map sync & `SIGTERM`/`SIGHUP`/`SIGINT` teardown (`BUG-0169`), and `nebulous.component.toml`/`.rocket/` Rust-crate metadata fix (`BUG-0170`) | `components/session-entry/{src/ipc.rs,src/lib.rs,src/main.rs,systemd/tycho-session.target,wayland-sessions/tycho.desktop,config/startup.toml,nebulous.component.toml,README.md}`, `.rocket/components/session-entry.toml` |
 
 ### Future phases
 
@@ -9716,6 +9723,437 @@ Tests:
 
 [POST_GATE]
 rktb --path . audit --strict && rktb --path . audit --strict | grep -qx 'No audit findings.' && (cd components/session-entry && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'tycho-bar\.service' components/session-entry/systemd/tycho-session.target && grep -qE -- '--xwayland' components/session-entry/wayland-sessions/tycho.desktop && test -f components/session-entry/config/startup.toml && grep -qE 'component_type = "rust_crate"' components/session-entry/nebulous.component.toml && grep -qE 'pub fn execute_startup_profile_with_sync' components/session-entry/src/lib.rs && grep -qE 'fn startup_profile_waits_for_workspace_window_map_before_switching' components/session-entry/src/lib.rs && grep -qE 'fn resolve_outputs_config_and_startup_profile_fall_back_to_etc_tycho' components/session-entry/src/main.rs && grep -qE 'fn wait_for_compositor_or_signal_requests_graceful_teardown' components/session-entry/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AQ: Fix Multi-Monitor `bar` Close Race (`BUG-0214`) & `launcher` Desktop-Action Frecency Key (`BUG-0215`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AQ: Keep `tycho-bar` alive on remaining monitors when Wayland closes one output before GDK `items-changed` (`BUG-0214`) and unify `tycho-launcher` Spotlight `[Desktop Action]` frecency read/write keys (`BUG-0215`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/bar/src/ui.rs
+  - components/launcher/src/spotlight.rs
+  - components/launcher/src/ui.rs
+READ_ONLY_REFS:
+  - components/bar/src/lib.rs:90-140 (BarConfig)
+  - components/launcher/src/desktop.rs:1-80 (DesktopEntry, DesktopAction)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `Cargo.toml`, `Cargo.lock`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: Hot-unplugging one monitor never terminates `tycho-bar` on remaining active monitors regardless of Wayland vs. GDK event ordering, and launching a `[Desktop Action ...]` item in Spotlight records and reads the exact same frecency key so subsequent searches rank it higher.
+
+Contract & Behavior:
+  1. `components/bar/src/ui.rs` (`BUG-0214`):
+     - Add pure testable helper `fn should_quit_after_bar_window_close(programmatic_close: bool, remaining_entries: usize) -> bool` returning `!programmatic_close && remaining_entries == 0`.
+     - Include `entries: Rc<RefCell<Vec<MonitorBarEntry>>>` on `MonitorWindowContext` so each monitor bar's `connect_close_request` and `connect_destroy` handlers can inspect and prune the closing window entry.
+     - In `connect_close_request` and `connect_destroy`:
+       - If `closing_flag.get()` is `true` (programmatic close initiated by `sync_monitors`), do not stop events or quit `main_loop`.
+       - Otherwise, mark `closing_flag.set(true)`, remove the closing window's entry from `entries` using `try_borrow_mut()` (safe against re-entrancy), and set `stop_events = true` + quit `main_loop` only when `should_quit_after_bar_window_close(false, remaining)` is `true` (zero live monitor bars remain).
+  2. `components/launcher/src/spotlight.rs` & `components/launcher/src/ui.rs` (`BUG-0215`):
+     - Add `#[serde(default, skip_serializing_if = "Option::is_none")] pub frecency_key: Option<String>` to `SpotlightAction` (setting `frecency_key: None` for built-in actions in `builtin_actions` and `frecency_key: Some(action_key.clone())` where `action_key = format!("{}::{}", app.id, desktop_action.id)` for `[Desktop Action ...]` entries in `search_spotlight_with_frecency`).
+     - Add `pub fn frecency_key(&self) -> Option<&str>` on `SpotlightItem`: returns `Some(entry.id.as_str())` for `SpotlightItem::App(entry)`, `Some(action.frecency_key.as_deref().unwrap_or(action.name.as_str()))` for `SpotlightItem::Action(action)`, and `None` for `SpotlightItem::ShellCmd(_)` and `SpotlightItem::RunHint(_)`.
+     - Update `search_spotlight_with_frecency` (`actions` loop) and `components/launcher/src/ui.rs` `spotlight_frecency_key` to delegate directly to `SpotlightItem::frecency_key()` so read and write keys are guaranteed identical across apps, desktop actions, and built-in actions.
+
+Must still work:
+  - Single-monitor `tycho-bar` still quits cleanly when its sole layer surface closes; `sync_monitors` 1->0->1 monitor hotplug still preserves the fallback bar; `tycho-bar` and `tycho-launcher` compile and pass tests under both default `gtk4-ui` and `--no-default-features`.
+
+Drops: none
+
+Tests:
+  - `bar_window_close_quits_only_when_no_live_monitors_remain`: in `components/bar/src/ui.rs`, asserts `should_quit_after_bar_window_close(false, 1) == false`, `should_quit_after_bar_window_close(false, 0) == true`, `should_quit_after_bar_window_close(true, 0) == false`, and `should_quit_after_bar_window_close(true, 2) == false`.
+  - `spotlight_desktop_action_frecency_round_trip`: in `components/launcher/src/spotlight.rs`, builds a `DesktopEntry` (`id = "browser.desktop"`, `name = "Browser"`) with two `[Desktop Action]` entries (`"alpha"` / `"Alpha Window"` and `"beta"` / `"Beta Window"`), runs `search_spotlight_with_frecency` for `"window"` verifying `"Browser — Alpha Window"` initially ranks before `"Browser — Beta Window"`, reads `beta_item.frecency_key()` (asserting `Some("browser.desktop::beta")`), records it in `FrecencyStore`, and re-runs `search_spotlight_with_frecency` asserting `"Browser — Beta Window"` now ranks ahead of `"Browser — Alpha Window"`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/bar && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace) && (cd components/launcher && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace) && grep -qE 'fn should_quit_after_bar_window_close' components/bar/src/ui.rs && grep -qE 'fn bar_window_close_quits_only_when_no_live_monitors_remain' components/bar/src/ui.rs && grep -qE 'pub fn frecency_key' components/launcher/src/spotlight.rs && grep -qE 'fn spotlight_desktop_action_frecency_round_trip' components/launcher/src/spotlight.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AR: Ship `notifications` Systemd/D-Bus Activation, `image-data`/`image-path` Hints, `replaces_id` Dedup & History CLI (`TASK-0169`, `BUG-0177`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AR: Ship `tycho-notifications.service` and `org.freedesktop.Notifications.service` D-Bus activation (`TASK-0169`), deduplicate `replaces_id` history, parse `image-data`/`image-path` hints, add `next_expiry_ms` and `ToggleHistory`/`ClearHistory` IPC, and wire `--history`/`--history-drawer`/`--clear-history` plus leading-hyphen `--notify-test` (`BUG-0177`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/notifications/src/lib.rs
+  - components/notifications/src/main.rs
+  - components/notifications/src/ui.rs
+  - components/notifications/systemd/tycho-notifications.service (NEW)
+  - components/notifications/dbus/org.freedesktop.Notifications.service (NEW)
+READ_ONLY_REFS:
+  - components/bar/systemd/tycho-bar.service:1-13
+  - components/session-entry/systemd/tycho-session.target:1-5
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/notifications/Cargo.toml`, `Cargo.lock`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`. Keep `components/notifications/src/ui.rs` changes strictly limited to updating existing test struct literals for the new `NotifyRequest`/`NotificationRecord` fields (`STEP 5AS` owns the GTK 4 UI overhaul).
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: `tycho-notifications` has systemd user and D-Bus session activation files for `tycho-session.target`, accurately parses Freedesktop 1.2 `image-data`/`image-path` hints, deduplicates `replaces_id` updates in bounded history, exposes exact next-expiry timestamps and history drawer/clear IPC, and supports `--history`, `--history-drawer`, `--clear-history`, and leading-hyphen `--notify-test` text from the CLI.
+
+Contract & Behavior:
+  1. `components/notifications/systemd/tycho-notifications.service` (NEW) & `components/notifications/dbus/org.freedesktop.Notifications.service` (NEW) (`TASK-0169`):
+     - `systemd/tycho-notifications.service`: `[Unit]` with `Description=Project-Tycho Notification Daemon`, `PartOf=tycho-session.target`, `After=tycho-session.target`; `[Service]` with `Type=dbus`, `BusName=org.freedesktop.Notifications`, `ExecStart=/usr/bin/tycho-notifications`, `Restart=on-failure`, `RestartSec=1s`; `[Install]` with `WantedBy=tycho-session.target`.
+     - `dbus/org.freedesktop.Notifications.service`: `[D-BUS Service]` with `Name=org.freedesktop.Notifications`, `Exec=/usr/bin/tycho-notifications`, `SystemdService=tycho-notifications.service`.
+  2. `components/notifications/src/lib.rs` (`BUG-0177`):
+     - Add `pub const MAX_IMAGE_DATA_DIM: i32 = 512;` and `#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct NotificationImageData { pub width: i32, pub height: i32, pub rgba: Vec<u8> }`.
+     - Add `pub fn parse_image_data_hint(value: &Value<'_>) -> Option<NotificationImageData>` parsing the Freedesktop 1.2 `(iiibiiay)` structure `(width, height, rowstride, has_alpha, bits_per_sample, channels, data)`: validate `1 <= width <= MAX_IMAGE_DATA_DIM`, `1 <= height <= MAX_IMAGE_DATA_DIM`, `bits_per_sample == 8`, `(channels == 3 && !has_alpha) || (channels == 4 && has_alpha)`, `rowstride >= width * channels`, and `data.len() >= (height - 1) * rowstride + width * channels`; normalize each row into tight `width * height * 4` RGBA8 bytes (expanding RGB with `alpha = 0xff`).
+     - Add `pub fn parse_image_path_hint(value: &Value<'_>) -> Option<String>` extracting a non-empty string hint, stripping a `file://` URI prefix (percent-decoding `%XX` sequences into UTF-8 when valid, falling back to stripped path) and trimming control characters.
+     - Add `#[serde(default, skip_serializing_if = "Option::is_none")] pub image_path: Option<String>` and `#[serde(default, skip_serializing_if = "Option::is_none")] pub image_data: Option<NotificationImageData>` to both `NotifyRequest` and `NotificationRecord`. Update `NotificationsDbusService::notify` to read hints with spec precedence (`image-data` then legacy `icon_data`; `image-path` then legacy `image_path`). Update `components/notifications/src/ui.rs` test literals to populate `image_path: None, image_data: None`.
+     - Fix `NotificationStore::push_history` (`replaces_id` deduplication): remove any existing entry in `self.history` with `entry.id == record.id` before pushing the updated record at the newest end (keeping oldest-to-newest order and capping to `max_history`). Clear `image_data = None` on the archived history copy (preserving `image_path` and `app_icon`) so `ControlRequest::History` remains bounded under `MAX_CONTROL_RESPONSE_BYTES`.
+     - Add `NotificationStore::next_expiry_ms(&self) -> Option<u64>` (earliest `expires_at_ms` across `self.active`), `NotificationStore::clear_history(&mut self) -> usize`, and history-drawer state (`history_drawer_open: bool`, `toggle_history_drawer(&mut self) -> bool`, `set_history_drawer_open(&mut self, open: bool)`, `is_history_drawer_open(&self) -> bool`).
+     - Extend `ControlRequest` with `ToggleHistory` and `ClearHistory` (preserving all existing variants) and add `#[serde(default)] pub history_drawer_open: bool` to `ControlResponse`. Handle `ToggleHistory` (toggles drawer state and triggers `on_change()`) and `ClearHistory` (clears history and triggers `on_change()` if drawer is open or history was non-empty) in `process_control_request`.
+  3. `components/notifications/src/main.rs` (`BUG-0177`):
+     - Add `--history` (`ControlRequest::History`), `--history-drawer` (`ControlRequest::ToggleHistory`), and `--clear-history` (`ControlRequest::ClearHistory`) CLI flags, printing pretty JSON responses and documenting them in `print_help()`.
+     - Fix `--notify-test` parsing so summaries and bodies starting with `'-'` (e.g., `"-5C"`, `"-10C windchill"`) are accepted: only stop before recognized CLI flags (`-h`, `--help`, `--config`, `--control-socket`, `--dry-run`, `--status`, `--dnd`, `--dismiss-all`, `--history`, `--history-drawer`, `--clear-history`, `--notify-test`), and support an optional `--` separator directly after `--notify-test` to pass literal flag-like summary/body values verbatim.
+
+Must still work:
+  - Existing `notification_store_lifecycle_replaces_urgency_expiration_and_dnd`, `notification_control_history_large_payload_round_trip`, `notifications_cli_parses_flags_and_notify_test_boundaries` (including `--notify-test --config ...` error and `--notify-test Summary --config ...` boundary), and `--no-default-features` headless compilation.
+
+Drops: none
+
+Tests:
+  - `notification_replaces_id_dedups_history_and_parses_image_hints`: verifies replacing an active notification updates its single history record without duplicating IDs, `next_expiry_ms` returns the earliest active deadline and `None` when none expire, `clear_history` empties history, `ToggleHistory`/`ClearHistory` round-trip over `ControlSocketServer`, `parse_image_data_hint` decodes valid RGB (3-ch) and RGBA (4-ch) `zvariant::Value` tuples and rejects invalid dimensions/rowstride, and `parse_image_path_hint` handles `file:///tmp/my%20icon.png` and theme icon names.
+  - `notifications_cli_accepts_history_flags_and_leading_hyphen_notify_test`: verifies `--history`, `--history-drawer`, `--clear-history`, `--notify-test -5C -10C`, and `--notify-test -- --config -body`, while still rejecting `--notify-test --config /tmp/example.toml` and conflicting action flags.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/notifications && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && test -f components/notifications/systemd/tycho-notifications.service && test -f components/notifications/dbus/org.freedesktop.Notifications.service && grep -qE 'WantedBy=tycho-session\.target' components/notifications/systemd/tycho-notifications.service && grep -qE 'SystemdService=tycho-notifications\.service' components/notifications/dbus/org.freedesktop.Notifications.service && grep -qE 'pub fn parse_image_data_hint' components/notifications/src/lib.rs && grep -qE 'pub fn next_expiry_ms' components/notifications/src/lib.rs && grep -qE 'fn notification_replaces_id_dedups_history_and_parses_image_hints' components/notifications/src/lib.rs && grep -qE 'fn notifications_cli_accepts_history_flags_and_leading_hyphen_notify_test' components/notifications/src/main.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AS: Harden `notifications` GTK 4 UI (`connect_destroy`, Image Hints, History Drawer, Diff-Gated Updates & 0 Hz Idle Expiry) (`BUG-0177`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AS: Connect `window.connect_destroy`, render `image-data`/`image-path` icons, add a zero-animation GTK 4 history drawer, replace 4 Hz idle polling with one-shot expiry scheduling, gate redundant card rebuilds/`present()`, and update `components/notifications/README.md` (`BUG-0177`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/notifications/src/ui.rs
+  - components/notifications/README.md
+READ_ONLY_REFS:
+  - components/notifications/src/lib.rs:140-460 (NotificationImageData, NotificationRecord, NotificationStore)
+  - components/notifications/src/main.rs:1-60 (CLI flags)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/notifications/Cargo.toml`, `src/lib.rs`, `src/main.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn parse_image_data_hint' components/notifications/src/lib.rs && grep -qE 'pub fn next_expiry_ms' components/notifications/src/lib.rs && grep -qE 'ToggleHistory' components/notifications/src/lib.rs
+
+[MUTATION_SPEC]
+Goal: `tycho-notifications` exits cleanly on compositor layer-surface teardown, renders `image-data` and `image-path` notification icons in spec precedence, provides a zero-animation history drawer toggled via `--history-drawer`, wakes at 0 Hz when idle via one-shot expiry timers, and skips redundant widget rebuilds and `window.present()` calls when visible cards have not changed.
+
+Contract & Behavior:
+  1. `components/notifications/src/ui.rs`:
+     - Extend `NotificationIconSource` with `RgbaImage(NotificationImageData)` (keeping `FilePath(PathBuf)` and `ThemeName(String)`).
+     - Add `pub fn resolve_notification_icon_for_record(record: &NotificationRecord) -> Option<NotificationIconSource>` applying Freedesktop 1.2 precedence: `record.image_data` (`RgbaImage`) > `record.image_path` (resolved via `resolve_notification_icon`, also handling `file://` prefix if unstripped) > `record.app_icon` (`resolve_notification_icon`).
+     - Update `FormattedCard` to carry resolved `pub icon: Option<NotificationIconSource>` (preserving `pub app_icon: Option<String>` for existing callers/tests) and render `NotificationIconSource::RgbaImage(img)` via `gdk::MemoryTexture::new(img.width, img.height, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from(&img.rgba), (img.width as usize) * 4)` + `gtk4::Image::from_paintable(Some(&texture))`.
+     - Add pure helper `pub fn next_expiry_delay_ms(next_expiry_ms: Option<u64>, now_ms: u64) -> Option<u64>` returning `None` when `next_expiry_ms` is `None` and `Some(deadline.saturating_sub(now_ms).max(1))` when `Some(deadline)`.
+     - Add pure helper `pub fn format_history_drawer_cards(history: &[NotificationRecord], width_px: i32) -> Vec<FormattedCard>` formatting bounded history newest-first for narrow-width safe rendering (`width_px.max(MIN_CARD_WIDTH_PX)`).
+     - In `run_notifications_daemon` (`#[cfg(feature = "gtk4-ui")]`):
+       - Connect `window.connect_destroy` in addition to `window.connect_close_request` (quitting `main_loop` when running).
+       - Remove the unconditional `glib::timeout_add_local(Duration::from_millis(250), ...)` 4 Hz polling timer completely. Instead, maintain `expiry_timer: Rc<RefCell<Option<glib::SourceId>>>`: inside `rebuild_fn`, first expire due notifications (`store.expire_due(now_epoch_ms())`) and emit their `NotificationClosed(Expired)` D-Bus signals; cancel any previously armed `expiry_timer`; after updating UI state, query `store.next_expiry_ms()` and arm a single one-shot `glib::timeout_add_local_once(Duration::from_millis(delay_ms), ...)` ONLY when `next_expiry_delay_ms` returns `Some(delay_ms)` (clearing the stored `SourceId` at callback entry before invoking `rebuild_fn`). Remove any armed `SourceId` after `main_loop.run()`.
+       - Gate popup card rebuilds and `window.present()`: store `last_rendered_cards: Rc<RefCell<Vec<FormattedCard>>>` and `popup_visible: Rc<Cell<bool>>`. Skip clearing/rebuilding `stack_box` when the newly formatted `cards` equal `*last_rendered_cards.borrow()` and visibility is unchanged; call `window.present()` only when transitioning from hidden to visible.
+       - Add a zero-animation GTK 4 `gtk4-layer-shell` history drawer window (`Layer::Overlay`, `Edge::Top | Edge::Right`, `KeyboardMode::Exclusive`, namespace `tycho-notifications-history`, width `card_width_px`, height capped safely, CSS classes with `transition: none; animation: none;`): shown when `store.is_history_drawer_open()` is `true` and hidden when `false`. Includes a header bar (`"Notification History"`, `"DND"` toggle button, `"Clear"` button calling `store.clear_history()`, `"Close"` button), a `gtk4::ScrolledWindow` rendering `format_history_drawer_cards` (newest first) or `"No notifications in history"` when empty, and an `EventControllerKey` handling `Escape` to close the drawer (`store.set_history_drawer_open(false)`) without quitting the daemon. Closing the drawer window via `close_request` hides the drawer (`Propagation::Stop`) rather than exiting the daemon.
+  2. `components/notifications/README.md`:
+     - Document `systemd/tycho-notifications.service`, `dbus/org.freedesktop.Notifications.service`, `image-data`/`image-path` hint support, `--history`/`--history-drawer`/`--clear-history`, and event-driven one-shot expiry scheduling.
+
+Must still work:
+  - Existing `notification_card_narrow_width_long_text_and_control_socket` and `notification_card_icon_and_action_wrapping_limits` tests; `--no-default-features` headless compilation; zero CSS animations (`transition: none; animation: none;`) and zero `sway`/`cosmic` strings in `NOTIFICATIONS_CSS`.
+
+Drops: none
+
+Tests:
+  - `notification_icon_precedence_expiry_delay_and_history_drawer_formatting`: tests `resolve_notification_icon_for_record` precedence (`image_data > image_path > app_icon` including `file://` URI), `next_expiry_delay_ms` (`None` when idle, `Some(1)` when overdue/equal, exact remaining ms when future), and `format_history_drawer_cards` (newest-first order and bounded truncation at narrow `MIN_CARD_WIDTH_PX = 320` with long summary/body).
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/notifications && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'connect_destroy' components/notifications/src/ui.rs && grep -qE 'fn next_expiry_delay_ms' components/notifications/src/ui.rs && grep -qE 'fn format_history_drawer_cards' components/notifications/src/ui.rs && grep -qE 'fn resolve_notification_icon_for_record' components/notifications/src/ui.rs && grep -qE 'fn notification_icon_precedence_expiry_delay_and_history_drawer_formatting' components/notifications/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AT: Ship `osd` Systemd Unit & Config Auto-Load, Add `NumLock` Tracking & Fix GTK 4 Shutdown / 0 Hz Idle Wakeups (`TASK-0170`, `BUG-0178`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AT: Ship `tycho-osd.service` and `/etc/tycho/osd.toml` auto-load, add `OsdEvent::NumLock` and `ModifierLockTracker` (`TASK-0170`), and fix GTK 4 `main_loop.quit()` and event-driven zero-idle wakeups (`BUG-0178`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/src/lib.rs
+  - components/osd/src/ui.rs
+  - components/osd/src/main.rs
+  - components/osd/systemd/tycho-osd.service (NEW)
+  - components/osd/config/osd.toml (NEW)
+READ_ONLY_REFS:
+  - components/bar/systemd/tycho-bar.service:1-13
+  - components/session-entry/systemd/tycho-session.target:1-5
+  - components/osd/src/rust_ui.rs:820-918 (run_rust_ui_osd_daemon)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/osd/Cargo.toml`, `Cargo.lock`, `components/osd/src/rust_ui.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: `tycho-osd` auto-starts under `tycho-session.target`, loads `/etc/tycho/osd.toml` by default, renders `NumLock` alongside `CapsLock` from compositor `ModifiersChanged` IPC, exits cleanly on GTK 4 layer-surface close/destroy, and sleeps at 0 Hz when hidden instead of polling at 40 Hz.
+
+Contract & Behavior:
+  1. `components/osd/systemd/tycho-osd.service` (NEW) & `components/osd/config/osd.toml` (NEW) (`TASK-0170`):
+     - `systemd/tycho-osd.service`: `[Unit]` with `Description=Project-Tycho On-Screen Display Daemon`, `PartOf=tycho-session.target`, `After=tycho-session.target`; `[Service]` with `Type=simple`, `ExecStart=/usr/bin/tycho-osd`, `Restart=on-failure`, `RestartSec=1s`; `[Install]` with `WantedBy=tycho-session.target`.
+     - `config/osd.toml`: default `/etc/tycho/osd.toml` with documented `OsdConfig` fields (`hide_timeout_ms = 1500`, `width_px = 260`, `margin_bottom_px = 64`, `subscribe_compositor_ipc = true`) parseable by `OsdConfig::from_toml_str`.
+  2. `components/osd/src/lib.rs` (`TASK-0170`):
+     - Add `NumLock { active: bool }` to `OsdEvent` (wire JSON `{"kind":"num_lock","active":true}`).
+     - Add `pub struct ModifierLockTracker` tracking both `caps_lock: bool` and `num_lock: bool` with `pub const fn new() -> Self`, `pub const fn with_initial(caps_lock: bool, num_lock: bool) -> Self`, `pub const fn caps_lock(&self) -> bool`, `pub const fn num_lock(&self) -> bool`, and `pub fn handle_compositor_event_line(&mut self, line: &str) -> Vec<OsdEnvelope>` parsing `ModifiersChanged { caps_lock: bool, #[serde(default)] num_lock: bool }` and emitting `CapsLock` and/or `NumLock` envelopes strictly on state transitions (ignoring unchanged states, unrelated events, and oversized/malformed lines). Keep `CapsLockTracker` intact for backwards compatibility.
+     - Add `pub const DEFAULT_SYSTEM_CONFIG_PATH: &str = "/etc/tycho/osd.toml";`, `pub fn load_effective_osd_config_with_paths(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<OsdConfig, OsdError>`, and `pub fn load_effective_osd_config(explicit: Option<&Path>) -> Result<OsdConfig, OsdError>` with precedence `explicit > user (${XDG_CONFIG_HOME:-$HOME/.config}/tycho/osd.toml) > system (/etc/tycho/osd.toml) > OsdConfig::default()`.
+  3. `components/osd/src/ui.rs` (`TASK-0170`, `BUG-0178`):
+     - Update `run_compositor_ipc_session_loop_with_backoff` to use `ModifierLockTracker` and forward every emitted `OsdEnvelope` (both `CapsLock` and `NumLock`) to `on_event`.
+     - Handle `OsdEvent::NumLock { active }` in `present_osd_event`: `icon_name: "input-keyboard-symbolic"`, `title: "Num Lock"`, `value_label: "ON" | "OFF"`, `progress_fraction: None`, `muted_or_alert: *active`.
+     - In `run_osd_daemon` (`#[cfg(feature = "gtk4-ui")]`):
+       - Create `main_loop = glib::MainLoop::new(None, false)` before connecting window signals and call `stop_for_close.store(true, Ordering::Release); if loop_ref.is_running() { loop_ref.quit(); }` in BOTH `window.connect_close_request` and `window.connect_destroy`.
+       - Remove the unconditional `glib::timeout_add_local(Duration::from_millis(25), ...)` 40 Hz polling timer completely. Instead, store incoming events from `OsdSocketServer::spawn_reader`, compositor IPC thread, and `--stdin` thread in a shared `Arc<Mutex<Option<OsdEvent>>>` (latest-wins coalescing) and wake the GTK thread via `glib::MainContext::default().invoke(...)`. On wakeup, take the latest pending event, apply it to `display_state`, update the pill widgets, show `window`, cancel any prior one-shot hide `glib::SourceId`, and arm a single one-shot `glib::timeout_add_local_once(Duration::from_millis(hide_timeout_ms), ...)` that clears the stored `SourceId`, expires `display_state`, and hides `window`. Remove any armed hide timer after `main_loop.run()`.
+  4. `components/osd/src/main.rs`:
+     - Wire `load_effective_osd_config(args.config_path.as_deref())` instead of falling back directly to `OsdConfig::default()`.
+
+Must still work:
+  - Existing `osd_envelope_wire_compat_caps_lock_dedup_and_expiry`, `osd_presentation_narrow_width_long_text_and_socket_round_trip`, `osd_cli_parses_flags_and_rejects_conflicts`, and all builds/tests across default `gtk4-ui`, `--no-default-features`, `--features rust-ui`, and `--all-features`.
+
+Drops: none
+
+Tests:
+  - `modifier_lock_tracker_emits_caps_and_num_lock_and_config_autoload`: in `components/osd/src/lib.rs`, verifies `ModifierLockTracker` emits `NumLock` on `num_lock` transitions, `CapsLock` on `caps_lock` transitions, both when both flip together, and none on duplicate/unrelated events; verifies `parse_osd_envelope_line` decodes `num_lock`; verifies `OsdConfig::from_toml_str(include_str!("../config/osd.toml"))` succeeds and `load_effective_osd_config_with_paths` respects `explicit > user > system > default`.
+  - `osd_num_lock_presentation_at_narrow_width`: in `components/osd/src/ui.rs`, verifies `present_osd_event(&OsdEvent::NumLock { active: true }, MIN_OSD_WIDTH_PX)` and `active: false` produce `"Num Lock"`, `"ON"`/`"OFF"`, `"input-keyboard-symbolic"`, `progress_fraction: None`, and `muted_or_alert == active`.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo clippy --no-default-features --features rust-ui --all-targets -- -D warnings && cargo clippy --all-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo test --no-default-features --features rust-ui && cargo test --all-features) && test -f components/osd/systemd/tycho-osd.service && test -f components/osd/config/osd.toml && grep -qE 'WantedBy=tycho-session\.target' components/osd/systemd/tycho-osd.service && grep -qE 'pub struct ModifierLockTracker' components/osd/src/lib.rs && grep -qE 'pub fn load_effective_osd_config_with_paths' components/osd/src/lib.rs && grep -qE 'fn modifier_lock_tracker_emits_caps_and_num_lock_and_config_autoload' components/osd/src/lib.rs && grep -qE 'fn osd_num_lock_presentation_at_narrow_width' components/osd/src/ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AU: Fix `osd` Pure-Rust `rust_ui` 0 Hz Idle Wait, Lowercase 5x7 Glyphs & Symbolic Icon Rendering (`BUG-0178`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AU: Replace 40 Hz `rx.recv_timeout(25ms)` polling in `components/osd/src/rust_ui.rs` with `poll(2)` + wakeup pair, add lowercase 5x7 glyphs and symbolic vector icons to `render_osd_pill_argb8888`, and update `components/osd/README.md` (`BUG-0178`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/osd/Cargo.toml
+  - components/osd/Cargo.lock
+  - components/osd/src/rust_ui.rs
+  - components/osd/README.md
+READ_ONLY_REFS:
+  - components/osd/src/lib.rs:60-180 (OsdEvent, OsdDisplayState)
+  - components/osd/src/ui.rs:205-380 (OsdPresentation, present_osd_event)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/osd/src/{lib,ui,main}.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'NumLock' components/osd/src/lib.rs && test -f components/osd/systemd/tycho-osd.service
+
+[MUTATION_SPEC]
+Goal: The pure-Rust `sctk` + `tiny-skia` OSD backend sleeps at 0 Hz when hidden, wakes immediately on Wayland or OSD events and exact auto-hide deadlines, and renders crisp lowercase/mixed-case 5x7 text plus symbolic vector icons matching `presentation.icon_name`.
+
+Contract & Behavior:
+  1. `components/osd/Cargo.toml` & `components/osd/Cargo.lock`:
+     - Add optional `libc = { version = "0.2", optional = true }` (already cached in `Cargo.lock`) and include `"dep:libc"` in the `rust-ui` feature list.
+  2. `components/osd/src/rust_ui.rs` (`BUG-0178`):
+     - **Event-driven 0 Hz idle wait:**
+       - Add pure helper `pub(crate) fn compute_poll_timeout_ms(hide_deadline_ms: Option<u64>, now_ms: u64) -> i32` returning `-1` when `hide_deadline_ms` is `None`, `0` when `now_ms >= deadline`, and `(deadline - now_ms).min(i32::MAX as u64) as i32` otherwise.
+       - Replace the `rx.recv_timeout(Duration::from_millis(25))` 40 Hz polling loop in `run_rust_ui_osd_daemon` with a non-blocking wakeup `std::os::unix::net::UnixStream::pair()` (`wake_rx`, `wake_tx`): every producer (`OsdSocketServer::spawn_reader`, compositor IPC thread, `--stdin` thread) sends on `tx` and writes a wake byte (`b"w"`) to a cloned `wake_tx`. The main loop flushes the Wayland queue, calls `event_queue.prepare_read()`, and blocks in `libc::poll` over `[wayland_fd, wake_rx_fd]` with timeout `compute_poll_timeout_ms(display_state.hide_deadline_ms(), now_ms)` (handling `EINTR` safely). On `POLLIN` on `wayland_fd`, reads and dispatches Wayland events (otherwise drops the read guard); on `POLLIN` on `wake_rx_fd`, drains wake bytes and coalesces `rx.try_recv()` to the latest `OsdEvent`; then presents the latest event or ticks `display_state.tick_expire(now_ms)` to unmap.
+     - **Lowercase 5x7 bitmap glyphs:**
+       - Remove `ch.to_ascii_uppercase()` from `glyph_5x7(ch: char)` and provide distinct, legible 5x7 bitmaps for all lowercase ASCII letters `'a'..='z'` alongside uppercase `'A'..='Z'`, digits, and punctuation (ensuring lowercase `'p'` lights column 0 [bit 4] and lowercase `'e'` lights column 4 [bit 0] so `"play-pause"` keeps exact bounding-box geometry, and lowercase letters produce distinct bitmaps from uppercase).
+     - **Symbolic vector icons from `presentation.icon_name`:**
+       - Add `fn draw_symbolic_icon(pixmap: &mut Pixmap, icon_name: &str, x: u32, y: u32, size: u32, rgb: (u8, u8, u8))` drawing crisp `tiny-skia` symbolic icons for all `present_osd_event` icon categories: speaker muted (`audio-volume-muted*`), speaker low/medium/high (`audio-volume-*`), microphone active/muted (`*microphone*`), brightness sun (`display-brightness*`), media playback (`media-playback-*`), keyboard (`input-keyboard*`), power profiles (`power-profile-performance*`, `power-profile-power-saver*`, `power-profile-balanced*`), and a clean default glyph fallback.
+       - Render the `14x14` icon at `x = PAD_X` vertically aligned with the title row (using `title_rgb`, or `value_rgb` on alert), with `6px` spacing before `title_start_x = PAD_X + 20`. Reserve the `20px` icon column in `needed_2x`, `usable_w`, and `title_max_x` so narrow `240x64` pills with `"Media"` + `"play-pause"` (scale 2) and long text (scale 1) render with zero overlap and zero clipping outside padding.
+  3. `components/osd/README.md`:
+     - Document `systemd/tycho-osd.service`, `config/osd.toml` (`/etc/tycho/osd.toml`), `NumLock` support, event-driven zero-idle wakeups in both backends, and lowercase + icon rendering in `rust-ui`.
+
+Must still work:
+  - Existing `osd_rust_ui_renders_narrow_long_text_alert_and_benchmark`, `osd_rust_ui_media_play_pause_and_long_value_bounds`, and builds/tests across default `gtk4-ui`, `--no-default-features`, `--features rust-ui`, and `--all-features`.
+
+Drops: none
+
+Tests:
+  - `osd_rust_ui_poll_timeout_lowercase_glyphs_and_symbolic_icons`: verifies `compute_poll_timeout_ms(None, 500) == -1`, `compute_poll_timeout_ms(Some(500), 500) == 0`, `compute_poll_timeout_ms(Some(2000), 500) == 1500`; verifies rendering `"Volume"` vs `"VOLUME"` produces distinct pixel buffers (proving lowercase glyphs differ from uppercase); verifies distinct `icon_name` values (`audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `display-brightness-symbolic`, `input-keyboard-symbolic`, `power-profile-performance-symbolic`) render non-empty, pairwise-distinct icon pixels inside `x in [PAD_X .. PAD_X + 14]` at `240x64` without overlapping title or value pixels.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/osd && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo clippy --no-default-features --features rust-ui --all-targets -- -D warnings && cargo clippy --all-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features && cargo test --no-default-features --features rust-ui && cargo test --all-features) && grep -qE 'fn compute_poll_timeout_ms' components/osd/src/rust_ui.rs && grep -qE 'fn draw_symbolic_icon' components/osd/src/rust_ui.rs && grep -qE 'fn osd_rust_ui_poll_timeout_lowercase_glyphs_and_symbolic_icons' components/osd/src/rust_ui.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AV: Harden `power-session` Core (`tycho-lock` Default, Config Auto-Load, OSD Socket Sender & Privileged `platform_profile` Helper) (`BUG-0179`, `BUG-0180`)
+
+* **Recommended Command:** `/goal`
+
+```text
+[STEP_ID]
+STEP 5AV: Switch `power-session` default `lock_command` to `["tycho-lock"]`, add `requires_confirmation`, `/etc/tycho/power-session.toml` auto-load, hardened `send_osd_envelope`, and privileged `tycho-power-profile-helper` + Polkit policy with `PermissionDenied` fallback (`BUG-0179`, `BUG-0180`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/power-session/Cargo.toml
+  - components/power-session/Cargo.lock
+  - components/power-session/src/lib.rs
+  - components/power-session/src/actions.rs
+  - components/power-session/src/bin/tycho-power-profile-helper.rs (NEW)
+  - components/power-session/polkit/org.tycho.power-profile.policy (NEW)
+  - components/power-session/config/power-session.toml (NEW)
+READ_ONLY_REFS:
+  - components/network/polkit/org.tycho.network.policy:1-19
+  - components/osd/src/ui.rs:380-394 (default_osd_socket_path)
+  - components/osd/src/lib.rs:494-511 (send_osd_envelope)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/power-session/src/{ui,main}.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+true
+
+[MUTATION_SPEC]
+Goal: `power-session` defaults to `tycho-lock`, supports declarative `/etc/tycho/power-session.toml` config auto-load, exposes hardened `tycho-osd.sock` transmission and destructive-action classification, and switches Linux ACPI `platform_profile` cleanly via a locked-down Polkit helper when unprivileged sysfs writes fail with `PermissionDenied`.
+
+Contract & Behavior:
+  1. `components/power-session/Cargo.toml` & `components/power-session/Cargo.lock`:
+     - Register `[[bin]] name = "tycho-power-profile-helper" path = "src/bin/tycho-power-profile-helper.rs"` alongside existing `tycho-power-session` (zero new external crate dependencies).
+  2. `components/power-session/src/lib.rs`:
+     - Change `PowerSessionConfig::default().lock_command` from `vec!["swaylock", "-f"]` to `vec!["tycho-lock".to_owned()]` (`BUG-0179`), updating the existing default-config unit test accordingly.
+     - Add defaulted fields to `PowerSessionConfig`:
+       - `pub confirm_destructive_actions: bool` (default `true`)
+       - `pub osd_socket_path: Option<PathBuf>` (default `None`)
+       - `pub platform_profile_helper_command: String` (default `"/usr/libexec/tycho-power-profile-helper".to_owned()`)
+     - Add `pub const DEFAULT_SYSTEM_CONFIG_PATH: &str = "/etc/tycho/power-session.toml";`, `pub fn load_effective_power_config_with_paths(explicit: Option<&Path>, user_path: Option<&Path>, system_path: &Path) -> Result<PowerSessionConfig, PowerError>`, and `pub fn load_effective_power_config(explicit: Option<&Path>) -> Result<PowerSessionConfig, PowerError>` with precedence `explicit > user (${XDG_CONFIG_HOME:-$HOME/.config}/tycho/power-session.toml) > system (/etc/tycho/power-session.toml) > PowerSessionConfig::default()`.
+     - Add `pub fn default_osd_socket_path() -> PathBuf` (`$XDG_RUNTIME_DIR/tycho-osd.sock`, fallback `$TMPDIR/tycho-osd-<uid_or_pid>.sock`, matching `tycho-osd`).
+     - Add `pub fn send_osd_envelope(socket_path: &Path, envelope: &OsdEnvelope) -> Result<(), PowerError>`: verify `fs::symlink_metadata(socket_path)?.file_type().is_socket()` (returning `PowerError::NotASocket` for non-sockets/symlinks), connect with a `500 ms` write timeout, write `serde_json::to_string(envelope)` + `\n`, and flush.
+  3. `components/power-session/src/actions.rs`:
+     - Add `pub const fn requires_confirmation(self) -> bool` on `PowerAction` returning `true` for `Suspend`, `Reboot`, and `Shutdown`, and `false` for `Lock`, `Logout`, and `FullPowerMenu`.
+     - Update `PowerDispatcher::set_power_profile_sysfs`: attempt `self.runner.write_file(&self.config.platform_profile_sysfs_path, &payload)` first; if that returns `Err(PowerError::Io(ref err))` with `err.kind() == ErrorKind::PermissionDenied`, fall back to `self.runner.run_output("pkexec", &[&self.config.platform_profile_helper_command, profile.as_id()])` (propagating all other errors unchanged).
+  4. `components/power-session/src/bin/tycho-power-profile-helper.rs` (NEW):
+     - Minimal privileged Rust binary accepting strictly one CLI argument `<performance|balanced|power-saver>` (or `-h`/`--help`), validating via `PowerProfile::from_str`, rejecting extra arguments or arbitrary paths, and calling pure testable `fn apply_platform_profile_at(profile: PowerProfile, profile_path: &Path, choices_path: &Path) -> Result<(), String>` against hardcoded `/sys/firmware/acpi/platform_profile` and `/sys/firmware/acpi/platform_profile_choices` (validating against choices when readable, writing `format!("{}\n", profile.as_sysfs_name())`).
+  5. `components/power-session/polkit/org.tycho.power-profile.policy` (NEW) & `components/power-session/config/power-session.toml` (NEW):
+     - Polkit policy defining action `org.tycho.power-profile.set` with `vendor_url = https://example.com/project-tycho`, `<allow_any>no</allow_any>`, `<allow_inactive>no</allow_inactive>`, `<allow_active>yes</allow_active>`, and `<annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/tycho-power-profile-helper</annotate>`.
+     - `config/power-session.toml`: default `/etc/tycho/power-session.toml` with `lock_command = ["tycho-lock"]`, `confirm_destructive_actions = true`, `platform_profile_helper_command = "/usr/libexec/tycho-power-profile-helper"`, and all documented defaults parseable by `PowerSessionConfig::from_toml_str`.
+
+Must still work:
+  - Existing `PowerDispatcher::execute_action`, `handle_key`, `get_power_profile`, `set_power_profile`, `cycle_power_profile`, `ToggleGuard` tests, `DryRunActionRunner`, and `--no-default-features` headless compilation.
+
+Drops:
+  - Default `PowerSessionConfig::lock_command` changes from `["swaylock", "-f"]` to `["tycho-lock"]` (intentional per `BUG-0179` so default screen lock uses `flock` dedup and `lock-idle.conf`; user-overridable via `power-session.toml`).
+
+Tests:
+  - `power_config_autoload_osd_socket_send_and_tycho_lock_default`: in `components/power-session/src/lib.rs`, verifies default `lock_command == vec!["tycho-lock"]`, `PowerSessionConfig::from_toml_str(include_str!("../config/power-session.toml"))` succeeds, `load_effective_power_config_with_paths` follows `explicit > user > system > default`, and `send_osd_envelope` delivers a v1 `OsdEnvelope` line to a temp `UnixListener` while rejecting a regular file with `PowerError::NotASocket`.
+  - `power_profile_sysfs_permission_denied_falls_back_to_pkexec_helper`: in `components/power-session/src/actions.rs`, verifies `requires_confirmation` across all 6 `PowerAction` variants, direct sysfs write succeeds without `pkexec`, and `PermissionDenied` on `write_file` invokes `pkexec /usr/libexec/tycho-power-profile-helper power-saver`.
+  - `power_profile_helper_validates_profile_and_writes_sysfs_token`: in `components/power-session/src/bin/tycho-power-profile-helper.rs`, tests `apply_platform_profile_at` writing `"low-power\n"` for `PowerProfile::PowerSaver`, rejecting an unsupported choice, and verifying argument validation rejects extra args/unknown tokens.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/power-session && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && test -f components/power-session/polkit/org.tycho.power-profile.policy && test -f components/power-session/config/power-session.toml && grep -qE 'org\.tycho\.power-profile\.set' components/power-session/polkit/org.tycho.power-profile.policy && grep -qE 'pub fn load_effective_power_config_with_paths' components/power-session/src/lib.rs && grep -qE 'pub fn send_osd_envelope' components/power-session/src/lib.rs && grep -qE 'pub const fn requires_confirmation' components/power-session/src/actions.rs && grep -qE 'fn power_config_autoload_osd_socket_send_and_tycho_lock_default' components/power-session/src/lib.rs && grep -qE 'fn power_profile_sysfs_permission_denied_falls_back_to_pkexec_helper' components/power-session/src/actions.rs && grep -qE 'fn power_profile_helper_validates_profile_and_writes_sysfs_token' components/power-session/src/bin/tycho-power-profile-helper.rs
+
+[HALT_INVARIANT]
+Halt immediately after POST_GATE exits 0 and report verification status.
+```
+
+---
+
+### STEP 5AW: Wire `power-session` Destructive Confirmation, Active Key Navigation, Live `tycho-osd.sock` Delivery & Config Auto-Load (`BUG-0179`, `BUG-0180`, `TASK-0170`)
+
+* **Recommended Command:** `/boost`
+
+```text
+[STEP_ID]
+STEP 5AW: Add in-popup destructive confirmation (`suspend`/`reboot`/`shutdown`) and active `key_controller` wrap navigation to `power-session` UI, wire live `--key`/`--profile` best-effort delivery to `tycho-osd.sock` and default config auto-load in `main.rs`, and update `components/power-session/README.md` (`BUG-0179`, `BUG-0180`, completes `TASK-0170`).
+
+[SCOPE_LOCK]
+ALLOWED_FILES:
+  - components/power-session/src/ui.rs
+  - components/power-session/src/main.rs
+  - components/power-session/README.md
+READ_ONLY_REFS:
+  - components/power-session/src/lib.rs:100-200 (PowerSessionConfig, load_effective_power_config, default_osd_socket_path, send_osd_envelope)
+  - components/power-session/src/actions.rs:25-135 (PowerAction, requires_confirmation)
+FORBIDDEN_SCOPE:
+  - Any file not listed in ALLOWED_FILES. Do not modify `components/power-session/Cargo.toml`, `src/lib.rs`, `src/actions.rs`, `.tracker/*`, `STEPPED_IMPLEMENTATION_PLAN.md`, `docs/DE_ARCHITECTURE.md`, `.orrery/*`, or `.phased/*`.
+
+[PRE_GATE]
+grep -qE 'pub fn load_effective_power_config' components/power-session/src/lib.rs && grep -qE 'pub fn send_osd_envelope' components/power-session/src/lib.rs && grep -qE 'pub const fn requires_confirmation' components/power-session/src/actions.rs
+
+[MUTATION_SPEC]
+Goal: Clicking `Suspend`, `Reboot`, or `Shut Down` in `tycho-power-session --menu` requires explicit in-popup confirmation before executing, keyboard arrow/Enter/Escape navigation works deterministically with zero dead `MenuDisposition` arms, hardware `--key` and `--profile set|cycle` invocations transmit live `OsdEnvelope`s to `tycho-osd.sock` (degrading cleanly when `tycho-osd` is absent), and `tycho-power-session` auto-loads `/etc/tycho/power-session.toml`.
+
+Contract & Behavior:
+  1. `components/power-session/src/ui.rs` (`BUG-0179`, `BUG-0180`):
+     - Add pure, toolkit-independent confirmation & focus-navigation helpers:
+       - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum MenuViewState { List, Confirm(PowerAction) }`
+       - `#[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum MenuActivationResult { Execute(PowerAction), PromptConfirm(PowerAction) }`
+       - `pub const fn decide_menu_activation(action: PowerAction, confirm_destructive: bool) -> MenuActivationResult` (returns `PromptConfirm(action)` when `confirm_destructive && action.requires_confirmation()`, else `Execute(action)`).
+       - `pub fn confirmation_prompt_text(action: PowerAction) -> String` returning `format!("Confirm {}?", action.descriptor().label)` (e.g., `"Confirm Suspend?"`, `"Confirm Reboot?"`, `"Confirm Shut Down?"`).
+       - `pub fn step_focus_index(current: Option<usize>, len: usize, delta: isize) -> Option<usize>` performing wrapping cyclic stepping over `0..len` (returns `None` when `len == 0`).
+     - In `run_power_menu` (`#[cfg(feature = "gtk4-ui")]`):
+       - Add a zero-animation in-popup confirmation box (`confirm_box`, initially hidden, width-constrained within `MIN_MENU_WIDTH_PX = 230px`) with a wrapped prompt label (`confirmation_prompt_text`), a `"Cancel"` button (default-focused on enter; returns to `List` view without executing), and a `"Confirm"` button (`.danger`; records `selected_action = Some(action)` and closes the popup so `run_deferred_menu_action` runs post-dismissal).
+       - On action button click, evaluate `decide_menu_activation(action, config.confirm_destructive_actions)`: `Execute` sets `selected_action` and closes `window`; `PromptConfirm` hides the action list, populates and shows `confirm_box`, updates `view_state` to `MenuViewState::Confirm(action)`, and focuses `"Cancel"`.
+       - Wire EVERY `MenuDisposition` arm in `key_controller.connect_key_pressed` (eliminating dead arms):
+         - `MenuDisposition::Close`: if `MenuViewState::Confirm(_)`, cancel back to `List` view (focusing the action list) and return `Propagation::Stop`; if `MenuViewState::List`, close `window` and return `Propagation::Stop`.
+         - `MenuDisposition::NavigateNext` / `MenuDisposition::NavigatePrev`: step focus across the active view's buttons (`list_buttons` in `List`, `[cancel_btn, confirm_btn]` in `Confirm`) using `step_focus_index`, call `grab_focus()`, and return `Propagation::Stop`.
+         - `MenuDisposition::ActivateFocused`: call `emit_clicked()` on the currently focused button in the active view and return `Propagation::Stop`.
+         - `MenuDisposition::Ignore`: return `Propagation::Proceed`.
+  2. `components/power-session/src/main.rs` (`BUG-0179`, `BUG-0180`, `TASK-0170`):
+     - Replace `PowerSessionConfig::default()` fallback with `load_effective_power_config(opts.config.as_deref())`.
+     - Add optional `--osd-socket <PATH>` CLI flag (documented in `print_usage()`), resolving the effective OSD socket as `--osd-socket` > `config.osd_socket_path` > `default_osd_socket_path()`.
+     - Add `fn deliver_osd_event_best_effort(envelope: &OsdEnvelope, osd_socket: &Path, dry_run: bool)`: when `dry_run` is `true`, print `[dry-run] osd -> <path>` to stderr without connecting; when `dry_run` is `false`, call `send_osd_envelope(osd_socket, envelope)` and on error log a concise warning to stderr without failing the process exit code.
+     - Invoke `deliver_osd_event_best_effort` on `CliMode::Key` whenever `dispatcher.handle_key` returns `Ok(Some(event))` (preserving stdout JSON output) and on `CliMode::Profile(ProfileCommand::Set(_) | ProfileCommand::Cycle)` with `OsdEvent::PowerProfile { profile: status.profile }.into_envelope()` (preserving stdout `PowerProfileStatus` JSON output).
+  3. `components/power-session/README.md`:
+     - Update default `lock_command = ["tycho-lock"]`, document in-popup destructive confirmation, `/etc/tycho/power-session.toml` auto-load, `--osd-socket` live `tycho-osd.sock` delivery, and `tycho-power-profile-helper` + Polkit policy.
+
+Must still work:
+  - Existing `parse_cli_modes_and_options`, `menu_layout_and_key_disposition_tests`, `--action` non-interactive CLI/lid-close dispatch, `--key` stdout JSON contract, `--profile` stdout JSON contract, `--dry-run` non-mutating behavior, and `--no-default-features` compilation.
+
+Drops: none
+
+Tests:
+  - `menu_confirmation_flow_and_wrap_focus_navigation`: in `components/power-session/src/ui.rs`, verifies `decide_menu_activation` prompts for `Suspend`/`Reboot`/`Shutdown` when `confirm_destructive == true`, executes immediately for `Lock`/`Logout`/`FullPowerMenu` or when `confirm_destructive == false`, checks `confirmation_prompt_text` for `Suspend`/`Reboot`/`Shutdown`, and verifies `step_focus_index` wraps cleanly across `0..len` forward and backward (and returns `None` for `len == 0`).
+  - `cli_key_and_profile_deliver_osd_envelope_to_socket_and_degrade_when_missing`: in `components/power-session/src/main.rs`, verifies `--osd-socket` CLI parsing, binds a temp `UnixListener` to verify `CliMode::Key` (`volume-up`) and `CliMode::Profile(Cycle)` transmit valid v1 `OsdEnvelope` JSON lines over the socket, verifies a missing socket path degrades without error, and verifies `dry_run = true` does not connect.
+
+[POST_GATE]
+rktb --path . audit --strict && (cd components/power-session && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --no-default-features --all-targets -- -D warnings && cargo test --workspace && cargo test --no-default-features) && grep -qE 'pub const fn decide_menu_activation' components/power-session/src/ui.rs && grep -qE 'pub fn step_focus_index' components/power-session/src/ui.rs && grep -qE 'fn menu_confirmation_flow_and_wrap_focus_navigation' components/power-session/src/ui.rs && grep -qE 'fn deliver_osd_event_best_effort' components/power-session/src/main.rs && grep -qE 'fn cli_key_and_profile_deliver_osd_envelope_to_socket_and_degrade_when_missing' components/power-session/src/main.rs
 
 [HALT_INVARIANT]
 Halt immediately after POST_GATE exits 0 and report verification status.
