@@ -48,4 +48,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0214"
 title = "bar: multi-monitor tycho-bar quits entire main_loop if Wayland closes one output before GDK items-changed"
-status = "pending"
+status = "complete"

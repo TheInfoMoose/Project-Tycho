@@ -41,14 +41,9 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0178"
 title = "osd: Missing main_loop.quit(), 40 Hz idle polling in both backends, and rust-ui uppercase-only/no-icon rendering"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "TASK-0143"
 title = "osd: unify next_reconnect_backoff_ms with production IPC loop and test valid-frame backoff reset"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0170"
-title = "osd: Add systemd/tycho-osd.service and wire live volume/brightness/media/power-profile/NumLock event sources"
 status = "pending"

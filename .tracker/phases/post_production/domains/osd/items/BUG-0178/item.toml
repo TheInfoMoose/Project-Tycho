@@ -2,11 +2,11 @@
 id = "BUG-0178"
 type = "bug"
 title = "osd: Missing main_loop.quit(), 40 Hz idle polling in both backends, and rust-ui uppercase-only/no-icon rendering"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "osd"
 created_at = "2026-12-09T22:05:35Z"
-updated_at = "2026-12-09T22:05:35Z"
+updated_at = "2026-12-11T13:43:02Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "30d9033"
+summary = "Fixed osd GTK 4 main_loop.quit(), 0 Hz idle waits in gtk4-ui and rust-ui, and lowercase glyphs + symbolic icons in STEP 5AT/5AU (Phase 5F)"

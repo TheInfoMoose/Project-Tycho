@@ -37,9 +37,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0177"
 title = "notifications: Missing connect_destroy, replaces_id history dupes, image-data/image-path ignored, no history UI, and 4 Hz idle polling"
-status = "pending"
-
-[[external_tasks]]
-external_id = "TASK-0169"
-title = "notifications: Add systemd/tycho-notifications.service and org.freedesktop.Notifications D-Bus activation file"
-status = "pending"
+status = "complete"

@@ -18,3 +18,24 @@ title = "notifications, osd, launcher: fallback socket paths when XDG_RUNTIME_DI
 status = "pending"
 severity = "low"
 created_at = "2026-12-09T02:01:09Z"
+
+[[items.bugs]]
+id = "BUG-0221"
+title = "notifications: missing absolute image-path falls through to ThemeName blocking app_icon fallback and file://localhost/ URIs"
+status = "pending"
+severity = "medium"
+created_at = "2026-12-11T13:42:25Z"
+
+[[items.bugs]]
+id = "BUG-0222"
+title = "notifications: history drawer fixed 480px default height defeats natural shrinking and overlaps top-right popups"
+status = "pending"
+severity = "low"
+created_at = "2026-12-11T13:42:26Z"
+
+[[items.bugs]]
+id = "BUG-0223"
+title = "notifications: parse_image_data_hint allocates full data_arr before validating required_len and rowstride"
+status = "pending"
+severity = "low"
+created_at = "2026-12-11T13:42:27Z"

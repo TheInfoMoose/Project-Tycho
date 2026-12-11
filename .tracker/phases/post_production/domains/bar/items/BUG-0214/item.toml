@@ -2,11 +2,11 @@
 id = "BUG-0214"
 type = "bug"
 title = "bar: multi-monitor tycho-bar quits entire main_loop if Wayland closes one output before GDK items-changed"
-status = "pending"
+status = "closed"
 severity = "medium"
 scope_ref = "bar"
 created_at = "2026-12-10T19:01:58Z"
-updated_at = "2026-12-10T19:18:22Z"
+updated_at = "2026-12-11T13:42:58Z"
 
 [effort]
 logged_time_minutes = 0
@@ -14,4 +14,8 @@ iteration_count = 1
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "53a5d05"
+summary = "Fixed multi-monitor bar close race in STEP 5AQ (Phase 5F)"

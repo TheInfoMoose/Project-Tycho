@@ -46,4 +46,4 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0215"
 title = "launcher: Spotlight frecency key mismatch for Desktop Action items (<app_id>::<action_id> lookup vs action.name write)"
-status = "pending"
+status = "complete"

@@ -50,9 +50,9 @@ status = "complete"
 [[external_tasks]]
 external_id = "BUG-0179"
 title = "power-session: Default lock_command bypasses tycho-lock, destructive actions lack confirmation, and --key does not send to tycho-osd.sock"
-status = "pending"
+status = "complete"
 
 [[external_tasks]]
 external_id = "BUG-0180"
 title = "power-session: Unprivileged sysfs platform_profile writes, no default config auto-load, and dead key_controller match arms"
-status = "pending"
+status = "complete"

@@ -1,0 +1,17 @@
+[item]
+id = "BUG-0222"
+type = "bug"
+title = "notifications: history drawer fixed 480px default height defeats natural shrinking and overlaps top-right popups"
+status = "pending"
+severity = "low"
+scope_ref = "notifications"
+created_at = "2026-12-11T13:42:26Z"
+updated_at = "2026-12-11T13:42:42Z"
+
+[effort]
+logged_time_minutes = 0
+iteration_count = 1
+
+[history]
+recurrence_count = 0
+previous_fixes = []
