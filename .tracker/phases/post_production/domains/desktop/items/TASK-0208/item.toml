@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0208"
 type = "task"
 title = "Update power-session core: default tycho-lock, requires_confirmation/confirm_destructive_actions, /etc/tycho/power-session.toml auto-load, send_osd_envelope + default_osd_socket_path, and privileged tycho-power-profile-helper + Polkit policy with PermissionDenied fallback (BUG-0179, BUG-0180)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-11T12:08:00Z"
-updated_at = "2026-12-11T12:08:00Z"
+updated_at = "2026-12-11T12:36:58Z"
 source_ref = "STEP 5AV"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 2
 iteration_count = 1
+last_timer_session = "TASK-0208@2026-12-11T12:34:05Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "ff24228"
+summary = "STEP 5AV: Harden `power-session` Core (`tycho-lock` Default, Config Auto-Load, OSD Socket Sender & Privileged `platform_profile` Helper) (`BUG-0179`, `BUG-0180`) (phased check PASS)"
