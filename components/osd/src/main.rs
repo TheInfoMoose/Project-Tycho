@@ -7,8 +7,8 @@ use tycho_osd::ui::{
     default_osd_socket_path, format_osd_dry_run_summary, present_osd_event, run_osd_daemon,
 };
 use tycho_osd::{
-    parse_osd_envelope_line, send_osd_envelope, OsdConfig, OsdError, OsdEvent, IPC_SOCKET_ENV,
-    MIN_OSD_WIDTH_PX,
+    load_effective_osd_config, parse_osd_envelope_line, send_osd_envelope, OsdError, OsdEvent,
+    IPC_SOCKET_ENV, MIN_OSD_WIDTH_PX,
 };
 
 const USAGE: &str = "\
@@ -178,14 +178,7 @@ fn run() -> Result<(), OsdError> {
         return Ok(());
     }
 
-    let config = match args.config_path {
-        Some(path) => OsdConfig::load_from_path(&path)?,
-        None => {
-            let cfg = OsdConfig::default();
-            cfg.validate()?;
-            cfg
-        }
-    };
+    let config = load_effective_osd_config(args.config_path.as_deref())?;
 
     let osd_socket = args
         .socket_path

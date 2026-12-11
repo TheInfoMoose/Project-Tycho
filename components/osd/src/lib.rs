@@ -1,6 +1,7 @@
 pub mod rust_ui;
 pub mod ui;
 
+use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -35,6 +36,9 @@ pub const DEFAULT_HIDE_TIMEOUT_MS: u64 = 1500;
 /// Minimum permitted auto-hide timeout in milliseconds.
 pub const MIN_HIDE_TIMEOUT_MS: u64 = 250;
 
+/// Default system-wide configuration file path for `tycho-osd`.
+pub const DEFAULT_SYSTEM_CONFIG_PATH: &str = "/etc/tycho/osd.toml";
+
 const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Errors produced by `tycho-osd` operations.
@@ -67,6 +71,7 @@ pub enum OsdEvent {
     Brightness { brightness_pct: u16 },
     Media { action: String },
     CapsLock { active: bool },
+    NumLock { active: bool },
     PowerProfile { profile: String },
 }
 
@@ -114,7 +119,11 @@ pub fn parse_osd_envelope_line(line: &str) -> Result<OsdEnvelope, OsdError> {
 
 #[derive(Debug, Deserialize)]
 enum CompositorEventWire {
-    ModifiersChanged { caps_lock: bool },
+    ModifiersChanged {
+        caps_lock: bool,
+        #[serde(default)]
+        num_lock: bool,
+    },
 }
 
 /// Tracks `tycho-compositor` `IpcEvent::ModifiersChanged` events and emits Caps Lock OSD
@@ -162,7 +171,7 @@ impl CapsLockTracker {
         }
 
         let parsed: CompositorEventWire = serde_json::from_str(trimmed).ok()?;
-        let CompositorEventWire::ModifiersChanged { caps_lock } = parsed;
+        let CompositorEventWire::ModifiersChanged { caps_lock, .. } = parsed;
 
         if caps_lock == self.last_caps_lock {
             return None;
@@ -170,6 +179,80 @@ impl CapsLockTracker {
 
         self.last_caps_lock = caps_lock;
         Some(OsdEnvelope::new(OsdEvent::CapsLock { active: caps_lock }))
+    }
+}
+
+/// Tracks `tycho-compositor` `IpcEvent::ModifiersChanged` events and emits Caps Lock and
+/// Num Lock OSD envelopes strictly on state transitions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ModifierLockTracker {
+    caps_lock: bool,
+    num_lock: bool,
+}
+
+impl ModifierLockTracker {
+    /// Creates a tracker with initial `caps_lock = false` and `num_lock = false`.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            caps_lock: false,
+            num_lock: false,
+        }
+    }
+
+    /// Creates a tracker seeded with known initial `caps_lock` and `num_lock` states.
+    #[must_use]
+    pub const fn with_initial(caps_lock: bool, num_lock: bool) -> Self {
+        Self {
+            caps_lock,
+            num_lock,
+        }
+    }
+
+    /// Returns the last observed `caps_lock` state.
+    #[must_use]
+    pub const fn caps_lock(&self) -> bool {
+        self.caps_lock
+    }
+
+    /// Returns the last observed `num_lock` state.
+    #[must_use]
+    pub const fn num_lock(&self) -> bool {
+        self.num_lock
+    }
+
+    /// Consumes a single JSON line from `tycho-compositor` IPC `SubscribeEvents`.
+    ///
+    /// Returns `CapsLock` and/or `NumLock` envelopes strictly on state transitions,
+    /// ignoring unchanged states, unrelated IPC events, and oversized/malformed lines.
+    pub fn handle_compositor_event_line(&mut self, line: &str) -> Vec<OsdEnvelope> {
+        if line.len() > MAX_OSD_LINE_BYTES {
+            return Vec::new();
+        }
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+
+        let Ok(parsed) = serde_json::from_str::<CompositorEventWire>(trimmed) else {
+            return Vec::new();
+        };
+        let CompositorEventWire::ModifiersChanged {
+            caps_lock,
+            num_lock,
+        } = parsed;
+
+        let mut envelopes = Vec::new();
+        if caps_lock != self.caps_lock {
+            self.caps_lock = caps_lock;
+            envelopes.push(OsdEnvelope::new(OsdEvent::CapsLock { active: caps_lock }));
+        }
+        if num_lock != self.num_lock {
+            self.num_lock = num_lock;
+            envelopes.push(OsdEnvelope::new(OsdEvent::NumLock { active: num_lock }));
+        }
+        envelopes
     }
 }
 
@@ -232,6 +315,61 @@ impl OsdConfig {
         }
         Ok(())
     }
+}
+
+fn default_user_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|val| !val.is_empty()) {
+        return Some(PathBuf::from(xdg).join("tycho").join("osd.toml"));
+    }
+    env::var_os("HOME")
+        .filter(|val| !val.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("tycho")
+                .join("osd.toml")
+        })
+}
+
+/// Loads effective [`OsdConfig`] with deterministic path precedence:
+/// `explicit > user_path > system_path > OsdConfig::default()`.
+pub fn load_effective_osd_config_with_paths(
+    explicit: Option<&Path>,
+    user_path: Option<&Path>,
+    system_path: &Path,
+) -> Result<OsdConfig, OsdError> {
+    if let Some(path) = explicit {
+        return OsdConfig::load_from_path(path);
+    }
+
+    if let Some(path) = user_path {
+        match OsdConfig::load_from_path(path) {
+            Ok(cfg) => return Ok(cfg),
+            Err(OsdError::Io(err)) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    match OsdConfig::load_from_path(system_path) {
+        Ok(cfg) => Ok(cfg),
+        Err(OsdError::Io(err)) if err.kind() == ErrorKind::NotFound => {
+            let cfg = OsdConfig::default();
+            cfg.validate()?;
+            Ok(cfg)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Loads effective [`OsdConfig`] using standard paths:
+/// `explicit > ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/osd.toml > /etc/tycho/osd.toml > OsdConfig::default()`.
+pub fn load_effective_osd_config(explicit: Option<&Path>) -> Result<OsdConfig, OsdError> {
+    let user_path = default_user_config_path();
+    load_effective_osd_config_with_paths(
+        explicit,
+        user_path.as_deref(),
+        Path::new(DEFAULT_SYSTEM_CONFIG_PATH),
+    )
 }
 
 /// Deterministic auto-hide state machine for the active transient OSD event.
@@ -652,5 +790,147 @@ mod tests {
 
         let bad_width = OsdConfig::from_toml_str("width_px = 180");
         assert!(matches!(bad_width, Err(OsdError::Validation(_))));
+    }
+
+    #[test]
+    fn modifier_lock_tracker_emits_caps_and_num_lock_and_config_autoload() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        // 1. NumLock wire envelope decoding.
+        let num_on =
+            parse_osd_envelope_line(r#"{"version":1,"event":{"kind":"num_lock","active":true}}"#)
+                .expect("num_lock envelope must decode");
+        assert_eq!(num_on, OsdEnvelope::new(OsdEvent::NumLock { active: true }));
+
+        let num_off =
+            parse_osd_envelope_line(r#"{"version":1,"event":{"kind":"num_lock","active":false}}"#)
+                .expect("num_lock off envelope must decode");
+        assert_eq!(
+            num_off,
+            OsdEnvelope::new(OsdEvent::NumLock { active: false })
+        );
+
+        // 2. ModifierLockTracker transitions, simultaneous flips, dedup, and malformed/unrelated lines.
+        let mut tracker = ModifierLockTracker::new();
+        assert!(!tracker.caps_lock());
+        assert!(!tracker.num_lock());
+
+        assert!(tracker
+            .handle_compositor_event_line(r#"{"WorkspaceChanged":{"active":2}}"#)
+            .is_empty());
+        assert!(tracker
+            .handle_compositor_event_line("not-json-at-all")
+            .is_empty());
+        assert!(tracker
+            .handle_compositor_event_line(&"x".repeat(MAX_OSD_LINE_BYTES + 1))
+            .is_empty());
+        assert!(tracker
+            .handle_compositor_event_line(
+                r#"{"ModifiersChanged":{"caps_lock":false,"num_lock":false}}"#
+            )
+            .is_empty());
+
+        // Flip num_lock only.
+        assert_eq!(
+            tracker.handle_compositor_event_line(
+                r#"{"ModifiersChanged":{"caps_lock":false,"num_lock":true}}"#
+            ),
+            vec![OsdEnvelope::new(OsdEvent::NumLock { active: true })]
+        );
+        assert!(!tracker.caps_lock());
+        assert!(tracker.num_lock());
+
+        // Duplicate event emits nothing.
+        assert!(tracker
+            .handle_compositor_event_line(
+                r#"{"ModifiersChanged":{"caps_lock":false,"num_lock":true}}"#
+            )
+            .is_empty());
+
+        // Flip caps_lock only.
+        assert_eq!(
+            tracker.handle_compositor_event_line(
+                r#"{"ModifiersChanged":{"caps_lock":true,"num_lock":true}}"#
+            ),
+            vec![OsdEnvelope::new(OsdEvent::CapsLock { active: true })]
+        );
+        assert!(tracker.caps_lock());
+        assert!(tracker.num_lock());
+
+        // Flip both together.
+        assert_eq!(
+            tracker.handle_compositor_event_line(
+                r#"{"ModifiersChanged":{"caps_lock":false,"num_lock":false}}"#
+            ),
+            vec![
+                OsdEnvelope::new(OsdEvent::CapsLock { active: false }),
+                OsdEnvelope::new(OsdEvent::NumLock { active: false }),
+            ]
+        );
+        assert!(!tracker.caps_lock());
+        assert!(!tracker.num_lock());
+
+        // Seeded initial state.
+        let seeded = ModifierLockTracker::with_initial(true, true);
+        assert!(seeded.caps_lock());
+        assert!(seeded.num_lock());
+
+        // 3. Shipped config/osd.toml parses cleanly.
+        let shipped = OsdConfig::from_toml_str(include_str!("../config/osd.toml"))
+            .expect("shipped config/osd.toml must parse");
+        assert_eq!(shipped.hide_timeout_ms, DEFAULT_HIDE_TIMEOUT_MS);
+        assert_eq!(shipped.width_px, 260);
+        assert_eq!(shipped.margin_bottom_px, 64);
+        assert!(shipped.subscribe_compositor_ipc);
+
+        // 4. load_effective_osd_config_with_paths precedence: explicit > user > system > default.
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            env::temp_dir().join(format!("tycho-osd-cfg-test-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create temp config dir");
+
+        let explicit_path = dir.join("explicit.toml");
+        let user_path = dir.join("user.toml");
+        let system_path = dir.join("system.toml");
+
+        // All missing -> default.
+        let from_default =
+            load_effective_osd_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("fallback to default");
+        assert_eq!(from_default, OsdConfig::default());
+
+        // System present -> system.
+        fs::write(&system_path, "hide_timeout_ms = 2000\nwidth_px = 280\n")
+            .expect("write system config");
+        let from_system =
+            load_effective_osd_config_with_paths(None, Some(&user_path), &system_path)
+                .expect("load system config");
+        assert_eq!(from_system.hide_timeout_ms, 2000);
+        assert_eq!(from_system.width_px, 280);
+
+        // User + system present -> user wins.
+        fs::write(&user_path, "hide_timeout_ms = 1800\nwidth_px = 300\n")
+            .expect("write user config");
+        let from_user = load_effective_osd_config_with_paths(None, Some(&user_path), &system_path)
+            .expect("load user config");
+        assert_eq!(from_user.hide_timeout_ms, 1800);
+        assert_eq!(from_user.width_px, 300);
+
+        // Explicit + user + system present -> explicit wins.
+        fs::write(&explicit_path, "hide_timeout_ms = 900\nwidth_px = 320\n")
+            .expect("write explicit config");
+        let from_explicit = load_effective_osd_config_with_paths(
+            Some(&explicit_path),
+            Some(&user_path),
+            &system_path,
+        )
+        .expect("load explicit config");
+        assert_eq!(from_explicit.hide_timeout_ms, 900);
+        assert_eq!(from_explicit.width_px, 320);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

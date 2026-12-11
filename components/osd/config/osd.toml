@@ -1,0 +1,14 @@
+# Default system configuration for tycho-osd (/etc/tycho/osd.toml).
+# Precedence: --config <PATH> > ${XDG_CONFIG_HOME:-$HOME/.config}/tycho/osd.toml > /etc/tycho/osd.toml > built-in defaults.
+
+# Auto-hide timeout in milliseconds (minimum: 250).
+hide_timeout_ms = 1500
+
+# OSD pill width in logical pixels (minimum: 240).
+width_px = 260
+
+# Bottom margin above the screen edge in logical pixels (minimum: 0).
+margin_bottom_px = 64
+
+# Subscribe to tycho-compositor IPC ModifiersChanged events (Caps Lock / Num Lock).
+subscribe_compositor_ipc = true

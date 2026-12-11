@@ -1,0 +1,13 @@
+[Unit]
+Description=Project-Tycho On-Screen Display Daemon
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tycho-osd
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=tycho-session.target

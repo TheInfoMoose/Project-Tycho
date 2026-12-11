@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::{
-    read_bounded_line, CapsLockTracker, OsdConfig, OsdError, OsdEvent, IPC_PROTOCOL_VERSION,
+    read_bounded_line, ModifierLockTracker, OsdConfig, OsdError, OsdEvent, IPC_PROTOCOL_VERSION,
     MAX_OSD_LINE_BYTES, MIN_OSD_WIDTH_PX,
 };
 
@@ -62,7 +62,7 @@ pub fn run_compositor_ipc_session_loop_with_backoff<F>(
     let effective_initial = initial_backoff.max(Duration::from_millis(1));
     let effective_max = max_backoff.max(effective_initial);
     let mut backoff = effective_initial;
-    let mut tracker = CapsLockTracker::new();
+    let mut tracker = ModifierLockTracker::new();
     let subscribe_payload =
         format!(r#"{{"version":{IPC_PROTOCOL_VERSION},"command":"SubscribeEvents"}}"#);
     let subscribe_line = format!("{subscribe_payload}\n");
@@ -95,7 +95,7 @@ pub fn run_compositor_ipc_session_loop_with_backoff<F>(
                             if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
                                 received_valid_frame = true;
                             }
-                            if let Some(envelope) = tracker.handle_compositor_event_line(trimmed) {
+                            for envelope in tracker.handle_compositor_event_line(trimmed) {
                                 if !on_event(envelope.event) {
                                     return;
                                 }
@@ -344,6 +344,17 @@ pub fn present_osd_event(event: &OsdEvent, width_px: i32) -> OsdPresentation {
             progress_fraction: None,
             muted_or_alert: *active,
         },
+        OsdEvent::NumLock { active } => OsdPresentation {
+            icon_name: "input-keyboard-symbolic".to_owned(),
+            title: "Num Lock".to_owned(),
+            value_label: if *active {
+                "ON".to_owned()
+            } else {
+                "OFF".to_owned()
+            },
+            progress_fraction: None,
+            muted_or_alert: *active,
+        },
         OsdEvent::PowerProfile { profile } => {
             let normalized = profile.trim().to_ascii_lowercase();
             let (icon_name, value_label) = match normalized.as_str() {
@@ -451,8 +462,7 @@ pub fn run_osd_daemon(
 ) -> Result<(), OsdError> {
     use std::cell::RefCell;
     use std::io;
-    use std::rc::Rc;
-    use std::sync::{mpsc, Arc};
+    use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
     use gtk4::prelude::*;
@@ -460,6 +470,114 @@ pub fn run_osd_daemon(
     use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
     use crate::{parse_osd_envelope_line, OsdDisplayState, OsdSocketServer};
+
+    struct GtkOsdUi {
+        window: gtk4::Window,
+        pill: gtk4::Box,
+        icon: gtk4::Image,
+        title_label: gtk4::Label,
+        value_label: gtk4::Label,
+        progress_bar: gtk4::ProgressBar,
+        display_state: OsdDisplayState,
+        hide_timer: Option<glib::SourceId>,
+        started: Instant,
+        effective_width: i32,
+        hide_timeout_ms: u64,
+        pending_event: Arc<Mutex<Option<OsdEvent>>>,
+    }
+
+    thread_local! {
+        static GTK_OSD_UI: RefCell<Option<GtkOsdUi>> = const { RefCell::new(None) };
+    }
+
+    fn drain_pending_osd_event() {
+        GTK_OSD_UI.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            let Some(ui) = guard.as_mut() else {
+                return;
+            };
+
+            let latest_event = ui
+                .pending_event
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .take();
+
+            let Some(event) = latest_event else {
+                return;
+            };
+
+            let now_ms = ui.started.elapsed().as_millis() as u64;
+            let applied = ui
+                .display_state
+                .apply_event(event, now_ms, ui.hide_timeout_ms);
+            let pres = present_osd_event(applied, ui.effective_width);
+
+            ui.icon.set_icon_name(Some(&pres.icon_name));
+            ui.title_label.set_text(&pres.title);
+            ui.value_label.set_text(&pres.value_label);
+
+            if let Some(fraction) = pres.progress_fraction {
+                ui.progress_bar.set_fraction(fraction.clamp(0.0, 1.0));
+                ui.progress_bar.set_visible(true);
+            } else {
+                ui.progress_bar.set_visible(false);
+            }
+
+            let is_muted = matches!(
+                applied,
+                OsdEvent::Volume { muted: true, .. } | OsdEvent::MicMute { muted: true }
+            );
+            if is_muted {
+                ui.pill.add_css_class("osd-muted");
+            } else {
+                ui.pill.remove_css_class("osd-muted");
+            }
+
+            if pres.muted_or_alert && !is_muted {
+                ui.pill.add_css_class("osd-alert");
+            } else {
+                ui.pill.remove_css_class("osd-alert");
+            }
+
+            ui.window.set_visible(true);
+
+            if let Some(source_id) = ui.hide_timer.take() {
+                source_id.remove();
+            }
+
+            let timeout_ms = ui.hide_timeout_ms;
+            ui.hide_timer = Some(glib::timeout_add_local_once(
+                Duration::from_millis(timeout_ms),
+                || {
+                    GTK_OSD_UI.with(|inner_slot| {
+                        let mut inner_guard = inner_slot.borrow_mut();
+                        let Some(inner_ui) = inner_guard.as_mut() else {
+                            return;
+                        };
+                        inner_ui.hide_timer = None;
+                        let now = inner_ui.started.elapsed().as_millis() as u64;
+                        let expire_at = inner_ui
+                            .display_state
+                            .hide_deadline_ms()
+                            .unwrap_or(now)
+                            .max(now);
+                        if inner_ui.display_state.tick_expire(expire_at) {
+                            inner_ui.window.set_visible(false);
+                        }
+                    });
+                },
+            ));
+        });
+    }
+
+    fn enqueue_osd_event(pending: &Arc<Mutex<Option<OsdEvent>>>, event: OsdEvent) {
+        {
+            let mut slot = pending.lock().unwrap_or_else(|err| err.into_inner());
+            *slot = Some(event);
+        }
+        glib::MainContext::default().invoke(drain_pending_osd_event);
+    }
 
     config.validate()?;
 
@@ -526,31 +644,58 @@ pub fn run_osd_daemon(
     window.set_child(Some(&pill));
     window.set_visible(false);
 
-    let (tx, rx) = mpsc::channel::<OsdEvent>();
-
-    let server = OsdSocketServer::bind(&osd_socket)?;
-    let tx_socket = tx.clone();
-    let _socket_handle = server.spawn_reader(move |envelope| {
-        let _ = tx_socket.send(envelope.event);
-    });
-
+    let main_loop = glib::MainLoop::new(None, false);
     let stop_ipc = Arc::new(AtomicBool::new(false));
     {
         let stop_for_close = Arc::clone(&stop_ipc);
+        let loop_ref = main_loop.clone();
         window.connect_close_request(move |_| {
             stop_for_close.store(true, Ordering::Release);
+            if loop_ref.is_running() {
+                loop_ref.quit();
+            }
             glib::Propagation::Proceed
         });
         let stop_for_destroy = Arc::clone(&stop_ipc);
+        let loop_ref = main_loop.clone();
         window.connect_destroy(move |_| {
             stop_for_destroy.store(true, Ordering::Release);
+            if loop_ref.is_running() {
+                loop_ref.quit();
+            }
         });
     }
 
+    let pending_event: Arc<Mutex<Option<OsdEvent>>> = Arc::new(Mutex::new(None));
+
+    GTK_OSD_UI.with(|slot| {
+        *slot.borrow_mut() = Some(GtkOsdUi {
+            window,
+            pill,
+            icon,
+            title_label,
+            value_label,
+            progress_bar,
+            display_state: OsdDisplayState::new(),
+            hide_timer: None,
+            started: Instant::now(),
+            effective_width,
+            hide_timeout_ms,
+            pending_event: Arc::clone(&pending_event),
+        });
+    });
+
+    let server = OsdSocketServer::bind(&osd_socket)?;
+    let pending_socket = Arc::clone(&pending_event);
+    let _socket_handle = server.spawn_reader(move |envelope| {
+        enqueue_osd_event(&pending_socket, envelope.event);
+    });
+
     if config.subscribe_compositor_ipc {
         if let Some(comp_sock) = compositor_socket {
-            let tx_comp = tx.clone();
+            let pending_comp = Arc::clone(&pending_event);
             let stop_for_thread = Arc::clone(&stop_ipc);
+            let stop_for_cb = Arc::clone(&stop_ipc);
             let _ = thread::Builder::new()
                 .name("tycho-osd-compositor-ipc".to_owned())
                 .spawn(move || {
@@ -559,85 +704,52 @@ pub fn run_osd_daemon(
                         &stop_for_thread,
                         Duration::from_millis(IPC_RECONNECT_INITIAL_MS),
                         Duration::from_millis(IPC_RECONNECT_MAX_MS),
-                        move |event| tx_comp.send(event).is_ok(),
+                        move |event| {
+                            if stop_for_cb.load(Ordering::Acquire) {
+                                return false;
+                            }
+                            enqueue_osd_event(&pending_comp, event);
+                            true
+                        },
                     );
                 });
         }
     }
 
     if read_stdin {
-        let tx_stdin = tx;
+        let pending_stdin = Arc::clone(&pending_event);
+        let stop_for_stdin = Arc::clone(&stop_ipc);
         let _ = thread::Builder::new()
             .name("tycho-osd-stdin".to_owned())
             .spawn(move || {
                 let stdin = io::stdin();
                 let mut reader = BufReader::new(stdin.lock());
-                while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_OSD_LINE_BYTES) {
-                    if line.trim().is_empty() {
-                        continue;
-                    }
-                    if let Ok(envelope) = parse_osd_envelope_line(&line) {
-                        if tx_stdin.send(envelope.event).is_err() {
-                            return;
+                while !stop_for_stdin.load(Ordering::Acquire) {
+                    match read_bounded_line(&mut reader, MAX_OSD_LINE_BYTES) {
+                        Ok(Some(line)) => {
+                            if line.trim().is_empty() {
+                                continue;
+                            }
+                            if let Ok(envelope) = parse_osd_envelope_line(&line) {
+                                enqueue_osd_event(&pending_stdin, envelope.event);
+                            }
                         }
+                        Ok(None) | Err(_) => break,
                     }
                 }
             });
     }
 
-    let started = Instant::now();
-    let display_state = Rc::new(RefCell::new(OsdDisplayState::new()));
-
-    glib::timeout_add_local(Duration::from_millis(25), move || {
-        let now_ms = started.elapsed().as_millis() as u64;
-        let mut latest_event: Option<OsdEvent> = None;
-        while let Ok(event) = rx.try_recv() {
-            latest_event = Some(event);
-        }
-
-        let mut state = display_state.borrow_mut();
-        if let Some(event) = latest_event {
-            let applied = state.apply_event(event, now_ms, hide_timeout_ms);
-            let pres = present_osd_event(applied, effective_width);
-
-            icon.set_icon_name(Some(&pres.icon_name));
-            title_label.set_text(&pres.title);
-            value_label.set_text(&pres.value_label);
-
-            if let Some(fraction) = pres.progress_fraction {
-                progress_bar.set_fraction(fraction.clamp(0.0, 1.0));
-                progress_bar.set_visible(true);
-            } else {
-                progress_bar.set_visible(false);
-            }
-
-            let is_muted = matches!(
-                applied,
-                OsdEvent::Volume { muted: true, .. } | OsdEvent::MicMute { muted: true }
-            );
-            if is_muted {
-                pill.add_css_class("osd-muted");
-            } else {
-                pill.remove_css_class("osd-muted");
-            }
-
-            if pres.muted_or_alert && !is_muted {
-                pill.add_css_class("osd-alert");
-            } else {
-                pill.remove_css_class("osd-alert");
-            }
-
-            window.set_visible(true);
-        } else if state.tick_expire(now_ms) {
-            window.set_visible(false);
-        }
-
-        glib::ControlFlow::Continue
-    });
-
-    let main_loop = glib::MainLoop::new(None, false);
     main_loop.run();
     stop_ipc.store(true, Ordering::Release);
+
+    GTK_OSD_UI.with(|slot| {
+        if let Some(mut ui) = slot.borrow_mut().take() {
+            if let Some(source_id) = ui.hide_timer.take() {
+                source_id.remove();
+            }
+        }
+    });
 
     Ok(())
 }
@@ -880,5 +992,22 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn osd_num_lock_presentation_at_narrow_width() {
+        let on = present_osd_event(&OsdEvent::NumLock { active: true }, MIN_OSD_WIDTH_PX);
+        assert_eq!(on.icon_name, "input-keyboard-symbolic");
+        assert_eq!(on.title, "Num Lock");
+        assert_eq!(on.value_label, "ON");
+        assert_eq!(on.progress_fraction, None);
+        assert!(on.muted_or_alert);
+
+        let off = present_osd_event(&OsdEvent::NumLock { active: false }, MIN_OSD_WIDTH_PX);
+        assert_eq!(off.icon_name, "input-keyboard-symbolic");
+        assert_eq!(off.title, "Num Lock");
+        assert_eq!(off.value_label, "OFF");
+        assert_eq!(off.progress_fraction, None);
+        assert!(!off.muted_or_alert);
     }
 }
