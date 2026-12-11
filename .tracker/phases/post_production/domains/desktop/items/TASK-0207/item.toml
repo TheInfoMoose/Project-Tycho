@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0207"
 type = "task"
 title = "Eliminate 40 Hz idle polling in osd pure-Rust rust_ui backend via poll(2) + wakeup pair, add lowercase 5x7 glyphs and symbolic vector icons to render_osd_pill_argb8888, and update README (BUG-0178)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-11T12:08:00Z"
-updated_at = "2026-12-11T12:08:00Z"
+updated_at = "2026-12-11T12:34:04Z"
 source_ref = "STEP 5AU"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 4
 iteration_count = 1
+last_timer_session = "TASK-0207@2026-12-11T12:29:37Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "30d9033"
+summary = "STEP 5AU: Fix `osd` Pure-Rust `rust_ui` 0 Hz Idle Wait, Lowercase 5x7 Glyphs & Symbolic Icon Rendering (`BUG-0178`) (phased check PASS)"
