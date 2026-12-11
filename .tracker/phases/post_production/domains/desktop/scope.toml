@@ -222,7 +222,7 @@ created_at = "2026-12-11T12:08:00Z"
 [[items.tasks]]
 id = "TASK-0206"
 title = "Ship osd systemd/tycho-osd.service & config/osd.toml auto-load, add OsdEvent::NumLock + ModifierLockTracker (TASK-0170), and fix GTK 4 main_loop.quit() + event-driven zero-idle wakeups (BUG-0178)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-11T12:08:00Z"
 

@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0206"
 type = "task"
 title = "Ship osd systemd/tycho-osd.service & config/osd.toml auto-load, add OsdEvent::NumLock + ModifierLockTracker (TASK-0170), and fix GTK 4 main_loop.quit() + event-driven zero-idle wakeups (BUG-0178)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-11T12:08:00Z"
-updated_at = "2026-12-11T12:08:00Z"
+updated_at = "2026-12-11T12:29:37Z"
 source_ref = "STEP 5AT"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0206@2026-12-11T12:26:09Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "c789ab3"
+summary = "STEP 5AT: Ship `osd` Systemd Unit & Config Auto-Load, Add `NumLock` Tracking & Fix GTK 4 Shutdown / 0 Hz Idle Wakeups (`TASK-0170`, `BUG-0178`) (phased check PASS)"
