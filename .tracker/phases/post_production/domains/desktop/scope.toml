@@ -243,6 +243,6 @@ created_at = "2026-12-11T12:08:00Z"
 [[items.tasks]]
 id = "TASK-0209"
 title = "Wire power-session UI & CLI: in-popup destructive confirmation (suspend/reboot/shutdown), active key_controller wrap navigation, live --key/--profile best-effort delivery to tycho-osd.sock (--osd-socket), config auto-load in main.rs, and README (BUG-0179, BUG-0180, completes TASK-0170)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-11T12:08:00Z"

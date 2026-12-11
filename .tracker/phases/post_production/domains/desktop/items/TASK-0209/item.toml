@@ -4,17 +4,22 @@ schema_version = 2
 id = "TASK-0209"
 type = "task"
 title = "Wire power-session UI & CLI: in-popup destructive confirmation (suspend/reboot/shutdown), active key_controller wrap navigation, live --key/--profile best-effort delivery to tycho-osd.sock (--osd-socket), config auto-load in main.rs, and README (BUG-0179, BUG-0180, completes TASK-0170)"
-status = "open"
+status = "closed"
 severity = "medium"
 scope_ref = "desktop"
 created_at = "2026-12-11T12:08:00Z"
-updated_at = "2026-12-11T12:08:00Z"
+updated_at = "2026-12-11T12:40:09Z"
 source_ref = "STEP 5AW"
 
 [effort]
-logged_time_minutes = 0
+logged_time_minutes = 3
 iteration_count = 1
+last_timer_session = "TASK-0209@2026-12-11T12:36:58Z"
 
 [history]
 recurrence_count = 0
-previous_fixes = []
+
+[[history.previous_fixes]]
+date = "2026-12-11"
+commit = "be14e85"
+summary = "STEP 5AW: Wire `power-session` Destructive Confirmation, Active Key Navigation, Live `tycho-osd.sock` Delivery & Config Auto-Load (`BUG-0179`, `BUG-0180`, `TASK-0170`) (phased check PASS)"
