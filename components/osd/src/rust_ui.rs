@@ -18,10 +18,26 @@ pub struct RustUiBenchmarkReport {
     pub avg_us_per_frame: f64,
 }
 
+/// Computes the `poll(2)` timeout in milliseconds for the OSD event loop.
+///
+/// Returns `-1` (infinite sleep, 0 Hz idle) when no hide deadline is active,
+/// `0` when the deadline has already elapsed, or the remaining milliseconds
+/// clamped to `i32::MAX`.
+#[cfg(feature = "rust-ui")]
+pub(crate) fn compute_poll_timeout_ms(hide_deadline_ms: Option<u64>, now_ms: u64) -> i32 {
+    match hide_deadline_ms {
+        None => -1,
+        Some(deadline) if now_ms >= deadline => 0,
+        Some(deadline) => (deadline - now_ms).min(i32::MAX as u64) as i32,
+    }
+}
+
 #[cfg(feature = "rust-ui")]
 mod imp {
     use std::hint::black_box;
-    use std::io::{self, BufReader, ErrorKind};
+    use std::io::{self, BufReader, ErrorKind, Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
@@ -42,13 +58,18 @@ mod imp {
         delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
         registry_handlers,
     };
-    use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
+    use tiny_skia::{
+        Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke,
+        Transform,
+    };
     use wayland_client::backend::WaylandError;
     use wayland_client::globals::registry_queue_init;
     use wayland_client::protocol::{wl_output, wl_shm, wl_surface};
     use wayland_client::{Connection, QueueHandle};
 
-    use super::{RustUiBenchmarkReport, MIN_OSD_PILL_HEIGHT_PX, OSD_PILL_HEIGHT_PX};
+    use super::{
+        compute_poll_timeout_ms, RustUiBenchmarkReport, MIN_OSD_PILL_HEIGHT_PX, OSD_PILL_HEIGHT_PX,
+    };
     use crate::ui::{
         present_osd_event, run_compositor_ipc_session_loop_with_backoff, OsdPresentation,
         IPC_RECONNECT_INITIAL_MS, IPC_RECONNECT_MAX_MS, OSD_NAMESPACE,
@@ -71,6 +92,9 @@ mod imp {
     const PROGRESS_FILL_ALERT: (u8, u8, u8) = (0xf3, 0x8b, 0xa8);
 
     pub(super) const PAD_X: u32 = 14;
+    pub(super) const ICON_SIZE_PX: u32 = 14;
+    pub(super) const ICON_GAP_PX: u32 = 6;
+    const ICON_COLUMN_PX: u32 = ICON_SIZE_PX + ICON_GAP_PX;
     const GLYPH_W: u32 = 5;
     const GLYPH_H: u32 = 7;
     pub(super) const GLYPH_ADVANCE: u32 = 6;
@@ -116,7 +140,7 @@ mod imp {
 
     /// Returns a 5x7 bitmap (7 rows, bits 4..=0 from left to right) for printable ASCII.
     fn glyph_5x7(ch: char) -> [u8; 7] {
-        match ch.to_ascii_uppercase() {
+        match ch {
             ' ' => [0, 0, 0, 0, 0, 0, 0],
             '!' => [
                 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
@@ -256,6 +280,84 @@ mod imp {
             'Z' => [
                 0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
             ],
+            'a' => [
+                0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111,
+            ],
+            'b' => [
+                0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110,
+            ],
+            'c' => [
+                0b00000, 0b00000, 0b01110, 0b10001, 0b10000, 0b10001, 0b01110,
+            ],
+            'd' => [
+                0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111,
+            ],
+            'e' => [
+                0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01111,
+            ],
+            'f' => [
+                0b00110, 0b01001, 0b01000, 0b11110, 0b01000, 0b01000, 0b01000,
+            ],
+            'g' => [
+                0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+            ],
+            'h' => [
+                0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001,
+            ],
+            'i' => [
+                0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110,
+            ],
+            'j' => [
+                0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100,
+            ],
+            'k' => [
+                0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010,
+            ],
+            'l' => [
+                0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+            ],
+            'm' => [
+                0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10101, 0b10001,
+            ],
+            'n' => [
+                0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001,
+            ],
+            'o' => [
+                0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+            'p' => [
+                0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000,
+            ],
+            'q' => [
+                0b00000, 0b00000, 0b01111, 0b10001, 0b01111, 0b00001, 0b00001,
+            ],
+            'r' => [
+                0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000,
+            ],
+            's' => [
+                0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110,
+            ],
+            't' => [
+                0b01000, 0b01000, 0b11110, 0b01000, 0b01000, 0b01001, 0b00110,
+            ],
+            'u' => [
+                0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101,
+            ],
+            'v' => [
+                0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+            ],
+            'w' => [
+                0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010,
+            ],
+            'x' => [
+                0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001,
+            ],
+            'y' => [
+                0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+            ],
+            'z' => [
+                0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111,
+            ],
             _ => [
                 0b11111, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11111,
             ],
@@ -324,6 +426,230 @@ mod imp {
                 }
             }
             cursor_x = cursor_x.saturating_add(GLYPH_ADVANCE * scale);
+        }
+    }
+
+    fn draw_symbolic_icon(
+        pixmap: &mut Pixmap,
+        icon_name: &str,
+        x: u32,
+        y: u32,
+        size: u32,
+        rgb: (u8, u8, u8),
+    ) {
+        if size == 0 {
+            return;
+        }
+        let ox = x as f32;
+        let oy = y as f32;
+        let s = size as f32 / 14.0;
+
+        let mut fill_paint = Paint::default();
+        fill_paint.set_color(color_rgb(rgb));
+        fill_paint.anti_alias = true;
+
+        let mut stroke_paint = Paint::default();
+        stroke_paint.set_color(color_rgb(rgb));
+        stroke_paint.anti_alias = true;
+
+        let make_stroke = |w: f32| Stroke {
+            width: w * s,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+
+        let fill = |pm: &mut Pixmap, path: Option<Path>| {
+            if let Some(p) = path {
+                pm.fill_path(
+                    &p,
+                    &fill_paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        };
+        let stroke = |pm: &mut Pixmap, path: Option<Path>, w: f32| {
+            if let Some(p) = path {
+                pm.stroke_path(
+                    &p,
+                    &stroke_paint,
+                    &make_stroke(w),
+                    Transform::identity(),
+                    None,
+                );
+            }
+        };
+
+        if icon_name.starts_with("audio-volume-muted") {
+            let mut body = PathBuilder::new();
+            body.move_to(ox + 1.5 * s, oy + 5.0 * s);
+            body.line_to(ox + 4.0 * s, oy + 5.0 * s);
+            body.line_to(ox + 7.0 * s, oy + 2.5 * s);
+            body.line_to(ox + 7.0 * s, oy + 11.5 * s);
+            body.line_to(ox + 4.0 * s, oy + 9.0 * s);
+            body.line_to(ox + 1.5 * s, oy + 9.0 * s);
+            body.close();
+            fill(pixmap, body.finish());
+
+            let mut cross = PathBuilder::new();
+            cross.move_to(ox + 9.0 * s, oy + 4.5 * s);
+            cross.line_to(ox + 12.2 * s, oy + 9.5 * s);
+            cross.move_to(ox + 12.2 * s, oy + 4.5 * s);
+            cross.line_to(ox + 9.0 * s, oy + 9.5 * s);
+            stroke(pixmap, cross.finish(), 1.3);
+        } else if icon_name.starts_with("audio-volume-") {
+            let mut body = PathBuilder::new();
+            body.move_to(ox + 1.5 * s, oy + 5.0 * s);
+            body.line_to(ox + 4.0 * s, oy + 5.0 * s);
+            body.line_to(ox + 7.0 * s, oy + 2.5 * s);
+            body.line_to(ox + 7.0 * s, oy + 11.5 * s);
+            body.line_to(ox + 4.0 * s, oy + 9.0 * s);
+            body.line_to(ox + 1.5 * s, oy + 9.0 * s);
+            body.close();
+            fill(pixmap, body.finish());
+
+            let waves = if icon_name.contains("low") {
+                1
+            } else if icon_name.contains("medium") {
+                2
+            } else {
+                3
+            };
+            let mut arcs = PathBuilder::new();
+            if waves >= 1 {
+                arcs.move_to(ox + 8.5 * s, oy + 5.2 * s);
+                arcs.quad_to(ox + 9.7 * s, oy + 7.0 * s, ox + 8.5 * s, oy + 8.8 * s);
+            }
+            if waves >= 2 {
+                arcs.move_to(ox + 10.0 * s, oy + 3.8 * s);
+                arcs.quad_to(ox + 11.4 * s, oy + 7.0 * s, ox + 10.0 * s, oy + 10.2 * s);
+            }
+            if waves >= 3 {
+                arcs.move_to(ox + 11.4 * s, oy + 2.6 * s);
+                arcs.quad_to(ox + 12.8 * s, oy + 7.0 * s, ox + 11.4 * s, oy + 11.4 * s);
+            }
+            stroke(pixmap, arcs.finish(), 1.1);
+        } else if icon_name.contains("microphone") {
+            fill(
+                pixmap,
+                build_rounded_rect(ox + 5.0 * s, oy + 1.5 * s, 4.0 * s, 6.2 * s, 2.0 * s),
+            );
+            let mut stand = PathBuilder::new();
+            stand.move_to(ox + 3.5 * s, oy + 6.0 * s);
+            stand.quad_to(ox + 3.5 * s, oy + 9.8 * s, ox + 7.0 * s, oy + 9.8 * s);
+            stand.quad_to(ox + 10.5 * s, oy + 9.8 * s, ox + 10.5 * s, oy + 6.0 * s);
+            stand.move_to(ox + 7.0 * s, oy + 9.8 * s);
+            stand.line_to(ox + 7.0 * s, oy + 12.2 * s);
+            stand.move_to(ox + 4.8 * s, oy + 12.2 * s);
+            stand.line_to(ox + 9.2 * s, oy + 12.2 * s);
+            stroke(pixmap, stand.finish(), 1.2);
+
+            if icon_name.contains("muted") {
+                let mut slash = PathBuilder::new();
+                slash.move_to(ox + 2.2 * s, oy + 2.2 * s);
+                slash.line_to(ox + 11.8 * s, oy + 11.8 * s);
+                stroke(pixmap, slash.finish(), 1.4);
+            }
+        } else if icon_name.starts_with("display-brightness") {
+            fill(
+                pixmap,
+                build_rounded_rect(ox + 4.5 * s, oy + 4.5 * s, 5.0 * s, 5.0 * s, 2.5 * s),
+            );
+            let mut rays = PathBuilder::new();
+            let dirs: [(f32, f32); 8] = [
+                (0.0, -1.0),
+                (0.0, 1.0),
+                (-1.0, 0.0),
+                (1.0, 0.0),
+                (0.707, -0.707),
+                (-0.707, -0.707),
+                (0.707, 0.707),
+                (-0.707, 0.707),
+            ];
+            for (dx, dy) in dirs {
+                rays.move_to(ox + (7.0 + dx * 3.8) * s, oy + (7.0 + dy * 3.8) * s);
+                rays.line_to(ox + (7.0 + dx * 5.4) * s, oy + (7.0 + dy * 5.4) * s);
+            }
+            stroke(pixmap, rays.finish(), 1.2);
+        } else if icon_name.starts_with("media-playback-") {
+            if icon_name.contains("pause") {
+                fill(
+                    pixmap,
+                    build_rounded_rect(ox + 3.0 * s, oy + 2.5 * s, 3.0 * s, 9.0 * s, 0.8 * s),
+                );
+                fill(
+                    pixmap,
+                    build_rounded_rect(ox + 8.0 * s, oy + 2.5 * s, 3.0 * s, 9.0 * s, 0.8 * s),
+                );
+            } else {
+                let mut tri = PathBuilder::new();
+                tri.move_to(ox + 3.2 * s, oy + 2.2 * s);
+                tri.line_to(ox + 11.8 * s, oy + 7.0 * s);
+                tri.line_to(ox + 3.2 * s, oy + 11.8 * s);
+                tri.close();
+                fill(pixmap, tri.finish());
+            }
+        } else if icon_name.starts_with("input-keyboard") {
+            stroke(
+                pixmap,
+                build_rounded_rect(ox + 1.6 * s, oy + 3.0 * s, 10.8 * s, 8.0 * s, 1.4 * s),
+                1.2,
+            );
+            for kx in [3.2_f32, 6.3, 9.4] {
+                fill(
+                    pixmap,
+                    build_rounded_rect(ox + kx * s, oy + 5.0 * s, 1.4 * s, 1.4 * s, 0.3 * s),
+                );
+            }
+            fill(
+                pixmap,
+                build_rounded_rect(ox + 4.0 * s, oy + 8.0 * s, 6.0 * s, 1.4 * s, 0.4 * s),
+            );
+        } else if icon_name.starts_with("power-profile-performance") {
+            let mut bolt = PathBuilder::new();
+            bolt.move_to(ox + 8.2 * s, oy + 1.5 * s);
+            bolt.line_to(ox + 3.2 * s, oy + 7.5 * s);
+            bolt.line_to(ox + 6.8 * s, oy + 7.5 * s);
+            bolt.line_to(ox + 5.6 * s, oy + 12.5 * s);
+            bolt.line_to(ox + 10.8 * s, oy + 6.3 * s);
+            bolt.line_to(ox + 7.2 * s, oy + 6.3 * s);
+            bolt.close();
+            fill(pixmap, bolt.finish());
+        } else if icon_name.starts_with("power-profile-power-saver") {
+            let mut leaf = PathBuilder::new();
+            leaf.move_to(ox + 2.5 * s, oy + 11.5 * s);
+            leaf.quad_to(ox + 2.5 * s, oy + 3.0 * s, ox + 11.5 * s, oy + 2.5 * s);
+            leaf.quad_to(ox + 11.0 * s, oy + 11.0 * s, ox + 2.5 * s, oy + 11.5 * s);
+            leaf.close();
+            stroke(pixmap, leaf.finish(), 1.3);
+
+            let mut stem = PathBuilder::new();
+            stem.move_to(ox + 2.5 * s, oy + 11.5 * s);
+            stem.line_to(ox + 8.5 * s, oy + 5.5 * s);
+            stroke(pixmap, stem.finish(), 1.1);
+        } else if icon_name.starts_with("power-profile-balanced") {
+            let mut dial = PathBuilder::new();
+            dial.move_to(ox + 2.2 * s, oy + 10.2 * s);
+            dial.quad_to(ox + 7.0 * s, oy + 1.8 * s, ox + 11.8 * s, oy + 10.2 * s);
+            dial.move_to(ox + 7.0 * s, oy + 10.2 * s);
+            dial.line_to(ox + 9.5 * s, oy + 5.0 * s);
+            stroke(pixmap, dial.finish(), 1.3);
+            fill(
+                pixmap,
+                build_rounded_rect(ox + 5.8 * s, oy + 9.0 * s, 2.4 * s, 2.4 * s, 1.2 * s),
+            );
+        } else {
+            stroke(
+                pixmap,
+                build_rounded_rect(ox + 2.5 * s, oy + 2.5 * s, 9.0 * s, 9.0 * s, 4.5 * s),
+                1.3,
+            );
+            fill(
+                pixmap,
+                build_rounded_rect(ox + 5.6 * s, oy + 5.6 * s, 2.8 * s, 2.8 * s, 1.4 * s),
+            );
         }
     }
 
@@ -416,16 +742,19 @@ mod imp {
             );
         }
 
-        // 2. Built-in 5x7 ASCII text for title (left) and value_label (right), clipped inside padding.
+        // 2. Symbolic icon (14x14 at PAD_X) + built-in 5x7 ASCII text for title (left) and value_label (right), clipped inside padding.
         let inner_left = PAD_X;
         let inner_right = width_px.saturating_sub(PAD_X);
-        let usable_w = inner_right.saturating_sub(inner_left);
+        let full_inner_w = inner_right.saturating_sub(inner_left);
+        let title_start_x = inner_left.saturating_add(ICON_COLUMN_PX);
+        let usable_w = inner_right.saturating_sub(title_start_x);
 
         let gap_2x = 12;
-        let needed_2x = text_width_px(&presentation.title, 2)
+        let needed_2x = ICON_COLUMN_PX
+            .saturating_add(text_width_px(&presentation.title, 2))
             .saturating_add(text_width_px(&presentation.value_label, 2))
             .saturating_add(gap_2x);
-        let scale = if height_px >= 48 && needed_2x <= usable_w {
+        let scale = if height_px >= 48 && needed_2x <= full_inner_w {
             2
         } else {
             1
@@ -439,19 +768,32 @@ mod imp {
             height_px.saturating_sub(text_h) / 2
         };
 
+        let icon_y = text_y
+            .saturating_add(text_h / 2)
+            .saturating_sub(ICON_SIZE_PX / 2);
+        let icon_rgb = if is_alert { value_rgb } else { title_rgb };
+        draw_symbolic_icon(
+            &mut pixmap,
+            &presentation.icon_name,
+            inner_left,
+            icon_y,
+            ICON_SIZE_PX,
+            icon_rgb,
+        );
+
         let title_w = text_width_px(&presentation.title, scale);
         let value_w = text_width_px(&presentation.value_label, scale);
         let min_gap = 6 * scale;
         let reserved_title_w = title_w.min(usable_w / 2);
         let max_value_w = usable_w.saturating_sub(reserved_title_w.saturating_add(min_gap));
         let value_start_x = inner_right.saturating_sub(value_w.min(max_value_w));
-        let title_max_x = value_start_x.saturating_sub(min_gap).max(inner_left);
+        let title_max_x = value_start_x.saturating_sub(min_gap).max(title_start_x);
 
         draw_text_clipped(
             &mut pixmap,
             &presentation.title,
             TextPlacement {
-                start_x: inner_left,
+                start_x: title_start_x,
                 start_y: text_y,
                 max_x: title_max_x,
                 scale,
@@ -480,7 +822,7 @@ mod imp {
             let bar_h = 6.0_f32;
             let bar_y = (height_px as f32 - 14.0 - bar_h).max((text_y + text_h + 6) as f32);
             let bar_x = inner_left as f32;
-            let bar_w = usable_w as f32;
+            let bar_w = full_inner_w as f32;
 
             if let Some(trough_path) = build_rounded_rect(bar_x, bar_y, bar_w, bar_h, 3.0) {
                 let mut trough_paint = Paint::default();
@@ -821,17 +1163,24 @@ mod imp {
         };
 
         let (tx, rx) = mpsc::channel::<OsdEvent>();
+        let (mut wake_rx, wake_tx) = UnixStream::pair()?;
+        wake_rx.set_nonblocking(true)?;
+        wake_tx.set_nonblocking(true)?;
 
         let server = OsdSocketServer::bind(&osd_socket)?;
         let tx_socket = tx.clone();
+        let wake_socket = wake_tx.try_clone()?;
         let _socket_handle = server.spawn_reader(move |envelope| {
-            let _ = tx_socket.send(envelope.event);
+            if tx_socket.send(envelope.event).is_ok() {
+                let _ = (&wake_socket).write(b"w");
+            }
         });
 
         let stop_ipc = Arc::new(AtomicBool::new(false));
         if config.subscribe_compositor_ipc {
             if let Some(comp_sock) = compositor_socket {
                 let tx_comp = tx.clone();
+                let wake_comp = wake_tx.try_clone()?;
                 let stop_for_thread = Arc::clone(&stop_ipc);
                 let _ = thread::Builder::new()
                     .name("tycho-osd-compositor-ipc".to_owned())
@@ -841,7 +1190,13 @@ mod imp {
                             &stop_for_thread,
                             Duration::from_millis(IPC_RECONNECT_INITIAL_MS),
                             Duration::from_millis(IPC_RECONNECT_MAX_MS),
-                            move |event| tx_comp.send(event).is_ok(),
+                            move |event| {
+                                let ok = tx_comp.send(event).is_ok();
+                                if ok {
+                                    let _ = (&wake_comp).write(b"w");
+                                }
+                                ok
+                            },
                         );
                     });
             }
@@ -849,6 +1204,7 @@ mod imp {
 
         if read_stdin {
             let tx_stdin = tx;
+            let wake_stdin = wake_tx;
             let _ = thread::Builder::new()
                 .name("tycho-osd-stdin".to_owned())
                 .spawn(move || {
@@ -862,6 +1218,7 @@ mod imp {
                             if tx_stdin.send(envelope.event).is_err() {
                                 return;
                             }
+                            let _ = (&wake_stdin).write(b"w");
                         }
                     }
                 });
@@ -869,16 +1226,53 @@ mod imp {
 
         let started = Instant::now();
         let mut display_state = OsdDisplayState::new();
+        let wake_rx_fd = wake_rx.as_raw_fd();
+        let mut wake_drain = [0u8; 64];
 
         while !wayland_state.closed {
             event_queue
                 .dispatch_pending(&mut wayland_state)
                 .map_err(|err| OsdError::Io(io::Error::other(err.to_string())))?;
+            if wayland_state.closed {
+                break;
+            }
             event_queue
                 .flush()
                 .map_err(|err| OsdError::Io(io::Error::other(err.to_string())))?;
 
-            if let Some(guard) = event_queue.prepare_read() {
+            let Some(guard) = event_queue.prepare_read() else {
+                continue;
+            };
+
+            let now_ms = started.elapsed().as_millis() as u64;
+            let timeout_ms = compute_poll_timeout_ms(display_state.hide_deadline_ms(), now_ms);
+            let mut fds = [
+                libc::pollfd {
+                    fd: guard.connection_fd().as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: wake_rx_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+
+            // SAFETY: `fds` points to a valid stack-allocated array of 2 `pollfd` structs.
+            let poll_rc =
+                unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+            if poll_rc < 0 {
+                let err = io::Error::last_os_error();
+                drop(guard);
+                if err.kind() == ErrorKind::Interrupted {
+                    continue;
+                }
+                stop_ipc.store(true, Ordering::Release);
+                return Err(OsdError::Io(err));
+            }
+
+            if (fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
                 match guard.read() {
                     Ok(_) => {
                         event_queue
@@ -891,15 +1285,33 @@ mod imp {
                         return Err(OsdError::Io(io::Error::other(err.to_string())));
                     }
                 }
+            } else {
+                drop(guard);
             }
 
-            let mut latest_event = match rx.recv_timeout(Duration::from_millis(25)) {
-                Ok(event) => Some(event),
-                Err(mpsc::RecvTimeoutError::Timeout) => None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            };
-            while let Ok(event) = rx.try_recv() {
-                latest_event = Some(event);
+            let mut latest_event = None;
+            if (fds[1].revents & (libc::POLLIN | libc::POLLHUP)) != 0 {
+                loop {
+                    match wake_rx.read(&mut wake_drain) {
+                        Ok(0) => break,
+                        Ok(_) => continue,
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                        Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+                loop {
+                    match rx.try_recv() {
+                        Ok(event) => latest_event = Some(event),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            if latest_event.is_none() {
+                                wayland_state.closed = true;
+                            }
+                            break;
+                        }
+                    }
+                }
             }
 
             let now_ms = started.elapsed().as_millis() as u64;
@@ -1179,5 +1591,126 @@ mod tests {
         assert!(both_title_min >= imp::PAD_X);
         assert!(both_val_max < narrow_inner_right);
         assert!(both_val_min >= both_title_max + 1 + 6);
+    }
+
+    #[test]
+    fn osd_rust_ui_poll_timeout_lowercase_glyphs_and_symbolic_icons() {
+        // 1. Event-driven 0 Hz idle poll timeout calculations.
+        assert_eq!(compute_poll_timeout_ms(None, 500), -1);
+        assert_eq!(compute_poll_timeout_ms(Some(500), 500), 0);
+        assert_eq!(compute_poll_timeout_ms(Some(400), 500), 0);
+        assert_eq!(compute_poll_timeout_ms(Some(2000), 500), 1500);
+        assert_eq!(compute_poll_timeout_ms(Some(u64::MAX), 0), i32::MAX);
+
+        let width = MIN_OSD_WIDTH_PX as u32;
+        let height = OSD_PILL_HEIGHT_PX;
+
+        // 2. Lowercase 5x7 glyphs render distinctly from uppercase glyphs.
+        let mixed = crate::ui::OsdPresentation {
+            icon_name: "audio-volume-high-symbolic".to_owned(),
+            title: "Volume".to_owned(),
+            value_label: "75%".to_owned(),
+            progress_fraction: Some(0.75),
+            muted_or_alert: false,
+        };
+        let upper = crate::ui::OsdPresentation {
+            title: "VOLUME".to_owned(),
+            ..mixed.clone()
+        };
+        let mixed_buf = render_osd_pill_argb8888(&mixed, width, height).expect("render mixed case");
+        let upper_buf = render_osd_pill_argb8888(&upper, width, height).expect("render upper case");
+        assert_ne!(mixed_buf, upper_buf);
+
+        // 3. Symbolic icons render non-empty, pairwise-distinct pixels inside x in [PAD_X .. PAD_X + 14]
+        // without overlapping title or value pixels at 240x64.
+        let icon_names = [
+            "audio-volume-high-symbolic",
+            "audio-volume-muted-symbolic",
+            "display-brightness-symbolic",
+            "input-keyboard-symbolic",
+            "power-profile-performance-symbolic",
+        ];
+        let icon_x_start = imp::PAD_X;
+        let icon_x_end = imp::PAD_X + imp::ICON_SIZE_PX;
+        let title_start_x = imp::PAD_X + imp::ICON_SIZE_PX + imp::ICON_GAP_PX;
+        let pill_bg_bgra = rgb_to_bgra((0x18, 0x1a, 0x1f));
+        let title_bgra = rgb_to_bgra(imp::TEXT_TITLE_NORMAL);
+        let value_bgra = rgb_to_bgra(imp::TEXT_VALUE_NORMAL);
+
+        let mut icon_patches: Vec<Vec<u8>> = Vec::with_capacity(icon_names.len());
+        for icon_name in icon_names {
+            let pres = crate::ui::OsdPresentation {
+                icon_name: icon_name.to_owned(),
+                title: "Status".to_owned(),
+                value_label: "OK".to_owned(),
+                progress_fraction: None,
+                muted_or_alert: false,
+            };
+            let buf =
+                render_osd_pill_argb8888(&pres, width, height).expect("render symbolic icon pill");
+
+            // Extract icon bounding strip x in [PAD_X .. PAD_X + 14], y in [8 .. height - 8].
+            let mut patch = Vec::new();
+            let mut non_bg_pixels = 0usize;
+            for y in 8..(height - 8) {
+                for x in icon_x_start..icon_x_end {
+                    let offset = ((y * width + x) * 4) as usize;
+                    let px = &buf[offset..offset + 4];
+                    patch.extend_from_slice(px);
+                    if px != pill_bg_bgra {
+                        non_bg_pixels += 1;
+                    }
+                }
+            }
+            assert!(
+                non_bg_pixels > 0,
+                "icon `{icon_name}` must render non-empty pixels inside [PAD_X .. PAD_X + 14]"
+            );
+
+            // Verify zero icon bleed into the 6px gap between icon and title.
+            for y in 8..(height - 8) {
+                for x in icon_x_end..title_start_x {
+                    let offset = ((y * width + x) * 4) as usize;
+                    assert_eq!(
+                        &buf[offset..offset + 4],
+                        &pill_bg_bgra,
+                        "icon `{icon_name}` bled into gap at ({x}, {y})"
+                    );
+                }
+            }
+
+            // Verify title and value pixels exist and do not overlap each other or the icon.
+            let mut title_text_min: Option<u32> = None;
+            let mut title_text_max: Option<u32> = None;
+            for y in 0..height {
+                for x in title_start_x..width {
+                    let offset = ((y * width + x) * 4) as usize;
+                    if buf[offset..offset + 4] == title_bgra {
+                        title_text_min = Some(title_text_min.map_or(x, |cur| cur.min(x)));
+                        title_text_max = Some(title_text_max.map_or(x, |cur| cur.max(x)));
+                    }
+                }
+            }
+            let (t_min, t_max) = title_text_min
+                .zip(title_text_max)
+                .expect("title text pixels");
+            let (v_min, v_max) =
+                scan_color_x_bounds(&buf, width, height, value_bgra).expect("value pixels");
+            assert!(t_min >= title_start_x);
+            assert!(v_min > t_max);
+            assert!(v_max < width - imp::PAD_X);
+
+            icon_patches.push(patch);
+        }
+
+        for i in 0..icon_patches.len() {
+            for j in (i + 1)..icon_patches.len() {
+                assert_ne!(
+                    icon_patches[i], icon_patches[j],
+                    "icons `{}` and `{}` must render distinct pixel buffers",
+                    icon_names[i], icon_names[j]
+                );
+            }
+        }
     }
 }

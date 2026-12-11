@@ -991,6 +991,7 @@ version = "0.1.0"
 dependencies = [
  "gtk4",
  "gtk4-layer-shell",
+ "libc",
  "serde",
  "serde_json",
  "smithay-client-toolkit",
