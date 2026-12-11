@@ -38,6 +38,9 @@ pub const SERVER_SPEC_VERSION: &str = "1.2";
 /// Minimum supported notification card width in logical pixels.
 pub const MIN_CARD_WIDTH_PX: i32 = 320;
 
+/// Maximum accepted width or height in pixels for Freedesktop `image-data` hints.
+pub const MAX_IMAGE_DATA_DIM: i32 = 512;
+
 /// Maximum single-line JSON request frame size accepted on the control Unix socket.
 pub const MAX_CONTROL_LINE_BYTES: usize = 16_384;
 
@@ -147,12 +150,169 @@ pub struct NotificationAction {
     pub label: String,
 }
 
+/// Normalized RGBA8 image payload decoded from a Freedesktop `image-data`/`icon_data` hint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationImageData {
+    pub width: i32,
+    pub height: i32,
+    pub rgba: Vec<u8>,
+}
+
+fn unwrap_hint_value<'a>(mut value: &'a Value<'a>) -> &'a Value<'a> {
+    while let Value::Value(inner) = value {
+        value = inner;
+    }
+    value
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+/// Parses a Freedesktop 1.2 `image-data` / legacy `icon_data` `(iiibiiay)` hint into tight RGBA8 bytes.
+#[must_use]
+pub fn parse_image_data_hint(value: &Value<'_>) -> Option<NotificationImageData> {
+    let Value::Structure(structure) = unwrap_hint_value(value) else {
+        return None;
+    };
+    let fields = structure.fields();
+    if fields.len() != 7 {
+        return None;
+    }
+
+    let (
+        Value::I32(width),
+        Value::I32(height),
+        Value::I32(rowstride),
+        Value::Bool(has_alpha),
+        Value::I32(bits_per_sample),
+        Value::I32(channels),
+        Value::Array(data_arr),
+    ) = (
+        &fields[0], &fields[1], &fields[2], &fields[3], &fields[4], &fields[5], &fields[6],
+    )
+    else {
+        return None;
+    };
+
+    let width = *width;
+    let height = *height;
+    let rowstride = *rowstride;
+    let has_alpha = *has_alpha;
+    let bits_per_sample = *bits_per_sample;
+    let channels = *channels;
+
+    if !(1..=MAX_IMAGE_DATA_DIM).contains(&width) || !(1..=MAX_IMAGE_DATA_DIM).contains(&height) {
+        return None;
+    }
+    if bits_per_sample != 8 {
+        return None;
+    }
+    if !((channels == 3 && !has_alpha) || (channels == 4 && has_alpha)) {
+        return None;
+    }
+
+    let width_u = usize::try_from(width).ok()?;
+    let height_u = usize::try_from(height).ok()?;
+    let rowstride_u = usize::try_from(rowstride).ok()?;
+    let channels_u = usize::try_from(channels).ok()?;
+    let row_bytes = width_u.checked_mul(channels_u)?;
+    if rowstride_u < row_bytes {
+        return None;
+    }
+    let required_len = (height_u - 1)
+        .checked_mul(rowstride_u)?
+        .checked_add(row_bytes)?;
+
+    let mut data = Vec::with_capacity(data_arr.len());
+    for item in data_arr.iter() {
+        let Value::U8(byte) = item else {
+            return None;
+        };
+        data.push(*byte);
+    }
+    if data.len() < required_len {
+        return None;
+    }
+
+    let rgba_len = width_u.checked_mul(height_u)?.checked_mul(4)?;
+    let mut rgba = Vec::with_capacity(rgba_len);
+    for row in 0..height_u {
+        let start = row * rowstride_u;
+        let row_slice = &data[start..start + row_bytes];
+        if channels_u == 4 {
+            rgba.extend_from_slice(row_slice);
+        } else {
+            let (pixels, _) = row_slice.as_chunks::<3>();
+            for &[r, g, b] in pixels {
+                rgba.extend_from_slice(&[r, g, b, 0xff]);
+            }
+        }
+    }
+
+    Some(NotificationImageData {
+        width,
+        height,
+        rgba,
+    })
+}
+
+/// Parses a Freedesktop 1.2 `image-path` / legacy `image_path` hint, stripping `file://` URIs
+/// (percent-decoding valid UTF-8 sequences) and removing control characters.
+#[must_use]
+pub fn parse_image_path_hint(value: &Value<'_>) -> Option<String> {
+    let Value::Str(raw) = unwrap_hint_value(value) else {
+        return None;
+    };
+    let cleaned: String = raw.as_str().chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let decoded = match trimmed.strip_prefix("file://") {
+        Some(stripped) => percent_decode_utf8(stripped),
+        None => trimmed.to_owned(),
+    };
+
+    let sanitized: String = decoded.chars().filter(|ch| !ch.is_control()).collect();
+    let final_path = sanitized.trim();
+    (!final_path.is_empty()).then(|| final_path.to_owned())
+}
+
 /// Incoming notification payload submitted to [`NotificationStore::notify`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyRequest {
     pub app_name: String,
     pub replaces_id: u32,
     pub app_icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_data: Option<NotificationImageData>,
     pub summary: String,
     pub body: String,
     pub actions: Vec<String>,
@@ -166,6 +326,10 @@ pub struct NotificationRecord {
     pub id: u32,
     pub app_name: String,
     pub app_icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_data: Option<NotificationImageData>,
     pub summary: String,
     pub body: String,
     pub actions: Vec<NotificationAction>,
@@ -258,6 +422,7 @@ pub struct NotificationStore {
     config: NotificationsConfig,
     next_id: u32,
     dnd: bool,
+    history_drawer_open: bool,
     active: Vec<NotificationRecord>,
     history: Vec<NotificationRecord>,
 }
@@ -270,6 +435,7 @@ impl NotificationStore {
             config,
             next_id: 1,
             dnd: false,
+            history_drawer_open: false,
             active: Vec::new(),
             history: Vec::new(),
         }
@@ -319,7 +485,9 @@ impl NotificationStore {
             .collect()
     }
 
-    fn push_history(&mut self, record: NotificationRecord) {
+    fn push_history(&mut self, mut record: NotificationRecord) {
+        record.image_data = None;
+        self.history.retain(|entry| entry.id != record.id);
         self.history.push(record);
         if self.history.len() > self.config.max_history {
             let overflow = self.history.len() - self.config.max_history;
@@ -350,6 +518,8 @@ impl NotificationStore {
             id,
             app_name: req.app_name,
             app_icon: req.app_icon,
+            image_path: req.image_path,
+            image_data: req.image_data,
             summary: req.summary,
             body: req.body,
             actions,
@@ -449,6 +619,39 @@ impl NotificationStore {
     pub fn history(&self) -> &[NotificationRecord] {
         &self.history
     }
+
+    /// Returns the earliest expiration timestamp across active notifications, if any expire.
+    #[must_use]
+    pub fn next_expiry_ms(&self) -> Option<u64> {
+        self.active
+            .iter()
+            .filter_map(|item| item.expires_at_ms)
+            .min()
+    }
+
+    /// Clears all archived notification history and returns the number of removed entries.
+    pub fn clear_history(&mut self) -> usize {
+        let count = self.history.len();
+        self.history.clear();
+        count
+    }
+
+    /// Toggles whether the notification history drawer is open and returns the new state.
+    pub fn toggle_history_drawer(&mut self) -> bool {
+        self.history_drawer_open = !self.history_drawer_open;
+        self.history_drawer_open
+    }
+
+    /// Sets whether the notification history drawer is open.
+    pub fn set_history_drawer_open(&mut self, open: bool) {
+        self.history_drawer_open = open;
+    }
+
+    /// Returns whether the notification history drawer is currently open.
+    #[must_use]
+    pub fn is_history_drawer_open(&self) -> bool {
+        self.history_drawer_open
+    }
 }
 
 /// Returns current wall-clock Unix epoch timestamp in milliseconds.
@@ -509,11 +712,29 @@ impl NotificationsDbusService {
             .get("urgency")
             .map(|owned| Urgency::from_hint_value(owned))
             .unwrap_or(Urgency::Normal);
+        let image_data = hints
+            .get("image-data")
+            .and_then(|owned| parse_image_data_hint(owned))
+            .or_else(|| {
+                hints
+                    .get("icon_data")
+                    .and_then(|owned| parse_image_data_hint(owned))
+            });
+        let image_path = hints
+            .get("image-path")
+            .and_then(|owned| parse_image_path_hint(owned))
+            .or_else(|| {
+                hints
+                    .get("image_path")
+                    .and_then(|owned| parse_image_path_hint(owned))
+            });
 
         let req = NotifyRequest {
             app_name,
             replaces_id,
             app_icon,
+            image_path,
+            image_data,
             summary,
             body,
             actions,
@@ -708,6 +929,8 @@ pub enum ControlRequest {
     ToggleDnd,
     DismissAll,
     History,
+    ToggleHistory,
+    ClearHistory,
 }
 
 /// Control response returned by [`ControlSocketServer`].
@@ -715,6 +938,8 @@ pub enum ControlRequest {
 pub struct ControlResponse {
     pub ok: bool,
     pub dnd: bool,
+    #[serde(default)]
+    pub history_drawer_open: bool,
     pub visible_count: usize,
     pub history_count: usize,
     pub dismissed_ids: Vec<u32>,
@@ -861,6 +1086,7 @@ fn handle_control_client<F, C>(
                 Err(err) => ControlResponse {
                     ok: false,
                     dnd: false,
+                    history_drawer_open: false,
                     visible_count: 0,
                     history_count: 0,
                     dismissed_ids: Vec::new(),
@@ -872,6 +1098,7 @@ fn handle_control_client<F, C>(
         Err(err) => ControlResponse {
             ok: false,
             dnd: false,
+            history_drawer_open: false,
             visible_count: 0,
             history_count: 0,
             dismissed_ids: Vec::new(),
@@ -903,6 +1130,7 @@ where
             return ControlResponse {
                 ok: false,
                 dnd: false,
+                history_drawer_open: false,
                 visible_count: 0,
                 history_count: 0,
                 dismissed_ids: Vec::new(),
@@ -935,11 +1163,22 @@ where
         ControlRequest::History => {
             history_out = guard.history().to_vec();
         }
+        ControlRequest::ToggleHistory => {
+            guard.toggle_history_drawer();
+            changed = true;
+        }
+        ControlRequest::ClearHistory => {
+            let cleared = guard.clear_history();
+            if cleared > 0 || guard.is_history_drawer_open() {
+                changed = true;
+            }
+        }
     }
 
     let resp = ControlResponse {
         ok: true,
         dnd: guard.is_dnd(),
+        history_drawer_open: guard.is_history_drawer_open(),
         visible_count: guard.visible_notifications().len(),
         history_count: guard.history().len(),
         dismissed_ids: closed_events.iter().map(|(id, _)| *id).collect(),
@@ -995,6 +1234,8 @@ mod tests {
             app_name: "TestApp".to_owned(),
             replaces_id: 0,
             app_icon: String::new(),
+            image_path: None,
+            image_data: None,
             summary: summary.to_owned(),
             body: "body text".to_owned(),
             actions: vec![
@@ -1120,6 +1361,8 @@ mod tests {
                         app_name: "HistoryBenchApp".to_owned(),
                         replaces_id: 0,
                         app_icon: "dialog-information".to_owned(),
+                        image_path: None,
+                        image_data: None,
                         summary: format!("Notification #{i:02} {}", "S".repeat(120)),
                         body: format!("Payload body #{i:02} {}", "B".repeat(280)),
                         actions: vec!["open".to_owned(), "Open".to_owned()],
@@ -1161,5 +1404,245 @@ mod tests {
 
         drop(server);
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn notification_replaces_id_dedups_history_and_parses_image_hints() {
+        use std::sync::atomic::AtomicUsize;
+
+        // 1. replaces_id deduplication in history + stripping image_data on archived copies.
+        let mut store = NotificationStore::new(NotificationsConfig::default());
+        assert_eq!(store.next_expiry_ms(), None);
+
+        let img = NotificationImageData {
+            width: 1,
+            height: 1,
+            rgba: vec![10, 20, 30, 255],
+        };
+        let mut req1 = sample_req("Download 10%", Urgency::Normal, 5_000);
+        req1.app_icon = "folder-download".to_owned();
+        req1.image_path = Some("/tmp/download.png".to_owned());
+        req1.image_data = Some(img.clone());
+        let (id1, _) = store.notify(req1, 1_000);
+        assert_eq!(store.next_expiry_ms(), Some(6_000));
+
+        let (id2, _) = store.notify(sample_req("Critical", Urgency::Critical, -1), 1_200);
+        assert_eq!(store.next_expiry_ms(), Some(6_000));
+
+        let (id3, _) = store.notify(sample_req("Quick low", Urgency::Low, 1_000), 1_500);
+        assert_eq!(store.next_expiry_ms(), Some(2_500));
+
+        // Replace id1: history should have [id2, id3, id1] with no duplicate id1.
+        let mut rep = sample_req("Download 100%", Urgency::Normal, 2_000);
+        rep.replaces_id = id1;
+        rep.app_icon = "folder-download".to_owned();
+        rep.image_path = Some("/tmp/download-done.png".to_owned());
+        rep.image_data = Some(img.clone());
+        let (rep_id, _) = store.notify(rep, 2_000);
+        assert_eq!(rep_id, id1);
+
+        let history_ids: Vec<u32> = store.history().iter().map(|r| r.id).collect();
+        assert_eq!(history_ids, vec![id2, id3, id1]);
+        let archived = store.history().last().expect("archived replacement");
+        assert_eq!(archived.summary, "Download 100%");
+        assert_eq!(archived.app_icon, "folder-download");
+        assert_eq!(
+            archived.image_path.as_deref(),
+            Some("/tmp/download-done.png")
+        );
+        assert_eq!(archived.image_data, None);
+
+        // Active record retains image_data.
+        let active_id1 = store
+            .visible_notifications()
+            .into_iter()
+            .find(|r| r.id == id1)
+            .expect("active replaced notification");
+        assert_eq!(active_id1.image_data.as_ref(), Some(&img));
+
+        // Expire id3 and id1; only Critical (no expiry) remains -> next_expiry_ms is None.
+        let _ = store.expire_due(4_500);
+        assert_eq!(store.next_expiry_ms(), None);
+
+        // clear_history empties history and returns removed count.
+        assert_eq!(store.clear_history(), 3);
+        assert!(store.history().is_empty());
+        assert_eq!(store.clear_history(), 0);
+
+        // 2. ToggleHistory & ClearHistory round-trip over ControlSocketServer.
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_dir = std::env::temp_dir().join(format!(
+            "tycho-notifications-drawer-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&temp_dir).expect("create temp dir");
+        let socket_path = temp_dir.join("control.sock");
+
+        let shared_store = Arc::new(Mutex::new(store));
+        shared_store
+            .lock()
+            .expect("lock store")
+            .notify(sample_req("Archived", Urgency::Normal, -1), 5_000);
+
+        let changes = Arc::new(AtomicUsize::new(0));
+        let changes_cb = Arc::clone(&changes);
+        let server = ControlSocketServer::bind(
+            &socket_path,
+            Arc::clone(&shared_store),
+            move || {
+                changes_cb.fetch_add(1, Ordering::SeqCst);
+            },
+            |_, _| {},
+        )
+        .expect("bind control socket");
+
+        let toggle_open = send_control_request(&socket_path, &ControlRequest::ToggleHistory)
+            .expect("ToggleHistory open");
+        assert!(toggle_open.ok);
+        assert!(toggle_open.history_drawer_open);
+        assert_eq!(toggle_open.history_count, 1);
+        assert_eq!(changes.load(Ordering::SeqCst), 1);
+
+        let clear_resp = send_control_request(&socket_path, &ControlRequest::ClearHistory)
+            .expect("ClearHistory");
+        assert!(clear_resp.ok);
+        assert!(clear_resp.history_drawer_open);
+        assert_eq!(clear_resp.history_count, 0);
+        assert_eq!(changes.load(Ordering::SeqCst), 2);
+
+        let toggle_close = send_control_request(&socket_path, &ControlRequest::ToggleHistory)
+            .expect("ToggleHistory close");
+        assert!(toggle_close.ok);
+        assert!(!toggle_close.history_drawer_open);
+        assert_eq!(changes.load(Ordering::SeqCst), 3);
+
+        // ClearHistory when history is already empty and drawer is closed does not fire on_change.
+        let clear_noop = send_control_request(&socket_path, &ControlRequest::ClearHistory)
+            .expect("ClearHistory noop");
+        assert!(clear_noop.ok);
+        assert_eq!(clear_noop.history_count, 0);
+        assert_eq!(changes.load(Ordering::SeqCst), 3);
+
+        drop(server);
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        // 3. parse_image_data_hint: valid RGB (3-ch with row padding) and RGBA (4-ch).
+        let rgb_tuple = Value::from((
+            2i32,
+            2i32,
+            8i32, // rowstride 8 > 2 * 3 = 6 (2 padding bytes per row)
+            false,
+            8i32,
+            3i32,
+            vec![
+                1u8, 2, 3, 4, 5, 6, 0xaa, 0xbb, // row 0 + padding
+                7, 8, 9, 10, 11, 12, // row 1 (exact end without trailing padding)
+            ],
+        ));
+        let parsed_rgb = parse_image_data_hint(&rgb_tuple).expect("valid 3-ch RGB image-data");
+        assert_eq!(parsed_rgb.width, 2);
+        assert_eq!(parsed_rgb.height, 2);
+        assert_eq!(
+            parsed_rgb.rgba,
+            vec![
+                1, 2, 3, 0xff, 4, 5, 6, 0xff, // row 0
+                7, 8, 9, 0xff, 10, 11, 12, 0xff, // row 1
+            ]
+        );
+
+        let rgba_tuple = Value::from((
+            2i32,
+            1i32,
+            8i32,
+            true,
+            8i32,
+            4i32,
+            vec![10u8, 20, 30, 40, 50, 60, 70, 80],
+        ));
+        let parsed_rgba = parse_image_data_hint(&rgba_tuple).expect("valid 4-ch RGBA image-data");
+        assert_eq!(parsed_rgba.width, 2);
+        assert_eq!(parsed_rgba.height, 1);
+        assert_eq!(parsed_rgba.rgba, vec![10, 20, 30, 40, 50, 60, 70, 80]);
+
+        // Reject invalid dimensions, rowstride, channel/alpha mismatch, and short buffer.
+        assert_eq!(
+            parse_image_data_hint(&Value::from((
+                0i32,
+                1i32,
+                4i32,
+                true,
+                8i32,
+                4i32,
+                vec![0u8; 4]
+            ))),
+            None
+        );
+        assert_eq!(
+            parse_image_data_hint(&Value::from((
+                MAX_IMAGE_DATA_DIM + 1,
+                1i32,
+                (MAX_IMAGE_DATA_DIM + 1) * 4,
+                true,
+                8i32,
+                4i32,
+                vec![0u8; ((MAX_IMAGE_DATA_DIM + 1) * 4) as usize]
+            ))),
+            None
+        );
+        assert_eq!(
+            parse_image_data_hint(&Value::from((
+                2i32,
+                1i32,
+                4i32, // rowstride < width * channels (8)
+                true,
+                8i32,
+                4i32,
+                vec![0u8; 8]
+            ))),
+            None
+        );
+        assert_eq!(
+            parse_image_data_hint(&Value::from((
+                1i32,
+                1i32,
+                4i32,
+                false, // channels=4 requires has_alpha=true
+                8i32,
+                4i32,
+                vec![0u8; 4]
+            ))),
+            None
+        );
+        assert_eq!(
+            parse_image_data_hint(&Value::from((
+                2i32,
+                2i32,
+                8i32,
+                true,
+                8i32,
+                4i32,
+                vec![0u8; 12] // need 16 bytes
+            ))),
+            None
+        );
+
+        // 4. parse_image_path_hint: file:// URI with %20, invalid UTF-8 fallback, theme name, empty.
+        assert_eq!(
+            parse_image_path_hint(&Value::from("file:///tmp/my%20icon.png\n")).as_deref(),
+            Some("/tmp/my icon.png")
+        );
+        assert_eq!(
+            parse_image_path_hint(&Value::from("file:///tmp/bad%ffname.png")).as_deref(),
+            Some("/tmp/bad%ffname.png")
+        );
+        assert_eq!(
+            parse_image_path_hint(&Value::from("  dialog-information\x07 ")).as_deref(),
+            Some("dialog-information")
+        );
+        assert_eq!(parse_image_path_hint(&Value::from("file://")), None);
+        assert_eq!(parse_image_path_hint(&Value::from(42i32)), None);
     }
 }

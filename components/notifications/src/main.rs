@@ -18,6 +18,9 @@ enum CliAction {
     SetDnd(bool),
     ToggleDnd,
     DismissAll,
+    History,
+    ToggleHistory,
+    ClearHistory,
     NotifyTest { summary: String, body: String },
     Help,
 }
@@ -41,9 +44,30 @@ fn print_help() {
            --status                       Query running daemon status via control socket\n\
            --dnd <on|off|toggle>          Set or toggle Do Not Disturb mode via control socket\n\
            --dismiss-all                  Dismiss all active notifications via control socket\n\
-           --notify-test <SUMMARY> [BODY] Send a test notification over session D-Bus\n\
+           --history                      Query bounded notification history via control socket\n\
+           --history-drawer               Toggle notification history drawer via control socket\n\
+           --clear-history                Clear notification history via control socket\n\
+           --notify-test [--] <SUMMARY> [BODY]\n\
+                                          Send a test notification over session D-Bus\n\
            -h, --help                     Print this help message"
     );
+}
+
+fn is_known_cli_flag(arg: &str) -> bool {
+    matches!(
+        arg,
+        "-h" | "--help"
+            | "--config"
+            | "--control-socket"
+            | "--dry-run"
+            | "--status"
+            | "--dnd"
+            | "--dismiss-all"
+            | "--history"
+            | "--history-drawer"
+            | "--clear-history"
+            | "--notify-test"
+    )
 }
 
 fn set_action(
@@ -119,18 +143,39 @@ where
             "--dismiss-all" => {
                 set_action(&mut action, CliAction::DismissAll, "--dismiss-all")?;
             }
+            "--history" => {
+                set_action(&mut action, CliAction::History, "--history")?;
+            }
+            "--history-drawer" => {
+                set_action(&mut action, CliAction::ToggleHistory, "--history-drawer")?;
+            }
+            "--clear-history" => {
+                set_action(&mut action, CliAction::ClearHistory, "--clear-history")?;
+            }
             "--notify-test" => {
-                let summary = match args.next() {
-                    Some(val) if !val.starts_with('-') => val,
-                    _ => {
-                        return Err(NotificationError::Validation(
+                let (summary, body) = if args.peek().map(String::as_str) == Some("--") {
+                    let _ = args.next();
+                    let summary = args.next().ok_or_else(|| {
+                        NotificationError::Validation(
                             "--notify-test requires a <SUMMARY> argument".to_owned(),
-                        ));
-                    }
-                };
-                let body = match args.peek() {
-                    Some(next) if !next.starts_with('-') => args.next().unwrap_or_default(),
-                    _ => String::new(),
+                        )
+                    })?;
+                    let body = args.next().unwrap_or_default();
+                    (summary, body)
+                } else {
+                    let summary = match args.peek() {
+                        Some(val) if !is_known_cli_flag(val) => args.next().unwrap_or_default(),
+                        _ => {
+                            return Err(NotificationError::Validation(
+                                "--notify-test requires a <SUMMARY> argument".to_owned(),
+                            ));
+                        }
+                    };
+                    let body = match args.peek() {
+                        Some(next) if !is_known_cli_flag(next) => args.next().unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    (summary, body)
                 };
                 set_action(
                     &mut action,
@@ -200,6 +245,21 @@ fn run() -> Result<(), NotificationError> {
         }
         CliAction::DismissAll => {
             let resp = send_control_request(&control_socket, &ControlRequest::DismissAll)?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        CliAction::History => {
+            let resp = send_control_request(&control_socket, &ControlRequest::History)?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        CliAction::ToggleHistory => {
+            let resp = send_control_request(&control_socket, &ControlRequest::ToggleHistory)?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+            Ok(())
+        }
+        CliAction::ClearHistory => {
+            let resp = send_control_request(&control_socket, &ControlRequest::ClearHistory)?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
             Ok(())
         }
@@ -346,6 +406,66 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["--unknown-flag"]),
+            Err(NotificationError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn notifications_cli_accepts_history_flags_and_leading_hyphen_notify_test() {
+        assert_eq!(
+            parse(&["--history"]).expect("--history").action,
+            CliAction::History
+        );
+        assert_eq!(
+            parse(&["--history-drawer"])
+                .expect("--history-drawer")
+                .action,
+            CliAction::ToggleHistory
+        );
+        assert_eq!(
+            parse(&["--clear-history"]).expect("--clear-history").action,
+            CliAction::ClearHistory
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "-5C", "-10C"]).expect("leading-hyphen summary and body"),
+            CliOptions {
+                config_path: None,
+                control_socket: None,
+                action: CliAction::NotifyTest {
+                    summary: "-5C".to_owned(),
+                    body: "-10C".to_owned(),
+                },
+            }
+        );
+
+        assert_eq!(
+            parse(&["--notify-test", "--", "--config", "-body"])
+                .expect("double-dash literal summary and body"),
+            CliOptions {
+                config_path: None,
+                control_socket: None,
+                action: CliAction::NotifyTest {
+                    summary: "--config".to_owned(),
+                    body: "-body".to_owned(),
+                },
+            }
+        );
+
+        assert!(matches!(
+            parse(&["--notify-test", "--config", "/tmp/example.toml"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--notify-test", "--"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--history", "--clear-history"]),
+            Err(NotificationError::Validation(_))
+        ));
+        assert!(matches!(
+            parse(&["--history-drawer", "--status"]),
             Err(NotificationError::Validation(_))
         ));
     }

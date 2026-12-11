@@ -1,0 +1,14 @@
+[Unit]
+Description=Project-Tycho Notification Daemon
+PartOf=tycho-session.target
+After=tycho-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.Notifications
+ExecStart=/usr/bin/tycho-notifications
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=tycho-session.target
