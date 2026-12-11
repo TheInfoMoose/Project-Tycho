@@ -11,7 +11,7 @@ features = []
 [[items.tasks]]
 id = "TASK-0203"
 title = "Fix multi-monitor bar close race so closing one output does not exit remaining bars (BUG-0214) and unify launcher Spotlight [Desktop Action] frecency read/write keys (BUG-0215)"
-status = "open"
+status = "closed"
 severity = "medium"
 created_at = "2026-12-11T12:08:00Z"
 
